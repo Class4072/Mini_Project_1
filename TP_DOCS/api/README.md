@@ -7,3 +7,73 @@
 - FE 개발 중 BE 에 요청할 API 는 GitHub 이슈로 만들고, 확정된 계약은 이 폴더에 정리합니다.
 
 BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·응답 예시(JSON), 우선순위(필수/권장/추후), 연결된 FE 이슈 링크
+
+---
+
+## 확정된 계약 (2026-11-30 기준)
+
+자세한 필드·규칙은 각 서비스 문서가 기준입니다. 여기에는 서비스 사이에서 꼭 맞아야 하는 부분만 요약합니다.
+
+| 구간 | 계약 | 기준 문서 |
+| :--- | :--- | :--- |
+| FE → BE | REST API 15개, 공통 응답 `ApiResponse` | [BACKEND.md 3장](../../TP_BE/BACKEND.md#3-rest-api-전체-명세-service-api) |
+| BE → AI | `POST /api/v1/ai/schedule` (일정 생성) | [TP_AI/API_SPEC.md 3장·5.2](../../TP_AI/API_SPEC.md) |
+
+### FE → BE 공통 응답 (`ApiResponse`)
+
+성공과 실패 모두 같은 모양으로 감쌉니다. 실제 데이터는 `data`에 있습니다.
+
+```json
+{
+  "success": true,
+  "code": "SUCCESS",
+  "message": "요청이 성공적으로 처리되었습니다.",
+  "data": { "tripId": 12 },
+  "timestamp": "2026-11-30T10:15:30.123456"
+}
+```
+
+- 실패하면 `success: false`, `code`에 오류 코드(예: `INVALID_REQUEST`, `REGION_NOT_FOUND`, `AI_SERVICE_TIMEOUT`), `message`에 화면에 그대로 보여 줘도 되는 한국어 문구가 오고 `data`는 `null`입니다. 오류 코드 전체: [BACKEND.md 3.2](../../TP_BE/BACKEND.md#32-공통-규칙)
+- 엑셀·PDF 다운로드(PLAN-003·004)만 감싸지 않고 파일을 그대로 보냅니다.
+- 모든 응답 헤더에 `X-Trace-Id`가 있습니다. 오류를 알릴 때 같이 주면 서버 로그에서 바로 찾을 수 있습니다.
+
+### FE → BE 일정 생성 `POST /api/v1/trips`
+
+```json
+{
+  "regionCodes": ["38", "5"],
+  "startDate": "2026-12-05",
+  "endDate": "2026-12-06",
+  "companionType": "FRIENDS",
+  "travelerCount": 3,
+  "transport": "PUBLIC_TRANSIT",
+  "themes": ["FOOD", "NATURE"],
+  "placesPerDay": "NORMAL",
+  "startTime": "NORMAL"
+}
+```
+
+- `regionCodes`: 1~5개. 첫 지역이 대표 지역입니다. 서로 다른 지역(부산+서울 `["6", "1"]`)도, 한 지역의 코드 여러 개(전남광주 `["38", "5"]`)도 됩니다.
+- 응답 `data`는 만들어진 여행 전체(`TripDetailResponse`)이고, 여행 ID는 `data.tripId`입니다. 고른 지역은 `data.regions`에 순서대로 옵니다.
+- AI 응답을 기다리므로 최대 100초 걸립니다. FE 타임아웃은 120초입니다.
+- 실패: 400(요청 값), 502·504(AI). 실패한 여행은 `FAILED`로 남고, 다시 요청하면 새 여행이 만들어집니다.
+
+### BE → AI 일정 생성 `POST /api/v1/ai/schedule`
+
+- 요청: FE가 보낸 일정 생성 필드를 **그대로** 넘기고, BE가 대표 지역의 `weather_forecast`에서 찾은 날씨만 `dailyWeathers`로 붙입니다.
+  ```json
+  "dailyWeathers": [
+    { "date": "2026-12-05", "condition": "RAIN", "temp": 8.0, "precipitationProbability": 70 }
+  ]
+  ```
+  예보가 있는 날짜만 담습니다. 예보가 없는 날은 AI가 계절로 추론합니다.
+- 응답: `tripName`, `weatherSummary`, `dailySchedules[]`(`day`, `date`, `weatherCondition`, `places[]`). 장소는 `placeId`, `placeName`, `startTime`, `endTime`, `reason`입니다.
+- `placeId`는 `tour_places.id`와 맞아야 저장됩니다. 맞는 장소가 하나도 없으면 BE는 `AI_INVALID_RESPONSE`(502)를 돌려줍니다.
+
+## 계약이 바뀐 기록
+
+| 날짜 | 바뀐 것 | 관련 |
+| :--- | :--- | :--- |
+| 2026-11-19 | BE가 부르는 AI API를 `/api/v1/ai/schedule`(PR #2)로 정함 | [decisions/0008](../decisions/0008-AI-일정-API-기준.md) |
+| 2026-11-24 | `regionCodes`가 서로 다른 지역도 최대 5개 받음 (전에는 한 지역만). 응답에 `regions` 추가 | PR #16, 이슈 #14, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
+| 2026-11-24 | FE 일정 생성 주소를 BE에 없던 임시 주소(`/api/v1/itinerary/itineraries/generate`)에서 `POST /api/v1/trips`로 바꾸고, 응답의 `data.tripId`를 씀 | PR #17 |
