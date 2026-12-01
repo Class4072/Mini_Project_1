@@ -5,6 +5,7 @@
 > 확정되면 각 md의 테이블 정의는 이 문서를 참조하도록 바꿉니다.
 
 - DB: PostgreSQL 16 + pgvector, DB 이름 `tour_db` (ROOT.md `.env` 기준)
+  - 맥미니 개발 서버는 PostgreSQL 15.4입니다. V1·V2 마이그레이션이 15.4에 적용돼 동작하는 것을 확인했습니다 (2026-11-29). BE 테스트(Testcontainers)는 `pgvector/pgvector:pg16`을 씁니다.
 - 임베딩: OpenAI `text-embedding-3-small`, **1536차원** (AI.md · BATCH.md 기준)
 
 ---
@@ -552,6 +553,12 @@ ORDER BY forecast_date;
 
 계정 생성은 비밀번호가 들어가므로 **저장소의 마이그레이션에 넣지 않습니다.** 관리자 계정으로 아래 스크립트를 실행하고, 비밀번호는 실행할 때만 넘깁니다.
 
+> 실제로 쓰는 스크립트는 [`db/roles/setup.sh`](../../db/roles/setup.sh)입니다. `00`~`04` SQL을 순서대로 실행하고(점검 → 계정 생성 → PUBLIC 권한 회수 → 테이블 권한 → 검증), 몇 번 실행해도 결과가 같습니다. 서비스 계정 비밀번호는 psql `\password`로 입력해서 파일·명령 기록에 남지 않습니다. 아래 SQL은 하는 일을 보여 주는 요약입니다.
+>
+> ```bash
+> PGHOST=<DB 서버 주소> ADMIN_USER=<관리자 계정> ./db/roles/setup.sh
+> ```
+
 ```bash
 psql -h <DB_HOST> -U postgres -d tour_db \
   -v owner_password=... -v batch_password=... -v ai_password=... -v backend_password=... \
@@ -643,17 +650,21 @@ ORDER BY grantee, table_name;
 | AI.md | 12 `.env` | `DATABASE_URL`의 계정 `tour_admin` → `tp_ai` |
 | BATCH.md | 10.3 `.env` | `DATABASE_URL`의 계정 `tour_admin` → `tp_batch` |
 
+- 반영 현황 (2026-11-30): BACKEND.md 6.1·10과 BATCH.md 3·4.1·7·10.3(`.env` 포함)은 반영했습니다. AI.md는 이슈 #21에서 반영할 예정입니다.
+
 ---
 
 ## 팀 합의가 필요한 것
 
-| # | 결정할 것 | 이 초안의 제안 |
-| :--- | :--- | :--- |
-| 1 | 지역 코드 값과 단위 | 시도 + 시군구 2단계, 코드는 영문 대문자 (`PUSAN`, `GANGNEUNG`) |
-| 2 | 축제·숙박 테이블 | `tour_places`로 통합 (일정에서 한 테이블만 참조하도록) |
-| 3 | 로그인 범위 | 미정 — 정해지면 `users` 컬럼과 `trips.user_id` NOT NULL 여부 확정 |
-| 4 | 공유 단위 | BACKEND.md PLAN-002는 `scheduleId`를 받지만, 여행 전체(`trip`) 단위 공유를 제안 |
-| 5 | 마이그레이션 위치·주체 | 모노레포 루트 `db/migration/`에 SQL을 모으고 백엔드 Flyway가 `tp_owner` 계정으로 실행. 배치·AI는 테이블을 만들지 않음 (백엔드는 이미 `ddl-auto: validate`) |
-| 6 | 날씨 하루 집계 규칙 | 09~21시 중 가장 나쁜 날씨(`SNOW` > `RAIN` > `CLOUDY` > `SUNNY`), 기온은 낮 최고기온, 강수확률은 최댓값 |
-| 7 | 실내외 겸용 장소 | 시장·동굴처럼 비를 어느 정도 피할 수 있는 곳을 `is_indoor`에서 어떻게 볼지 |
-| 8 | DB 계정 관리 | 관리자 계정과 서비스 계정 비밀번호를 누가 만들고 어떻게 공유할지. 팀원이 데이터를 조회할 개발용 읽기 전용 계정(`users`·`trips` 제외)이 필요한지 |
+`현재` 칸은 2026-11-30 코드·운영 DB 기준입니다. 제안대로 만들어진 항목도 팀이 확인하기 전까지는 이 표에 남겨 둡니다.
+
+| # | 결정할 것 | 이 초안의 제안 | 현재 |
+| :--- | :--- | :--- | :--- |
+| 1 | 지역 코드 값과 단위 | 시도 + 시군구 2단계, 코드는 영문 대문자 (`PUSAN`, `GANGNEUNG`) | V1에 제안대로 반영. 운영 DB `region` 272개 |
+| 2 | 축제·숙박 테이블 | `tour_places`로 통합 (일정에서 한 테이블만 참조하도록) | V1에 제안대로 반영 (`tour_places` 하나, `category`로 구분) |
+| 3 | 로그인 범위 | 미정 — 정해지면 `users` 컬럼과 `trips.user_id` NOT NULL 여부 확정 | 미정. `trips.user_id`는 NULL 허용, 모든 API를 로그인 없이 씀 |
+| 4 | 공유 단위 | BACKEND.md PLAN-002는 `scheduleId`를 받지만, 여행 전체(`trip`) 단위 공유를 제안 | 제안대로 구현. `trip_shares`는 `trip_id` 기준이고, PLAN-002는 `scheduleId`를 받아 그 여행 전체를 공유 |
+| 5 | 마이그레이션 위치·주체 | 모노레포 루트 `db/migration/`에 SQL을 모으고 백엔드 Flyway가 `tp_owner` 계정으로 실행. 배치·AI는 테이블을 만들지 않음 (백엔드는 이미 `ddl-auto: validate`) | 제안대로 적용. `tour-api` 빌드가 `db/migration`을 jar에 넣고 BE 시작 때 Flyway가 실행 (V1 11/19, V2 11/29 운영 적용). [decisions/0009](../decisions/0009-마이그레이션-한-곳에서-관리.md) |
+| 6 | 날씨 하루 집계 규칙 | 09~21시 중 가장 나쁜 날씨(`SNOW` > `RAIN` > `CLOUDY` > `SUNNY`), 기온은 낮 최고기온, 강수확률은 최댓값 | BT-010에 제안대로 구현 (PR #15) |
+| 7 | 실내외 겸용 장소 | 시장·동굴처럼 비를 어느 정도 피할 수 있는 곳을 `is_indoor`에서 어떻게 볼지 | 미정 |
+| 8 | DB 계정 관리 | 관리자 계정과 서비스 계정 비밀번호를 누가 만들고 어떻게 공유할지. 팀원이 데이터를 조회할 개발용 읽기 전용 계정(`users`·`trips` 제외)이 필요한지 | 서비스 계정 4개는 `db/roles/setup.sh`로 만들어 둠. 비밀번호 공유 방법과 개발용 읽기 계정은 미정. [decisions/0010](../decisions/0010-DB-계정-분리.md) |

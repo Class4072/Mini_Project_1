@@ -435,50 +435,50 @@ class GlobalExceptionHandler {
 
 ## 6. 데이터베이스 스키마 및 JPA 엔티티
 
-### 6.1 ERD 다이어그램
-```mermaid
-erDiagram
-    USERS ||--o{ TRIP : "생성"
-    TRIP ||--|{ SCHEDULE : "일자별 일정 포함"
-    SCHEDULE ||--|{ SCHEDULE_PLACE : "방문 장소 순서"
-    TOUR_PLACES ||--o{ SCHEDULE_PLACE : "장소 참조"
-    WEATHER_FORECAST ||--o{ TRIP : "예보 매핑"
+### 6.1 테이블과 엔티티
 
-    TRIP {
-        bigint id PK
-        string title
-        string region_code
-        date start_date
-        date end_date
-        string theme
-        string status
-    }
-    SCHEDULE {
-        bigint id PK
-        bigint trip_id FK
-        int day_number
-        date schedule_date
-        string weather_condition
-    }
-    SCHEDULE_PLACE {
-        bigint id PK
-        bigint schedule_id FK
-        bigint place_id FK
-        int visit_order
-        time start_time
-        time end_time
-        text reason
-    }
-    TOUR_PLACES {
-        bigint id PK
-        string content_id UK
-        string name
-        string category
-        double latitude
-        double longitude
-        boolean is_indoor
-    }
-```
+테이블 정의·ERD·권한의 기준은 [DATABASE.md](../TP_DOCS/database/DATABASE.md)입니다 (1장 ERD, 4장 테이블, 6장 권한). 이 문서에는 테이블 정의를 따로 두지 않습니다.
+
+BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 앱은 `tp_backend` 계정으로 접속하므로, 장소·날씨 테이블은 읽기만 할 수 있습니다.
+
+| 테이블 | 엔티티 | BE가 하는 일 |
+| :--- | :--- | :--- |
+| `region` | `Region` | 읽기 (요청의 지역 코드 확인) |
+| `tour_places` | `TourPlace` | 읽기 (지도 마커, 검색, 일정 장소) |
+| `weather_forecast` | `WeatherForecast` | 읽기 (일정 생성 때 날씨를 붙임) |
+| `trips` | `Trip` | 만들기, 이름·메모 수정, 삭제는 `deleted_at`만 채움 |
+| `trip_regions` | `Trip`의 `@ElementCollection` | 여행을 만들 때 같이 넣고 바꾸지 않음 (V2) |
+| `schedules` | `Schedule` | 만들기, 일정 편집 때 지우고 다시 씀 |
+| `schedule_places` | `SchedulePlace` | 만들기, 일정 편집 때 지우고 다시 씀 |
+| `trip_shares` | `TripShare` | 공유 링크 만들기·지우기 |
+
+- `users`는 로그인이 정해지지 않아 아직 엔티티가 없습니다 (`trips.user_id`는 비어 있음).
+- JPA는 `ddl-auto: validate`라 테이블을 만들거나 바꾸지 않습니다. 엔티티와 테이블이 다르면 BE가 시작하지 않습니다.
+
+### 6.2 마이그레이션 (Flyway)
+
+테이블은 BE가 시작할 때 Flyway가 만듭니다. 결정 배경: [decisions/0009](../TP_DOCS/decisions/0009-마이그레이션-한-곳에서-관리.md)
+
+| 항목 | 내용 |
+| :--- | :--- |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`) |
+| jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
+| 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
+| 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |
+| 운영 적용 | V1: 2026-11-19, V2: 2026-11-29 (BE 재배포 때 자동 적용) |
+
+규칙:
+
+1. **이미 적용된 파일은 한 글자도 고치지 않습니다.** Flyway가 적용한 파일의 체크섬을 기록해 두기 때문에, 주석만 바꿔도 BE가 `checksum mismatch`로 시작하지 않습니다.
+2. 스키마를 바꿀 때는 다음 번호로 새 파일을 만듭니다 (예: `V3__설명.sql`).
+3. 새 테이블을 만들면 **같은 파일에 GRANT도** 넣습니다. 기본 권한을 쓰지 않아서, 빠뜨리면 어떤 서비스도 그 테이블을 못 씁니다 ([DATABASE.md 6.4](../TP_DOCS/database/DATABASE.md#64-테이블-권한-부여-마이그레이션에-포함-tp_owner로-실행)).
+4. 배치·AI는 테이블을 만들지 않습니다.
+
+테스트:
+
+- 통합 테스트는 Docker로 `pgvector/pgvector:pg16` 컨테이너를 띄우고, 운영과 같이 Flyway는 `tp_owner`, 앱은 `tp_backend`로 접속합니다. 그래서 권한이 모자라면 테스트가 실패합니다.
+- `TEST_DB_URL`이 있으면 컨테이너 대신 그 DB를 씁니다 (`db/roles` 스크립트로 계정을 만들어 둔 DB).
+- **Docker도 `TEST_DB_URL`도 없으면 통합 테스트는 실패가 아니라 '건너뜀'으로 끝납니다.** 테스트 결과에서 건너뛴 개수를 꼭 확인합니다.
 
 ---
 
@@ -560,37 +560,24 @@ tour-api/
 
 ## 10. 환경 설정 규격 (application.yml & .env)
 
-환경별 접속 정보는 프로퍼티 및 환경변수로 분리 관리합니다.
+접속 정보는 코드에 넣지 않고 환경변수로 받습니다. `TP_BE` 폴더에서 실행하면 `TP_BE/.env`를 읽습니다 (예시: [`TP_BE/.env.example`](./.env.example), `.env`는 커밋하지 않음).
+설정 파일 원본은 [`tour-api/src/main/resources/application.yml`](./tour-api/src/main/resources/application.yml)입니다.
 
-```yaml
-# application.yml
-spring:
-  application:
-    name: tour-api
-  datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/tour_db}
-    username: ${DB_USER:tour_admin}
-    password: ${DB_PASSWORD:tour_password}
-    driver-class-name: org.postgresql.Driver
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        format_sql: true
-        default_batch_fetch_size: 100
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
-      password: ${REDIS_PASSWORD:tour_redis_pass}
+| 환경변수 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/tour_db` | DB 주소 |
+| `DB_USER`, `DB_PASSWORD` | `tp_backend`, (없음) | 앱 접속 계정 ([DATABASE.md 6장](../TP_DOCS/database/DATABASE.md#6-db-계정과-권한)) |
+| `FLYWAY_ENABLED` | `true` | 시작할 때 마이그레이션 실행 여부 ([6.2](#62-마이그레이션-flyway)) |
+| `FLYWAY_USER`, `FLYWAY_PASSWORD` | `tp_owner`, (없음) | 마이그레이션 계정 |
+| `CACHE_TYPE` | `redis` | Redis 없이 실행하려면 `none` |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | `localhost`, `6379`, (application.yml 참고) | 지도 마커 캐시 |
+| `AI_SERVICE_BASE_URL` | `http://localhost:8000` | AI 서비스 주소 |
+| `AI_SERVICE_TIMEOUT_SECONDS` | `100` | AI 응답을 기다리는 시간. FE 타임아웃(120초)보다 짧게 둠 |
+| `SHARE_BASE_URL` | `https://trp.com/s` | 공유 링크 앞부분 (`{SHARE_BASE_URL}/{token}`) |
+| `KAKAO_MOBILITY_REST_API_KEY` | (없음) | MAP-003 길찾기. 비우면 직선거리로 추정 |
 
-# AI 마이크로서비스 연동 주소
-ai:
-  service:
-    base-url: ${AI_SERVICE_BASE_URL:http://localhost:8000}
-    timeout-seconds: 30
-```
+- 일정 생성 요청은 AI 응답을 기다리므로 `spring.mvc.async.request-timeout`을 130초로 둡니다 (AI 타임아웃보다 길게).
+- 맥미니 배포에서 쓰는 값은 [infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)를 봅니다.
 
 ---
 
