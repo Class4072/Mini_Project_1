@@ -71,19 +71,27 @@ flowchart TD
 
 ## 3. 배치 작업(Job) 전체 명세 (BT-001 ~ BT-014)
 
+> **구현 현황 (2026-11-30, develop 기준)**
+> - **BT-010 단기예보**: 구현됨. `tour_db.weather_forecast`에 `tp_batch` 계정으로 씁니다 ([5장](#5-기상청-날씨-데이터-수집-및-동기화-bt-010)).
+> - **BT-001~009 장소 수집**: 아직 아래 표와 다르게, 매일 04:00 `daily` 한 번에 `aidb`의 `place`·`place_detail`로 모읍니다. `tour_db`에 매일 반영하는 작업은 진행 중입니다 ([decisions/0004](../TP_DOCS/decisions/0004-임베딩-DB-현황.md)).
+> - **BT-011 실내외**: 지금은 `enrich`가 `aidb`에 판단해 두고, `tour_db`의 `is_indoor`·`suitable_*`는 기본값(실외, 빈 배열)입니다.
+> - **BT-012 임베딩**: 지금은 `sync` 명령이 `aidb`의 `travel_spots`(768차원)에 따로 만듭니다. `tour_embeddings`는 비어 있습니다.
+> - **BT-013**: 아직 없습니다.
+> - 테이블 이름과 컬럼은 [DATABASE.md](../TP_DOCS/database/DATABASE.md)가 기준입니다.
+
 | Batch ID | 작업(Job) 명칭 | 실행 주기 (Cron) | 작업 설명 | 입력(Source) | 결과(Target) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **BT-001** | 지역 관광지 기본정보 적재 | 매일 02:00 (`0 2 * * *`) | 전국 시/도/구군별 관광지 목록 동기화 | TourAPI (areaBasedList2) | `tour_places` (RDBMS) |
 | **BT-002** | 관광지 상세정보 적재 | 매일 02:30 (`30 2 * * *`) | 개요, 운영시간, 휴무일, 주차여부 동기화 | TourAPI (detailIntro2) | `tour_place_details` |
 | **BT-003** | 음식점/카페 데이터 적재 | 매일 03:00 (`0 3 * * *`) | 지역별 맛집, 대표메뉴, 영업시간 동기화 | TourAPI (음식점 코드) | `tour_places` (식당/카페) |
-| **BT-004** | 숙박 정보 적재 | 매일 03:30 (`30 3 * * *`) | 호텔, 펜션, 게스트하우스 정보 적재 | TourAPI (숙박 코드) | `tour_accommodations` |
-| **BT-005** | 행사 및 축제 적재 | 매일 04:00 (`0 4 * * *`) | 진행 중/예정 축제 일정 및 장소 동기화 | TourAPI (searchFestival2) | `tour_festivals` |
+| **BT-004** | 숙박 정보 적재 | 매일 03:30 (`30 3 * * *`) | 호텔, 펜션, 게스트하우스 정보 적재 | TourAPI (숙박 코드) | `tour_places` (`ACCOMMODATION`) |
+| **BT-005** | 행사 및 축제 적재 | 매일 04:00 (`0 4 * * *`) | 진행 중/예정 축제 일정 및 장소 동기화 | TourAPI (searchFestival2) | `tour_places` (`FESTIVAL`), 기간은 `tour_place_details` |
 | **BT-006** | 문화시설 적재 | 매일 04:30 (`30 4 * * *`) | 미술관, 박물관, 전시관 등 실내 시설 적재 | TourAPI (문화시설 코드) | `tour_places` (문화) |
 | **BT-007** | 쇼핑/전통시장 적재 | 매일 05:00 (`0 5 * * *`) | 쇼핑몰, 전통시장, 복합문화몰 적재 | TourAPI (쇼핑 코드) | `tour_places` (쇼핑) |
 | **BT-008** | 대표 이미지 동기화 | 매일 05:30 (`30 5 * * *`) | 원본/썸네일 이미지 URL 수집 및 유효성 검증 | TourAPI (detailImage2) | `tour_place_images` |
 | **BT-009** | 폐업/삭제 데이터 동기화 | 매일 06:00 (`0 6 * * *`) | API에서 삭제된 장소 `is_deleted=true` 처리 | TourAPI 동기화 목록 | `tour_places` (상태값) |
-| **BT-010** | **실시간 날씨 예보 갱신** | **매 3시간 주기 (`0 */3 * * *`)** | 전국 주요 관광 지역 단기예보 수집/갱신 | 기상청 단기예보 API | `weather_forecast` |
-| **BT-011** | 계절/날씨 적합도 태깅 | 매일 06:30 (`30 6 * * *`) | 장소별 실내외 판별 및 어울리는 날씨 태그 생성 | 카테고리/개요 분석 | `tour_place_tags` |
+| **BT-010** | **실시간 날씨 예보 갱신** | **매 3시간 주기 (`0 */3 * * *`)** | 시도 16곳 단기예보를 지역·날짜별 하루 한 줄로 합쳐 갱신 (중기예보는 아직 없음) | 기상청 단기예보 API | `weather_forecast` (`source = SHORT`) |
+| **BT-011** | 계절/날씨 적합도 태깅 | 매일 06:30 (`30 6 * * *`) | 장소별 실내외 판별 및 어울리는 날씨 태그 생성 | 카테고리/개요 분석 | `tour_places`의 `is_indoor`·`suitable_weathers`·`suitable_seasons` |
 | **BT-012** | **RAG 관광지 벡터 임베딩 적재** | **매일 07:00 (`0 7 * * *`)** | **날씨+계절+장소 텍스트 임베딩 생성 후 pgvector 적재** | 신규/수정된 장소 텍스트 | `tour_embeddings` (`pgvector`) |
 | **BT-013** | 인기 장소 집계 및 캐시 | 매일 07:30 (`30 7 * * *`) | 일정 생성 빈도 기반 랭킹 계산 및 Redis 적재 | 사용자 일정 로그 | Redis (`RANKING:*`) |
 | **BT-014** | 배치 실행 이력 저장 | 매 Job 실행 시 (`Logging`) | 수행 시간, 처리 건수, 실패 원인 로깅 | Execution Metadata | `batch_job_log` |
@@ -96,13 +104,15 @@ AI 서비스가 **날씨·계절에 최적화된 장소를 유사도 검색**할
 
 ### 4.1 청크(Chunk) 텍스트 조립 템플릿
 ```python
+# place: tour_places 한 행 + region.name(region_name) + tour_place_details(overview, business_hours, holiday_info)
+# 지역 이름은 장소의 region_code가 가리키는 region.name 하나를 씁니다 (시군구면 시군구 이름).
 def build_embedding_chunk(place: dict) -> str:
     indoor_text = "실내 공간으로 비, 눈, 무더위 등 궂은 날씨에도 쾌적하게 방문 가능" if place["is_indoor"] else "야외 명소로 맑은 날 야외 활동과 자연 풍경 감상에 적합"
     
     return f"""[장소명] {place['name']}
-[지역] {place['region_name']} {place.get('sigungu_name', '')}
+[지역] {place['region_name']}
 [카테고리] {place['category']} ({'실내' if place['is_indoor'] else '야외'})
-[추천 날씨] {place.get('suitable_weather', '사계절 맑음')}
+[추천 날씨] {place.get('suitable_weathers', '사계절 맑음')}
 [추천 계절] {place.get('suitable_seasons', '사계절')}
 [실내외 특성] {indoor_text}
 [장소 설명] {place.get('overview', '')}
@@ -122,12 +132,17 @@ def build_embedding_chunk(place: dict) -> str:
 
 ## 5. 기상청 날씨 데이터 수집 및 동기화 (BT-010)
 
-사용자가 여행을 계획할 때 당일의 날씨 조건을 제공하기 위해, 전국 주요 시/군/구의 날씨 예보를 3시간 간격으로 갱신합니다.
+여행 기간의 날씨를 일정에 붙이기 위해, 기상청 단기예보를 3시간마다 받아 **지역·날짜별 하루 한 줄**로 `tour_db.weather_forecast`에 저장합니다.
+BE는 일정을 만들 때 이 표에서 대표 지역의 날씨를 읽어 AI에 넘깁니다.
+
+- 코드: `app/jobs/weather.py`(흐름), `app/weather.py`(하루로 합치기), `app/kma.py`(기상청 호출). PR #15
+- 단기예보가 다루는 며칠 동안만 저장합니다. 그 뒤 날짜(중기예보, `source = MID`)는 아직 받지 않습니다.
 
 ### 5.1 수집 대상 정보
 - **강수 형태 (PTY)**: 없음(0), 비(1), 비/눈(2), 눈(3), 소나기(4)
 - **하늘 상태 (SKY)**: 맑음(1), 구름많음(3), 흐림(4)
 - **1시간 기온 (TMP)**: 섭씨 기온 (℃)
+- **일 최고기온 (TMX)**: 섭씨 기온 (℃)
 - **강수 확률 (POP)**: 강수 확률 (%)
 
 ### 5.2 날씨 표준화 코드 매핑
@@ -139,6 +154,57 @@ AI 파이프라인에서 직관적으로 사용할 수 있도록 표준 코드�
 | PTY = 3 | `SNOW` | "눈 오는 날", "설경", "따뜻한 실내" |
 | PTY = 0 & SKY = 1 | `SUNNY` | "맑은 날", "야외 활동", "전망 명소" |
 | PTY = 0 & SKY >= 3 | `CLOUDY` | "흐린 날", "선선한 날씨", "산책/카페" |
+
+초단기예보 코드가 섞여 와도 처리합니다: PTY 5(빗방울)·6(빗방울눈날림) → `RAIN`, 7(눈날림) → `SNOW`.
+
+### 5.3 하루 한 줄로 합치는 규칙 ([DATABASE.md 팀 합의 6번](../TP_DOCS/database/DATABASE.md#팀-합의가-필요한-것))
+
+| 컬럼 | 규칙 |
+| :--- | :--- |
+| `condition_code` | 09~21시 예보 중 가장 나쁜 날씨. `SNOW` > `RAIN` > `CLOUDY` > `SUNNY` |
+| `temperature` | 그날 최고기온(TMX). 없으면 09~21시 기온(TMP) 중 최댓값 |
+| `precipitation_prob` | 09~21시 강수확률(POP) 중 최댓값 |
+
+- 지난 날짜는 버리고, 오늘은 남은 시각의 예보만으로 합칩니다.
+- 내일부터는 12시 이전과 18시 이후 예보가 모두 있어야 저장합니다. 예보 기간 마지막 날처럼 앞뒤가 잘린 날을 하루 날씨로 오해하지 않기 위해서입니다.
+- 기상청이 값이 없을 때 주는 +900 이상·-900 이하 값은 버립니다.
+
+### 5.4 실행 흐름
+
+1. `region`에서 격자(`kma_nx`, `kma_ny`)가 있는 지역을 고릅니다. 기본은 시도만(`WEATHER_REGION_LEVEL=SIDO`, 16곳)이고, `ALL`이면 시군구까지 받습니다.
+2. 지역마다 가장 최근 발표분을 받습니다. 발표는 02·05·08·11·14·17·20·23시이고 발표 10분 뒤부터 조회합니다. 아직 자료가 없다는 응답(`03`)이 오면 한 번 앞 발표분을 씁니다. 격자가 같은 지역은 한 번만 부릅니다.
+3. 하루 한 줄로 합쳐 `(region_code, forecast_date)` 기준으로 덮어씁니다 (`source = SHORT`). 지역마다 커밋해서, 한 곳이 실패해도 나머지는 저장됩니다.
+4. `WEATHER_KEEP_DAYS`(기본 7일)보다 오래된 예보를 지웁니다.
+5. `batch_job_log`에 `BT-010`으로 결과를 남깁니다. 모두 성공하면 `SUCCESS`, 일부만 실패하면 `PARTIAL`, 모두 실패하면 `FAILED`입니다.
+
+- 같은 작업이 겹쳐 돌지 않게 DB advisory lock(`tp_batch:weather`)을 겁니다.
+- 기상청 호출 수는 `api_call_quota`에 세고, 하루 `KMA_DAILY_LIMIT`(기본 1,000회)에 닿으면 남은 지역은 다음 실행으로 넘깁니다. 시도 16곳이면 하루 128회(16곳 × 8번)입니다.
+- 오류 메시지와 로그에는 API 키를 가려서 남깁니다.
+
+### 5.5 설정과 실행
+
+| 환경변수 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `TOUR_DB_HOST`, `TOUR_DB_PORT` | `DB_HOST`, `DB_PORT`와 같음 | `tour_db` 주소 |
+| `TOUR_DB_NAME`, `TOUR_DB_USER` | `tour_db`, `tp_batch` | |
+| `TOUR_DB_PASSWORD` | (없음) | **없으면 스케줄러가 날씨 작업을 등록하지 않습니다** |
+| `KMA_API_KEY` | 비우면 `TOUR_API_SERVICE_KEY` | 공공데이터포털 키. '기상청_단기예보 조회서비스' 활용신청이 필요합니다. 인코딩 키를 넣어도 됩니다 |
+| `KMA_API_AUTH_KEY` | (없음) | 기상청 API 허브 키. 이 키만 있으면 허브 주소를 씁니다 |
+| `KMA_BASE_URL` | 키 종류에 맞춰 고름 | 포털 또는 허브 주소 ([10.2](#102-기상청-단기예보-api-규격-및-격자nx-ny-변환기)) |
+| `KMA_DAILY_LIMIT` | `1000` | 하루 호출 상한 |
+| `WEATHER_CRON` | `0 */3 * * *` | 한국 시간 crontab |
+| `WEATHER_REGION_LEVEL` | `SIDO` | `ALL`이면 시군구까지 |
+| `WEATHER_KEEP_DAYS` | `7` | 이보다 오래된 지난 예보는 지웁니다 |
+
+```bash
+python -m app.cli weather                            # 지금 한 번 받기
+python -m app.cli weather --region PUSAN --dry-run   # DB에 쓰지 않고 합친 결과만 보기 (키 확인용)
+python -m app.cli schedule                           # 상주 스케줄러 (daily + weather)
+```
+
+- 스케줄러는 `TOUR_DB_PASSWORD`와 기상청 키가 **둘 다** 있을 때만 날씨 작업을 등록합니다. 하나라도 없으면 로그에 `[schedule] weather 미등록` 경고만 남고, `batch_job_log`에도 기록이 생기지 않습니다.
+- 정각 실행이 한 시간 넘게 밀리면 건너뛰고 다음 정각에 받습니다.
+- `schedule --run-now`를 주면 시작하자마자 daily와 weather를 한 번씩 돌립니다. 맥미니 컨테이너는 이 옵션 없이 실행하므로, 배포 직후 바로 받으려면 `weather`를 따로 실행합니다 ([infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)).
 
 ---
 
@@ -162,55 +228,23 @@ TourAPI의 데이터는 수만~수십만 건에 달하므로, Python 비동기 �
 
 ## 7. 데이터베이스 스키마 (배치 연관)
 
-### 7.1 장소 메타데이터 테이블 (`tour_places`)
-```sql
-CREATE TABLE tour_places (
-    id BIGSERIAL PRIMARY KEY,
-    content_id VARCHAR(50) UNIQUE NOT NULL, -- TourAPI 고유 ID
-    name VARCHAR(255) NOT NULL,
-    category VARCHAR(50) NOT NULL,          -- TOUR, RESTAURANT, CULTURE, CAFE 등
-    region_code VARCHAR(20) NOT NULL,       -- PUSAN, JEJU, SEOUL 등
-    address VARCHAR(255),
-    latitude DOUBLE PRECISION NOT NULL,
-    longitude DOUBLE PRECISION NOT NULL,
-    is_indoor BOOLEAN DEFAULT false,        -- 실내 여부
-    business_hours TEXT,
-    holiday_info VARCHAR(255),
-    is_deleted BOOLEAN DEFAULT false,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-```
+테이블 정의(DDL)와 권한은 [DATABASE.md](../TP_DOCS/database/DATABASE.md) 4장·6장과 루트 `db/migration`이 기준입니다.
+배치는 `tour_db`에 테이블을 만들지 않고, `tp_batch` 계정으로 데이터만 씁니다 ([decisions/0009](../TP_DOCS/decisions/0009-마이그레이션-한-곳에서-관리.md)).
 
-### 7.2 RAG 벡터 임베딩 테이블 (`tour_embeddings`)
-```sql
--- pgvector 확장 활성화 필요: CREATE EXTENSION IF NOT EXISTS vector;
-CREATE TABLE tour_embeddings (
-    place_id BIGINT PRIMARY KEY REFERENCES tour_places(id) ON DELETE CASCADE,
-    chunk_text TEXT NOT NULL,               -- 임베딩에 사용된 통합 텍스트
-    embedding vector(1536) NOT NULL,        -- 1536차원 벡터 데이터
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+| 테이블 | 배치 작업 | DATABASE.md |
+| :--- | :--- | :--- |
+| `region` | 초기 적재 (단기예보 격자 `kma_nx`·`kma_ny`, 중기예보 구역 `kma_mid_reg_id` 포함) | 4.1 |
+| `tour_places` | BT-001, 003~007, 009, 011 | 4.2 |
+| `tour_place_details` | BT-002 (축제 기간·대표메뉴 포함) | 4.3 |
+| `tour_place_images` | BT-008 | 4.4 |
+| `tour_embeddings` | BT-012 | 4.5 |
+| `weather_forecast` | BT-010 | 4.6 |
+| `schedule_places` | BT-013 인기 장소 집계 (읽기만) | 4.10 |
+| `batch_job_log` | 모든 작업의 실행 기록 (BT-014) | 4.12 |
+| `api_call_quota` | 외부 API 하루 호출 수 | 4.13 |
 
--- HNSW 인덱스 생성 (고속 코사인 유사도 검색용)
-CREATE INDEX idx_tour_embeddings_hnsw 
-ON tour_embeddings 
-USING hnsw (embedding vector_cosine_ops);
-```
-
-### 7.3 기상청 날씨 예보 테이블 (`weather_forecast`)
-```sql
-CREATE TABLE weather_forecast (
-    id BIGSERIAL PRIMARY KEY,
-    region_code VARCHAR(20) NOT NULL,
-    forecast_date DATE NOT NULL,
-    condition_code VARCHAR(20) NOT NULL,    -- RAIN, SUNNY, CLOUDY, SNOW
-    temperature DOUBLE PRECISION,
-    precipitation_prob INT,                 -- 강수확률 (%)
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uk_region_date UNIQUE (region_code, forecast_date)
-);
-```
+- 장소는 지우지 않고 `is_deleted = TRUE`로만 표시합니다 (BT-009). `tp_batch`에는 `tour_places` DELETE 권한이 없습니다.
+- `tour_places`의 `category`는 8개 값입니다: `TOUR_SPOT`, `CULTURE`, `FESTIVAL`, `LEISURE`, `ACCOMMODATION`, `SHOPPING`, `RESTAURANT`, `CAFE` ([10.3](#103-공통-표준-enum-및-env-규격)).
 
 ---
 
@@ -256,6 +290,9 @@ async def fetch_tour_places(
 ## 9. 프로젝트 관리 및 운영 가이드
 
 ### 9.1 패키지 디렉터리 구조
+
+> 아래는 처음 설계한 구조입니다. 지금 코드는 `TP_BATCH/app/` 아래에 있습니다 (명령 `app/cli.py`, 작업 `app/jobs/`, 기상청 `app/kma.py`, `tour_db` 접근 `app/tour_db.py`).
+
 ```text
 tour-batch/
 ├── jobs/                    # 배치 실행 단위 스크립트
@@ -279,8 +316,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 로컬 단일 잡 수동 테스트 실행
-python -m jobs.sync_weather --date 2026-10-22
+# 로컬 단일 잡 수동 테스트 실행 (명령 목록: python -m app.cli --help)
+python -m app.cli weather --region PUSAN --dry-run
 ```
 
 ### 9.3 장애 알림 및 모니터링 (Slack 연동)
@@ -363,7 +400,8 @@ AI 또는 개발자가 실제 연동 코드를 구현할 때 혼선 없이 즉�
 
 ### 10.2 기상청 단기예보 API 규격 및 격자(nx, ny) 변환기
 
-- **Base URL**: `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst`
+- **Base URL**: `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst` (공공데이터포털, 키 파라미터 `serviceKey`)
+  - 기상청 API 허브를 쓸 때: `https://apihub.kma.go.kr/api/typ02/openApi/VilageFcstInfoService_2.0/getVilageFcst` (키 파라미터 `authKey`). 응답 형식은 같습니다.
 - **발표 시각 규칙 (`base_time`)**: `0200`, `0500`, `0800`, `1100`, `1400`, `1700`, `2000`, `2300` (매 3시간 단위 발표, 발표 후 약 10분 뒤 데이터 생성)
 
 #### 위도/경도 ➡️ 기상청 격자(nx, ny) 변환 함수 (Python)
@@ -428,6 +466,7 @@ class CategoryType(str, Enum):
     ACCOMMODATION = "ACCOMMODATION" # 32
     SHOPPING = "SHOPPING"           # 38
     RESTAURANT = "RESTAURANT"       # 39
+    CAFE = "CAFE"                   # 39 중 카페 분류 (구분류 A05020900)
 
 class WeatherCondition(str, Enum):
     SUNNY = "SUNNY"     # 맑음
@@ -437,9 +476,12 @@ class WeatherCondition(str, Enum):
 ```
 
 #### `.env.example`
+
+> 아래는 목표 규격입니다. 지금 코드가 읽는 키는 [`TP_BATCH/.env.example`](./.env.example)을 봅니다 (장소 수집은 `DB_*`로 `aidb`, 날씨는 `TOUR_DB_*`·`KMA_*`, [5.5](#55-설정과-실행)).
+
 ```env
 # Database Settings
-DATABASE_URL=postgresql+psycopg://tour_admin:tour_password@localhost:5432/tour_db
+DATABASE_URL=postgresql+psycopg://tp_batch:<비밀번호>@localhost:5432/tour_db
 REDIS_URL=redis://:tour_redis_pass@localhost:6379/0
 
 # Public APIs

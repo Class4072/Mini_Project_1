@@ -1,4 +1,4 @@
-# 0009. Ollama 커스텀 모델(travel-llama3) 선택
+# 0012. Ollama 커스텀 모델(travel-llama3) 선택
 
 - 날짜: 2026-11-20
 - 상태: 결정

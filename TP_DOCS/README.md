@@ -11,11 +11,11 @@ TP 프로젝트 문서의 입구입니다. 여러 서비스에 걸친 공통 문
 | :--- | :--- | :--- |
 | [architecture](./architecture/) | 시스템 구조, 서비스 간 흐름 | (현재는 루트 [ROOT.md](../ROOT.md)) |
 | [database](./database/) | 통합 DB 스키마, 계정·권한 | [DATABASE.md](./database/DATABASE.md) |
-| [api](./api/) | FE↔BE·BE↔AI API 계약, BE 요청 정리 | — |
+| [api](./api/) | FE↔BE·BE↔AI API 계약, BE 요청 정리 | [확정된 계약](./api/README.md#확정된-계약-2026-11-30-기준) |
 | [infra](./infra/) | 도커, 맥미니 배포, 도메인·터널, CI | [맥미니 배포](./infra/macmini-deploy.md) · [Cloudflare 터널](./infra/cloudflare-tunnel.md) · [CI](./infra/ci.md) |
 | [decisions](./decisions/) | 결정 기록 (왜 이렇게 정했는지) | [목록](./decisions/README.md) |
 | [meetings](./meetings/) | 회의록 | — |
-| [retrospective](./retrospective/) | 시행착오·개선점 (회고, 이력서 정리용) | [11/19 브랜치·계약 점검](./retrospective/2026-11-19-브랜치-계약-점검.md) · [11/23 배포 점검](./retrospective/2026-11-23-배포-점검.md) · [11/29 AI 파이프라인 회고](./retrospective/2026-11-29-AI-파이프라인-통합-회고.md) |
+| [retrospective](./retrospective/) | 시행착오·개선점 (회고, 이력서 정리용) | [11/19 브랜치·계약 점검](./retrospective/2026-11-19-브랜치-계약-점검.md) · [11/23 배포 점검](./retrospective/2026-11-23-배포-점검.md) · [11/29 AI 파이프라인 회고](./retrospective/2026-11-29-AI-파이프라인-통합-회고.md) · [11월 DB·BE·배치](./retrospective/2026-11-30-DB-BE-배치-점검.md) |
 
 ## 서비스 문서 (각 서비스 폴더)
 
