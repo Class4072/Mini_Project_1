@@ -2,8 +2,8 @@
 > **날씨·계절 기반 RAG(Vector DB) 시맨틱 검색 및 지능형 여행 동선 최적화 엔진**
 
 ```markdown
-# 🔗 AI 서비스 Git 저장소 (Repository URL)
-GIT_AI_REPO="https://github.com/<ORGANIZATION_OR_USER>/trp-ai"
+# 🔗 프로젝트 Git 저장소 (Repository URL)
+GIT_REPO="https://github.com/Class4072/Mini_Project_1" (서비스 경로: TP_AI/)
 ```
 
 ---
@@ -40,8 +40,8 @@ Trp AI 엔진은 백엔드로부터 여행 조건(지역, 날짜, 취향 등)과
 | **필요 여부** | **필수 (장소 후보군 추출용)** | **권장 (좌표 오차 방지용)** | **필수 (일정 완성 및 JSON 파싱용)** |
 
 - **도입 모델 (환경변수를 통해 유연하게 주입/변경 가능)**:
-  - **임베딩 모델**: OpenAI (`text-embedding-3-small` 등) 또는 로컬/오픈소스 (`bge-m3`, `KoSimCSE` 등)
-  - **LLM 모델**: Ollama 로컬 LLM (`Llama 3`, `Qwen` 등) 또는 클라우드 API (`Gemini`, `OpenAI` 등)
+  - **임베딩 모델**: 로컬/오픈소스 (`jhgan/ko-sroberta-multitask`, 768차원, CPU 기본) 또는 OpenAI (`text-embedding-3-small` 등)
+  - **LLM 모델**: Ollama 로컬 커스텀 LLM (`travel-llama3` — `TP_AI/Modelfile` 기반 `llama3:latest` 튜닝) 또는 클라우드 API (`Gemini`, `OpenAI` 등)
 
 ---
 
@@ -96,24 +96,26 @@ AI 서비스는 전달받은 날씨와 계절 정보를 결합하여 벡터 검�
 - **맑은 날 쿼리 예시**:
   > *"부산에서 맑고 선선한 가을 날씨를 만끽할 수 있는 야외 산책로, 억새 명소, 전망 좋은 해안가 코스"*
 
-### 3.2 pgvector 하이브리드 검색 쿼리
-순수 벡터 유사도 검색과 함께, 강우 시 야외 장소 배제를 위한 **메타데이터 하이브리드 필터링**을 적용합니다.
+### 3.2 `tour_db` 계층 지역·후보 장소 조회 및 하이브리드 검색
+현재 운영 DB(`tour_db`, `tp_ai` 읽기 전용 계정)에서는 시도/시군구 계층(`region` 테이블의 `parent_code`)을 반영해 복수 지역 코드(`regionCodes`, 예: 전남광주 `["38", "5"]`)를 지원하며, `is_deleted = FALSE`인 장소만 조회합니다.
+
+> **참고**: `tour_embeddings` 벡터 적재 전 단계에서는 지역·카테고리(점심/저녁 `RESTAURANT`, 카페 `CAFE`)·실내 여부(`is_indoor`)·거리 스코어링 기반 임시 후보 선정을 사용하며, 임베딩 적재 완료 후 `tour_embeddings` JOIN 하이브리드 검색으로 확장합니다.
 
 ```sql
--- 비 올 때: 실내(is_indoor=true) 우선 가중치 + 시맨틱 유사도 검색
-SELECT 
-    p.id,
-    p.name,
-    p.category,
-    p.latitude,
-    p.longitude,
-    p.business_hours,
-    1 - (p.embedding <=> :query_vector) AS similarity
+-- 복수 지역코드(시도/시군구 계층) 지원 tour_places + tour_place_details 조회 쿼리
+WITH sido AS (
+  SELECT DISTINCT COALESCE(s.region_code, g.parent_code) AS code
+  FROM unnest(CAST(:codes AS text[])) AS c(code)
+  LEFT JOIN region s ON s.level = 'SIDO' AND (s.tour_area_code = c.code OR s.region_code = c.code)
+  LEFT JOIN region g ON s.region_code IS NULL AND g.level = 'SIGUNGU' AND g.tour_area_code = c.code
+)
+SELECT p.id, p.name, p.category, p.latitude, p.longitude, p.is_indoor,
+       d.open_time, d.close_time, d.closed_weekdays, d.business_hours, d.holiday_info
 FROM tour_places p
-WHERE p.region_code = :regionCode
-  AND (:isRain = false OR p.is_indoor = true)
-ORDER BY similarity DESC
-LIMIT 25;
+LEFT JOIN tour_place_details d ON d.place_id = p.id
+WHERE p.is_deleted = FALSE
+  AND p.region_code IN (SELECT code FROM sido
+                        UNION SELECT region_code FROM region WHERE parent_code IN (SELECT code FROM sido));
 ```
 
 ---
@@ -219,31 +221,36 @@ LLM은 텍스트 추론에는 강하나 숫자로 된 지리 좌표 계산(최�
 
 ### 7.1 신규 여행 일정 생성
 - **Endpoint**: `POST /api/v1/ai/schedule`
-- **Request Body**:
+- **Request Body** (`regionCodes` 복수 배열 지원, 예: 부산 `["6"]`, 전남광주 `["38", "5"]`):
 ```json
 {
-  "regionCode": "PUSAN",
-  "startDate": "2026-10-25",
-  "endDate": "2026-10-26",
-  "theme": "HEALING",
-  "transportation": "PUBLIC",
+  "regionCodes": ["38", "5"],
+  "startDate": "2026-12-05",
+  "endDate": "2026-12-06",
+  "companionType": "FRIENDS",
+  "travelerCount": 3,
+  "transport": "PUBLIC_TRANSIT",
+  "themes": ["FOOD", "NATURE"],
+  "placesPerDay": "NORMAL",
+  "startTime": "NORMAL",
   "dailyWeathers": [
     {
-      "date": "2026-10-25",
+      "date": "2026-12-05",
       "condition": "RAIN",
-      "temp": 16,
-      "precipitationProbability": 80
+      "temp": 8.0,
+      "precipitationProbability": 70
     },
     {
-      "date": "2026-10-26",
+      "date": "2026-12-06",
       "condition": "SUNNY",
-      "temp": 20,
+      "temp": 10.0,
       "precipitationProbability": 10
     }
   ]
 }
 ```
-- **Response**: `200 OK` (상단 5.1 JSON 포맷 규격)
+- **Response**: `200 OK` (상단 5.1 JSON 포맷 규격, `placeId`는 `tour_db.tour_places.id` 반환)
+- **날씨 처리**: BE가 전달한 `dailyWeathers`를 우선 사용하며, 비어 있을 경우 DB(`weather_forecast`)를 직접 조회하지 않고(`tp_ai` 권한 없음) 계절 기반 Fallback으로 추정합니다.
 
 ### 7.2 실시간 대체 일정 재추천 (Reschedule)
 - **Endpoint**: `POST /api/v1/ai/reschedule`
@@ -274,16 +281,17 @@ sequenceDiagram
 
 ## 9. 로컬 LLM 및 서빙 환경 구성
 
-### 9.1 Ollama 컨테이너 기반 로컬 서빙
-`docker-compose.yml`을 통해 로컬 개발 시 GPU/CPU 환경에서 Ollama를 실행합니다.
+### 9.1 호스트 Ollama 기반 로컬 서빙 (`travel-llama3`)
+운영 환경(맥미니)에서는 컨테이너 외부 호스트에서 Ollama를 실행하고, AI 컨테이너는 `OLLAMA_BASE_URL=http://host.docker.internal:11434`로 연동합니다.
 
 ```bash
-# Ollama 모델 풀(Pull)
-docker exec -it tour_ollama ollama pull llama3:8b
+# 베이스 모델 풀 및 커스텀 Modelfile(TP_AI/Modelfile) 빌드
+ollama pull llama3:latest
+ollama create travel-llama3 -f TP_AI/Modelfile
 
 # 로컬 프롬프트 테스트
 curl http://localhost:11434/api/generate -d '{
-  "model": "llama3:8b",
+  "model": "travel-llama3",
   "prompt": "비 오는 부산 여행 코스를 추천해줘",
   "stream": false
 }'
@@ -503,30 +511,35 @@ ai-service/
 
 AI 서비스는 특정 모델이나 버전에 코드가 하드코딩되지 않도록, Pydantic `BaseSettings`를 통해 환경변수로부터 모델 및 접속 정보를 유연하게 주입받습니다.
 
-### 12.1 설정 모델 (`app/core/config.py`)
+### 12.1 설정 모델 (`app/config.py`)
 ```python
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Optional, List
 
 class Settings(BaseSettings):
-    # LLM Provider 설정 (ollama, gemini, openai 등)
+    # Database (tp_ai 읽기 전용 계정, tour_db)
+    DATABASE_URL: str = "postgresql+asyncpg://tp_ai:<PASSWORD>@host.docker.internal:5432/tour_db"
+    REDIS_URL: Optional[str] = None
+
+    # LLM Provider 설정 (ollama, gemini, openai, mock)
     LLM_PROVIDER: str = "ollama"
-    LLM_MODEL_NAME: str = "llama3:8b" # 또는 qwen, gemini-1.5-flash 등
+    LLM_MODEL_NAME: str = "travel-llama3"
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    GEMINI_API_KEY: str | None = None
-    OPENAI_API_KEY: str | None = None
+    GEMINI_API_KEY: Optional[str] = None
+    OPENAI_API_KEY: Optional[str] = None
+    LLM_TIMEOUT_SECONDS: float = 55.0
 
     # Embedding Provider 설정
-    EMBEDDING_PROVIDER: str = "openai" # openai 또는 local
-    EMBEDDING_MODEL_NAME: str = "text-embedding-3-small"
-    EMBEDDING_DIMENSION: int = 1536
+    EMBEDDING_PROVIDER: str = "local"
+    EMBEDDING_MODEL_NAME: str = "jhgan/ko-sroberta-multitask"
+    EMBEDDING_DIMENSION: int = 768
+    EMBEDDING_DEVICE: str = "cpu"
 
-    # Database & Cache
-    DATABASE_URL: str = "postgresql+asyncpg://tour_admin:tour_password@localhost:5432/tour_db"
-    REDIS_URL: str = "redis://:tour_redis_pass@localhost:6379/0
+    # Ollama LLM
+    OLLAMA_MODEL: str = "travel-llama3"
+    OLLAMA_TIMEOUT_SEC: int = 60
 
-    class Config:
-        env_file = ".env"
-        extra = "ignore"
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 settings = Settings()
 ```
@@ -535,19 +548,22 @@ settings = Settings()
 ```env
 # LLM Engine Configuration
 LLM_PROVIDER=ollama
-LLM_MODEL_NAME=llama3:8b
+LLM_MODEL_NAME=travel-llama3
 OLLAMA_BASE_URL=http://localhost:11434
+LLM_TIMEOUT_SECONDS=55.0
+OLLAMA_MODEL=travel-llama3
+OLLAMA_TIMEOUT_SEC=60
 # GEMINI_API_KEY=your_gemini_key_if_used
 # OPENAI_API_KEY=your_openai_key_if_used
 
 # Embedding Model Configuration
-EMBEDDING_PROVIDER=openai
-EMBEDDING_MODEL_NAME=text-embedding-3-small
-EMBEDDING_DIMENSION=1536
+EMBEDDING_PROVIDER=local
+EMBEDDING_MODEL_NAME=jhgan/ko-sroberta-multitask
+EMBEDDING_DIMENSION=768
+EMBEDDING_DEVICE=cpu
 
-# Database & Cache Connection
-DATABASE_URL=postgresql+asyncpg://tour_admin:tour_password@localhost:5432/tour_db
-REDIS_URL=redis://:tour_redis_pass@localhost:6379/0
+# Database Connection (도커 compose에서는 루트 .env의 AI_DATABASE_URL이 덮어씀)
+DATABASE_URL=postgresql+asyncpg://tp_ai:<PASSWORD>@host.docker.internal:5432/tour_db
 ```
 
 ---
