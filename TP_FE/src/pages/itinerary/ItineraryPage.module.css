@@ -1,7 +1,7 @@
-/* 데스크톱 우선(최소 1280px). 지도 전체 위에 헤더·패널·타임라인을 띄운다. */
+/* 데스크톱 우선(최소 1024px, mapInsets.MIN_SCREEN_WIDTH). 지도 전체 위에 헤더·패널·타임라인을 띄운다. */
 .screen {
   position: relative;
-  min-width: 1280px;
+  min-width: 1024px;
   height: 100vh;
   min-height: 720px;
   overflow: hidden;

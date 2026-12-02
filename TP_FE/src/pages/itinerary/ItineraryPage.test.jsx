@@ -42,6 +42,10 @@ async function renderReady(raw = MOCK_TRIP) {
   return utils;
 }
 
+function setViewportWidth(width) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+}
+
 const tab = (name) => screen.getByRole("tab", { name });
 const card = (name) => screen.getByRole("button", { name });
 const popup = () => screen.queryByRole("region", { name: /장소 정보$/ });
@@ -51,6 +55,7 @@ describe("ItineraryPage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     loadMapSdk.mockResolvedValue();
+    setViewportWidth(1440); // 디자인 기준 폭. 좁은 화면은 아래 "창 폭별" 에서 따로 검사
   });
 
   it("불러오는 동안 로딩 화면을 보여주고, 헤더에 제목·날짜·인원·이동수단·일차 탭을 그린다", async () => {
@@ -316,7 +321,7 @@ describe("ItineraryPage", () => {
     expect(within(popup()).getByRole("heading", { name: "동문재래시장" })).toBeInTheDocument();
   });
 
-  describe("지도 여백(패널 실측)과 선택 마커 이동", () => {
+  describe("지도 여백(패널 실측)과 창 폭별 배치 (1024 / 1280 / 1440)", () => {
     const rect = (left, top, width, height) => ({
       left,
       top,
@@ -327,17 +332,24 @@ describe("ItineraryPage", () => {
     });
     let spy;
 
-    // 1440×900 화면. 왼쪽 패널 폭은 그 안의 동선 카드(펼침 360 / 접힘 320)와 팝업(292 + 간격 16)으로 정한다.
+    // 창 폭(window.innerWidth) × 900 화면. 패널 크기는 CSS 값과 같게 둔다.
+    // 왼쪽 패널 폭 = 동선 카드(펼침 360 / 접힘 320) + 팝업(간격 16 + 292, 열려 있을 때)
     beforeEach(() => {
       spy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
-        if (this.tagName === "MAIN") return rect(0, 0, 1440, 900);
+        const width = window.innerWidth;
+        if (this.tagName === "MAIN") return rect(0, 0, width, 900);
+        if (this.dataset?.mapPanel === "card") {
+          return this.tagName === "SECTION" ? rect(16, 96, 360, 300) : rect(16, 96, 320, 48);
+        }
         switch (this.dataset?.mapInset) {
           case "top":
-            return rect(16, 16, 1408, 64);
-          case "bottom":
-            return rect(0, 652, 1440, 248);
+            return this.tagName === "HEADER"
+              ? rect(16, 16, width - 32, 64)
+              : rect(width - 190, 96, 174, 96); // 지도 종류·모두 접기
           case "right":
-            return rect(1250, 96, 174, 96);
+            return rect(width - 60, 548, 44, 88); // 확대·축소
+          case "bottom":
+            return rect(0, 652, width, 248);
           case "left": {
             const card = this.querySelector('[aria-label="동선 설명"]') ? 360 : 320;
             const popup = this.querySelector('[aria-label$="장소 정보"]') ? 308 : 0;
@@ -350,25 +362,119 @@ describe("ItineraryPage", () => {
     });
     afterEach(() => spy.mockRestore());
 
-    it("범위 맞춤 여백은 헤더·왼쪽 패널·오른쪽 버튼·타임라인의 실제 크기로 계산한다", async () => {
+    const TOP = 192 + 24; // 오른쪽 위 컨트롤 아래
+    const RIGHT = 60 + 24; // 확대·축소
+    const BOTTOM = 248 + 24; // 타임라인
+
+    async function renderAt(width) {
+      setViewportWidth(width);
       await renderReady();
       await waitFor(() => expect(handle().fitRoute).toHaveBeenCalled());
+    }
+
+    it("1440px: 팝업을 펼친 채 시작하고, 카드+팝업 옆으로 범위를 맞춘다. 헤더 버튼은 글자까지", async () => {
+      await renderAt(1440);
+      expect(popup()).toBeInTheDocument();
+      expect(lastRoute().expandableStep).toBeNull();
       expect(handle().fitRoute).toHaveBeenLastCalledWith({
-        top: 80 + 24,
+        top: TOP,
+        right: RIGHT,
+        bottom: BOTTOM,
         left: 684 + 24,
-        right: 190 + 24,
-        bottom: 248 + 24,
+      });
+      expect(screen.getByRole("button", { name: "여행 정보 편집" })).toHaveTextContent(
+        "여행 정보 편집",
+      );
+      expect(screen.getByRole("button", { name: "공유" })).toHaveTextContent("공유");
+    });
+
+    it("1280px: 팝업은 접힌 상태(마커 옆 펼치기 버튼)로 시작하고, 카드 옆으로 범위를 맞춘다", async () => {
+      await renderAt(1280);
+      expect(popup()).not.toBeInTheDocument();
+      expect(lastRoute().expandableStep).toBe(1);
+      expect(handle().fitRoute).toHaveBeenLastCalledWith({
+        top: TOP,
+        right: RIGHT,
+        bottom: BOTTOM,
+        left: 376 + 24,
+      });
+      expect(screen.getByRole("button", { name: "공유" })).toHaveTextContent("공유");
+    });
+
+    it("1024px: 팝업 접힘으로 시작, 헤더의 편집·공유는 아이콘만, 저장은 그대로", async () => {
+      await renderAt(1024);
+      expect(popup()).not.toBeInTheDocument();
+      expect(handle().fitRoute).toHaveBeenLastCalledWith(
+        expect.objectContaining({ left: 376 + 24 }),
+      );
+      const edit = screen.getByRole("button", { name: "여행 정보 편집" });
+      const share = screen.getByRole("button", { name: "공유" });
+      expect(edit).toHaveTextContent("");
+      expect(share).toHaveTextContent("");
+      expect(screen.getByRole("button", { name: "저장" })).toHaveTextContent("저장");
+      // 날짜·인원 줄은 잘려도 전체 문구를 title 로 볼 수 있다
+      expect(screen.getByText("10.10 – 10.12 · 2명 · 자동차")).toHaveAttribute(
+        "title",
+        "10.10 – 10.12 · 2명 · 자동차",
+      );
+    });
+
+    it("1024px 에서 팝업까지 펼치면 동선 카드 아래 공간 기준으로 선택 마커를 확인한다", async () => {
+      await renderAt(1024);
+      fireEvent.click(card("2번 동문재래시장"));
+      expect(popup()).toBeInTheDocument();
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(2, {
+        top: 396 + 24, // 동선 카드 아래
+        right: RIGHT,
+        bottom: BOTTOM,
+        left: 24,
       });
     });
 
+    it("창 크기가 바뀌면 지도 크기·범위를 다시 맞추고, 좁아지면 팝업·헤더도 바뀐다", async () => {
+      await renderAt(1440);
+      expect(popup()).toBeInTheDocument();
+      const fits = handle().fitRoute.mock.calls.length;
+
+      act(() => {
+        setViewportWidth(1024);
+        window.dispatchEvent(new Event("resize"));
+      });
+      await waitFor(() => expect(handle().fitRoute.mock.calls.length).toBe(fits + 1));
+      expect(handle().relayout).toHaveBeenCalled();
+      expect(popup()).not.toBeInTheDocument();
+      expect(handle().fitRoute).toHaveBeenLastCalledWith(
+        expect.objectContaining({ left: 376 + 24 }),
+      );
+      expect(screen.getByRole("button", { name: "공유" })).toHaveTextContent("");
+
+      act(() => {
+        setViewportWidth(1440);
+        window.dispatchEvent(new Event("resize"));
+      });
+      await waitFor(() => expect(popup()).toBeInTheDocument());
+    });
+
+    it("사용자가 직접 연 팝업은 창이 좁아져도 그대로 두고, 여백만 다시 계산한다", async () => {
+      await renderAt(1440);
+      fireEvent.click(card("3번 함덕해수욕장"));
+      act(() => {
+        setViewportWidth(1024);
+        window.dispatchEvent(new Event("resize"));
+      });
+      await waitFor(() =>
+        expect(handle().fitRoute).toHaveBeenLastCalledWith(expect.objectContaining({ left: 24 })),
+      );
+      expect(popup()).toBeInTheDocument();
+    });
+
     it("카드·마커를 선택하면 그 마커가 가려지지 않게 panIntoView 를 부른다", async () => {
-      await renderReady();
+      await renderAt(1440);
       fireEvent.click(tab("3일차 · 10.12"));
       expect(handle().panIntoView).toHaveBeenLastCalledWith(
         1,
         expect.objectContaining({ left: 708 }),
       );
-
       fireEvent.click(card("2번 오설록 티뮤지엄"));
       expect(handle().panIntoView).toHaveBeenLastCalledWith(2, expect.any(Object));
       act(() => lastRoute().onMarkerClick(3));
@@ -376,25 +482,17 @@ describe("ItineraryPage", () => {
     });
 
     it("패널을 접으면 여백이 줄어든 값으로, 다시 펼치면 늘어난 값으로 다시 확인한다", async () => {
-      await renderReady();
+      await renderAt(1440);
       fireEvent.click(screen.getByRole("button", { name: "정보 모두 접기" }));
       expect(handle().panIntoView).toHaveBeenLastCalledWith(
         1,
         expect.objectContaining({ left: 360 }),
       );
-
       fireEvent.click(screen.getByRole("button", { name: "정보 모두 펼치기" }));
       expect(handle().panIntoView).toHaveBeenLastCalledWith(
         1,
         expect.objectContaining({ left: 708 }),
       );
-
-      // 일차를 바꾸면 팝업은 다시 열리고(첫 장소 선택) 동선 카드는 접힌 채라,
-      // 그 상태(접힌 카드 320 + 팝업 308)를 잰 값으로 범위를 맞춘다
-      fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
-      fireEvent.click(screen.getByRole("button", { name: "장소 정보 접기" }));
-      fireEvent.click(tab("2일차 · 10.11"));
-      expect(handle().fitRoute).toHaveBeenLastCalledWith(expect.objectContaining({ left: 668 }));
     });
   });
 

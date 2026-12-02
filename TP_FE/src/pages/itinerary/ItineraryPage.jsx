@@ -11,7 +11,8 @@ import MapControls from "./components/MapControls";
 import PlacePopup from "./components/PlacePopup";
 import RouteSummaryCard from "./components/RouteSummaryCard";
 import StatusScreen from "./components/StatusScreen";
-import { measureMapInsets } from "./mapInsets";
+import { useViewportWidth } from "../../hooks/useViewportWidth";
+import { COMPACT_HEADER_WIDTH, measureMapInsets, shouldStartPopupCollapsed } from "./mapInsets";
 import Timeline from "./components/Timeline";
 import styles from "./ItineraryPage.module.css";
 
@@ -37,9 +38,14 @@ function ItineraryView({ trip }) {
   const [dayIndex, setDayIndex] = useState(0);
   const [selectedStep, setSelectedStep] = useState(() => firstStep(trip.days[0]));
   const [infoOpen, setInfoOpen] = useState(true);
-  const [popupOpen, setPopupOpen] = useState(true);
+  // 장소 팝업: 'auto' 면 창 폭에 따라 정한다(좁으면 접힌 상태 = 마커 옆 펼치기 버튼).
+  // 사용자가 직접 열고 접으면 'open' / 'closed'. 일차를 바꾸면 다시 'auto'.
+  const [popupMode, setPopupMode] = useState("auto");
   const [mapType, setMapType] = useState("roadmap");
   const screenRef = useRef(null);
+  const viewportWidth = useViewportWidth();
+  const popupOpen =
+    popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
   const day = trip.days[dayIndex] ?? EMPTY_DAY;
@@ -54,7 +60,7 @@ function ItineraryView({ trip }) {
     (index) => {
       setDayIndex(index);
       setSelectedStep(firstStep(trip.days[index]));
-      setPopupOpen(true);
+      setPopupMode("auto");
     },
     [trip.days],
   );
@@ -62,12 +68,12 @@ function ItineraryView({ trip }) {
   // 타임라인 카드와 지도 마커가 같은 선택 상태를 쓴다.
   const handleSelectPlace = useCallback((step) => {
     setSelectedStep(step);
-    setPopupOpen(true);
+    setPopupMode("open");
   }, []);
 
   const handleToggleAll = () => {
     setInfoOpen(!anyOpen);
-    setPopupOpen(!anyOpen);
+    setPopupMode(anyOpen ? "closed" : "open");
   };
 
   return (
@@ -88,6 +94,7 @@ function ItineraryView({ trip }) {
           emptyView={emptyView}
           viewKey={dayIndex}
           panelKey={`${infoOpen}-${showPopup}`}
+          layoutKey={viewportWidth}
           getInsets={getInsets}
           mapType={mapType}
           onMarkerClick={handleSelectPlace}
@@ -95,11 +102,18 @@ function ItineraryView({ trip }) {
         />
       </ErrorBoundary>
 
-      <ItineraryHeader trip={trip} selectedDayIndex={dayIndex} onSelectDay={handleSelectDay} />
+      <ItineraryHeader
+        trip={trip}
+        selectedDayIndex={dayIndex}
+        onSelectDay={handleSelectDay}
+        compact={viewportWidth < COMPACT_HEADER_WIDTH}
+      />
 
       <div className={styles.leftPanels} data-map-inset="left">
         <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
-        {showPopup && <PlacePopup place={selectedPlace} onCollapse={() => setPopupOpen(false)} />}
+        {showPopup && (
+          <PlacePopup place={selectedPlace} onCollapse={() => setPopupMode("closed")} />
+        )}
       </div>
 
       <MapControls

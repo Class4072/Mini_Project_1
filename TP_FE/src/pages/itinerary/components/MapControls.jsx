@@ -9,7 +9,7 @@ const MAP_TYPES = [
 // 오른쪽 위: 지도/스카이뷰 전환, 정보 모두 접기/펼치기
 export default function MapControls({ mapType, onChangeMapType, anyOpen, onToggleAll }) {
   return (
-    <div className={styles.controls} data-map-inset="right">
+    <div className={styles.controls} data-map-inset="top">
       <div className={styles.segment} role="group" aria-label="지도 종류">
         {MAP_TYPES.map(({ value, label }) => (
           <button

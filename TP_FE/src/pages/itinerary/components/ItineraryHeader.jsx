@@ -6,13 +6,17 @@ import styles from "./ItineraryHeader.module.css";
 const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
 
 // 지도 위 상단 플로팅 헤더. 공유·저장·여행 정보 편집은 2단계 기능이라 자리만 두고 비활성.
-export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay }) {
+// compact(좁은 화면): "여행 정보 편집"·"공유" 는 아이콘만. 날짜·인원 줄은 CSS 로 말줄임, 저장은 항상 보인다.
+export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, compact = false }) {
   const meta = [trip.dateRangeLabel, trip.travelerLabel, trip.transportLabel]
     .filter(Boolean)
     .join(" · ");
 
   return (
-    <header className={styles.header} data-map-inset="top">
+    <header
+      className={[styles.header, compact && styles.compact].filter(Boolean).join(" ")}
+      data-map-inset="top"
+    >
       <div className={styles.brand}>
         <span className={styles.logoMark}>
           <PinIcon size={18} />
@@ -22,11 +26,21 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay })
       <span className={styles.divider} aria-hidden="true" />
       <div className={styles.titleBlock}>
         <h1 className={styles.title}>{trip.title}</h1>
-        {meta && <span className={styles.meta}>{meta}</span>}
+        {meta && (
+          <span className={styles.meta} title={meta}>
+            {meta}
+          </span>
+        )}
       </div>
-      <button type="button" className={styles.editButton} disabled title={NEXT_STEP_HINT}>
+      <button
+        type="button"
+        className={[styles.editButton, compact && styles.iconOnly].filter(Boolean).join(" ")}
+        disabled
+        title={NEXT_STEP_HINT}
+        aria-label={compact ? "여행 정보 편집" : undefined}
+      >
         <PencilIcon size={14} />
-        여행 정보 편집
+        {!compact && "여행 정보 편집"}
       </button>
 
       <div className={styles.tabsWrap}>
@@ -51,9 +65,15 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay })
         )}
       </div>
 
-      <button type="button" className={styles.shareButton} disabled title={NEXT_STEP_HINT}>
+      <button
+        type="button"
+        className={[styles.shareButton, compact && styles.iconOnly].filter(Boolean).join(" ")}
+        disabled
+        title={NEXT_STEP_HINT}
+        aria-label={compact ? "공유" : undefined}
+      >
         <ShareIcon size={16} />
-        공유
+        {!compact && "공유"}
       </button>
       <button type="button" className={styles.saveButton} disabled title={NEXT_STEP_HINT}>
         저장

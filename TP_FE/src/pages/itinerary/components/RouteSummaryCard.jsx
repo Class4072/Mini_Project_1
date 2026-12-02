@@ -14,7 +14,7 @@ export default function RouteSummaryCard({ day, open, onToggle }) {
 
   if (!open) {
     return (
-      <div className={styles.collapsed}>
+      <div className={styles.collapsed} data-map-panel="card">
         <SparkleIcon className={styles.sparkle} />
         <span className={styles.collapsedTitle}>
           {[dayTitle, day.weatherLabel].filter(Boolean).join(" · ")}
@@ -34,7 +34,7 @@ export default function RouteSummaryCard({ day, open, onToggle }) {
   }
 
   return (
-    <section className={styles.card} aria-label="동선 설명">
+    <section className={styles.card} aria-label="동선 설명" data-map-panel="card">
       <div className={styles.head}>
         <h2 className={styles.title}>
           {dayTitle}

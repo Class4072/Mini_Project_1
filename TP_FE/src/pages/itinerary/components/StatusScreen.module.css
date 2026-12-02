@@ -2,7 +2,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 1280px;
+  min-width: 1024px;
   min-height: 100vh;
   padding: 48px;
   background-color: var(--color-map-water);
