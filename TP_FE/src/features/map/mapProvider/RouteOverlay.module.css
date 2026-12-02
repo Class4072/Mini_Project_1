@@ -1,8 +1,9 @@
 /* 일정 동선 오버레이(번호 마커·이름표·구간 칩). 카카오 CustomOverlay 의 content 로 쓰인다. */
-.stop {
-  position: relative;
+/* 이름표 자리는 지도 드래그를 막지 않게 하고, 펼치기 버튼만 클릭을 받는다. */
+.labelWrap {
   display: flex;
   align-items: center;
+  pointer-events: none;
 }
 
 .marker {
@@ -23,13 +24,18 @@
   cursor: pointer;
 }
 
+.marker:focus:not(:focus-visible),
+.expand:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .marker:focus-visible,
 .expand:focus-visible {
   outline: 2px solid var(--color-secondary);
   outline-offset: 2px;
 }
 
-.selected .marker {
+.markerSelected {
   width: 36px;
   height: 36px;
   font-size: 15px;
@@ -40,10 +46,6 @@
 
 .label,
 .expand {
-  position: absolute;
-  top: 50%;
-  left: calc(100% + 6px);
-  transform: translateY(-50%);
   white-space: nowrap;
   font-family: var(--font-sans);
   color: var(--color-ink);
@@ -70,6 +72,7 @@
   font-size: 12px;
   cursor: pointer;
   box-shadow: var(--shadow-md);
+  pointer-events: auto;
 }
 
 .expandName {

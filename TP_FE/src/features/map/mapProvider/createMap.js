@@ -3,6 +3,7 @@ import { renderRoute } from "./routeOverlays";
 
 const ZOOM_ANIMATION_MS = 300;
 const SINGLE_STOP_LEVEL = 5;
+const MARKER_SAFE_MARGIN = 24; // 선택 마커(반지름 18px)가 패널 가장자리에 붙지 않게
 const noop = () => {};
 
 function isSameCenter(a, b) {
@@ -95,6 +96,39 @@ export function createMap(container, { center, level, zoomControl = true }) {
       const bounds = new maps.LatLngBounds();
       routeStops.forEach((stop) => bounds.extend(new maps.LatLng(stop.lat, stop.lng)));
       map.setBounds(bounds, top, right, bottom, left);
+    },
+
+    // step 마커가 패널(padding)에 가려지는 위치면, 패널이 없는 영역의 가운데로 오게 지도를 옮긴다.
+    panIntoView(step, { top = 0, right = 0, bottom = 0, left = 0 } = {}) {
+      const stop = routeStops.find((s) => s.step === step);
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      if (!stop || !width || !height) return;
+      const safe = {
+        left: left + MARKER_SAFE_MARGIN,
+        top: top + MARKER_SAFE_MARGIN,
+        right: width - right - MARKER_SAFE_MARGIN,
+        bottom: height - bottom - MARKER_SAFE_MARGIN,
+      };
+      if (safe.right <= safe.left || safe.bottom <= safe.top) return;
+
+      const projection = map.getProjection();
+      const point = projection.containerPointFromCoords(new maps.LatLng(stop.lat, stop.lng));
+      const inside =
+        point.x >= safe.left &&
+        point.x <= safe.right &&
+        point.y >= safe.top &&
+        point.y <= safe.bottom;
+      if (inside) return;
+
+      const center = projection.containerPointFromCoords(map.getCenter());
+      const target = { x: (safe.left + safe.right) / 2, y: (safe.top + safe.bottom) / 2 };
+      cancelPendingZoom();
+      map.panTo(
+        projection.coordsFromContainerPoint(
+          new maps.Point(center.x + point.x - target.x, center.y + point.y - target.y),
+        ),
+      );
     },
 
     // 'roadmap' | 'skyview' (스카이뷰는 지명이 보이도록 HYBRID 를 쓴다)

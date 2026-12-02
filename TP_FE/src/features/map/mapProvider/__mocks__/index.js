@@ -9,6 +9,7 @@ export const createMap = jest.fn(() => ({
   setRoute: jest.fn(),
   clearRoute: jest.fn(),
   fitRoute: jest.fn(),
+  panIntoView: jest.fn(),
   setMapType: jest.fn(),
   zoomIn: jest.fn(),
   zoomOut: jest.fn(),
