@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { getTrip } from "../../features/itinerary/tripApi";
@@ -312,6 +314,114 @@ describe("ItineraryPage", () => {
     ).toBeInTheDocument();
     fireEvent.click(card("2번 동문재래시장"));
     expect(within(popup()).getByRole("heading", { name: "동문재래시장" })).toBeInTheDocument();
+  });
+
+  describe("지도 여백(패널 실측)과 선택 마커 이동", () => {
+    const rect = (left, top, width, height) => ({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+    });
+    let spy;
+
+    // 1440×900 화면. 왼쪽 패널 폭은 그 안의 동선 카드(펼침 360 / 접힘 320)와 팝업(292 + 간격 16)으로 정한다.
+    beforeEach(() => {
+      spy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
+        if (this.tagName === "MAIN") return rect(0, 0, 1440, 900);
+        switch (this.dataset?.mapInset) {
+          case "top":
+            return rect(16, 16, 1408, 64);
+          case "bottom":
+            return rect(0, 652, 1440, 248);
+          case "right":
+            return rect(1250, 96, 174, 96);
+          case "left": {
+            const card = this.querySelector('[aria-label="동선 설명"]') ? 360 : 320;
+            const popup = this.querySelector('[aria-label$="장소 정보"]') ? 308 : 0;
+            return rect(16, 96, card + popup, 420);
+          }
+          default:
+            return rect(0, 0, 0, 0);
+        }
+      });
+    });
+    afterEach(() => spy.mockRestore());
+
+    it("범위 맞춤 여백은 헤더·왼쪽 패널·오른쪽 버튼·타임라인의 실제 크기로 계산한다", async () => {
+      await renderReady();
+      await waitFor(() => expect(handle().fitRoute).toHaveBeenCalled());
+      expect(handle().fitRoute).toHaveBeenLastCalledWith({
+        top: 80 + 24,
+        left: 684 + 24,
+        right: 190 + 24,
+        bottom: 248 + 24,
+      });
+    });
+
+    it("카드·마커를 선택하면 그 마커가 가려지지 않게 panIntoView 를 부른다", async () => {
+      await renderReady();
+      fireEvent.click(tab("3일차 · 10.12"));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(
+        1,
+        expect.objectContaining({ left: 708 }),
+      );
+
+      fireEvent.click(card("2번 오설록 티뮤지엄"));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(2, expect.any(Object));
+      act(() => lastRoute().onMarkerClick(3));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(3, expect.any(Object));
+    });
+
+    it("패널을 접으면 여백이 줄어든 값으로, 다시 펼치면 늘어난 값으로 다시 확인한다", async () => {
+      await renderReady();
+      fireEvent.click(screen.getByRole("button", { name: "정보 모두 접기" }));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(
+        1,
+        expect.objectContaining({ left: 360 }),
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "정보 모두 펼치기" }));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(
+        1,
+        expect.objectContaining({ left: 708 }),
+      );
+
+      // 일차를 바꾸면 팝업은 다시 열리고(첫 장소 선택) 동선 카드는 접힌 채라,
+      // 그 상태(접힌 카드 320 + 팝업 308)를 잰 값으로 범위를 맞춘다
+      fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
+      fireEvent.click(screen.getByRole("button", { name: "장소 정보 접기" }));
+      fireEvent.click(tab("2일차 · 10.11"));
+      expect(handle().fitRoute).toHaveBeenLastCalledWith(expect.objectContaining({ left: 668 }));
+    });
+  });
+
+  describe("타임라인 카드 포커스 테두리", () => {
+    it("마우스로 누르면 포커스를 옮기지 않아 테두리가 생기지 않는다 (선택은 된다)", async () => {
+      await renderReady();
+      const target = card("2번 동문재래시장");
+      const notPrevented = fireEvent.mouseDown(target);
+      expect(notPrevented).toBe(false);
+      fireEvent.click(target);
+      expect(target).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("키보드 포커스는 그대로 받는다", async () => {
+      await renderReady();
+      const target = card("2번 동문재래시장");
+      act(() => target.focus());
+      expect(target).toHaveFocus();
+      fireEvent.keyDown(target, { key: "Enter" });
+    });
+
+    it("CSS: :focus 는 테두리 없음, :focus-visible 일 때만 디자인 토큰 색 테두리", () => {
+      // eslint-disable-next-line no-undef -- Jest(CommonJS) 에서 제공
+      const css = readFileSync(path.join(__dirname, "components", "Timeline.module.css"), "utf8");
+      expect(css).toMatch(/\.card:focus \{\s*outline: none;\s*\}/);
+      expect(css).toMatch(/\.card:focus-visible \{\s*outline: 2px solid var\(--color-secondary\);/);
+    });
   });
 
   it("사라질 때 지도를 destroy 한다", async () => {

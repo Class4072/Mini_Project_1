@@ -12,7 +12,7 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay })
     .join(" · ");
 
   return (
-    <header className={styles.header}>
+    <header className={styles.header} data-map-inset="top">
       <div className={styles.brand}>
         <span className={styles.logoMark}>
           <PinIcon size={18} />

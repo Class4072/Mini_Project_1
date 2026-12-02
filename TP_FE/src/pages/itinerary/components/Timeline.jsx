@@ -6,6 +6,10 @@ import styles from "./Timeline.module.css";
 
 const TRANSPORT_ICONS = { CAR: CarIcon, PUBLIC_TRANSIT: BusIcon, WALK: WalkIcon };
 
+function preventMouseFocus(event) {
+  event.preventDefault();
+}
+
 const TimelineCard = memo(function TimelineCard({ place, selected, onSelect }) {
   const ref = useRef(null);
   const meta = [place.categoryLabel, place.stayLabel].filter(Boolean).join(" · ");
@@ -23,6 +27,9 @@ const TimelineCard = memo(function TimelineCard({ place, selected, onSelect }) {
       aria-pressed={selected}
       aria-label={`${place.step}번 ${place.placeName}`}
       onClick={() => onSelect(place.step)}
+      // 마우스 클릭으로는 포커스를 옮기지 않는다 (선택 테두리 밖에 포커스 테두리가 겹쳐 보이지 않게).
+      // 키보드(Tab)로 들어온 포커스는 그대로이고 :focus-visible 테두리를 보인다.
+      onMouseDown={preventMouseFocus}
     >
       <span className={styles.cardHead}>
         <span className={styles.number} aria-hidden="true">
@@ -52,7 +59,11 @@ function MoveInfo({ move, transport }) {
 // 하단 가로 타임라인. 카드 사이 이동 정보는 BE 가정 필드(moveToNext)가 있을 때만 그린다.
 export default function Timeline({ day, transport, selectedStep, onSelect }) {
   return (
-    <section className={styles.timeline} aria-label={`${day.dayNumber}일차 타임라인`}>
+    <section
+      className={styles.timeline}
+      aria-label={`${day.dayNumber}일차 타임라인`}
+      data-map-inset="bottom"
+    >
       <h2 className={styles.title}>{day.dayNumber}일차 타임라인</h2>
       {day.places.length === 0 ? (
         <p className={styles.empty}>이 날은 일정이 없어요</p>

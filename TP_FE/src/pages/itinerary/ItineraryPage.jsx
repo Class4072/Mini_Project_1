@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Button from "../../components/Button/Button";
 import ErrorBoundary, { ErrorFallback } from "../../components/ErrorBoundary/ErrorBoundary";
@@ -11,6 +11,7 @@ import MapControls from "./components/MapControls";
 import PlacePopup from "./components/PlacePopup";
 import RouteSummaryCard from "./components/RouteSummaryCard";
 import StatusScreen from "./components/StatusScreen";
+import { measureMapInsets } from "./mapInsets";
 import Timeline from "./components/Timeline";
 import styles from "./ItineraryPage.module.css";
 
@@ -38,6 +39,8 @@ function ItineraryView({ trip }) {
   const [infoOpen, setInfoOpen] = useState(true);
   const [popupOpen, setPopupOpen] = useState(true);
   const [mapType, setMapType] = useState("roadmap");
+  const screenRef = useRef(null);
+  const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
   const day = trip.days[dayIndex] ?? EMPTY_DAY;
   const selectedPlace = day.places.find((place) => place.step === selectedStep) ?? null;
@@ -68,7 +71,7 @@ function ItineraryView({ trip }) {
   };
 
   return (
-    <main className={styles.screen}>
+    <main ref={screenRef} className={styles.screen}>
       <ErrorBoundary
         fallback={(reset) => (
           <ErrorFallback
@@ -84,6 +87,8 @@ function ItineraryView({ trip }) {
           expandableStep={selectedPlace && !showPopup ? selectedStep : null}
           emptyView={emptyView}
           viewKey={dayIndex}
+          panelKey={`${infoOpen}-${showPopup}`}
+          getInsets={getInsets}
           mapType={mapType}
           onMarkerClick={handleSelectPlace}
           onExpand={handleSelectPlace}
@@ -92,7 +97,7 @@ function ItineraryView({ trip }) {
 
       <ItineraryHeader trip={trip} selectedDayIndex={dayIndex} onSelectDay={handleSelectDay} />
 
-      <div className={styles.leftPanels}>
+      <div className={styles.leftPanels} data-map-inset="left">
         <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
         {showPopup && <PlacePopup place={selectedPlace} onCollapse={() => setPopupOpen(false)} />}
       </div>
