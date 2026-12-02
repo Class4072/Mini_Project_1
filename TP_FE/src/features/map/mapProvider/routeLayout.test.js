@@ -46,6 +46,27 @@ describe("layoutRoute", () => {
     expect(visibleChips.has(3)).toBe(false);
   });
 
+  it("이름표 3개가 연달아 겹치면 선택 마커를 먼저 두고, 나머지는 번호 순으로 겹치지 않는 것만 보인다", () => {
+    // 1·2·3 이 6px 간격으로 겹치고, 4 는 떨어져 있다. 2번 선택
+    const items = [item(1, 0, 0), item(2, 6, 6), item(3, 12, 12), item(4, 400, 0)];
+    expect([...layoutRoute(items, 2).visibleLabels].sort()).toEqual([2, 4]);
+    // 선택 없음: 1번이 먼저 자리를 잡고 2·3 은 1번과 겹쳐 숨는다
+    expect([...layoutRoute(items, null).visibleLabels].sort()).toEqual([1, 4]);
+    // 1·3 은 서로 겹치지 않을 만큼 떨어져 있으면(가운데 2번만 둘 다와 겹침) 1·3 이 보인다
+    const chain = [item(1, 0, 0), item(2, 0, 15), item(3, 0, 30)];
+    expect([...layoutRoute(chain, null).visibleLabels].sort()).toEqual([1, 3]);
+  });
+
+  it.each([
+    [99, false],
+    [100, true],
+    [101, true],
+  ])("칩 기준 거리 경계: 두 마커 사이 %ipx → 칩 표시 %s", (distance, shown) => {
+    expect(MIN_CHIP_SEGMENT_PX).toBe(100);
+    const { visibleChips } = layoutRoute([item(1, 0, 0), item(2, distance, 0)], null);
+    expect(visibleChips.has(1)).toBe(shown);
+  });
+
   it("선택 마커는 커서 이름표가 조금 더 오른쪽에서 시작한다", () => {
     expect(labelOffset(true)).toBeGreaterThan(labelOffset(false));
   });

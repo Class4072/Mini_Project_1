@@ -54,6 +54,9 @@
 }
 
 .label {
+  max-width: 176px; /* 이름 160px(LABEL_MAX_WIDTH) + 좌우 여백 */
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 3px 8px;
   border-radius: 6px;
   font-size: 12px;
@@ -76,7 +79,10 @@
 }
 
 .expandName {
+  max-width: 160px; /* LABEL_MAX_WIDTH */
+  overflow: hidden;
   font-weight: 700;
+  text-overflow: ellipsis;
 }
 
 .expandTime {

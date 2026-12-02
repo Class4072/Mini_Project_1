@@ -7,6 +7,7 @@ export const MARKER_RADIUS = 15;
 export const SELECTED_MARKER_RADIUS = 18;
 export const LABEL_GAP = 6; // 마커 가장자리 ~ 이름표 사이
 export const MIN_CHIP_SEGMENT_PX = 100; // 마커 두 개 반지름 + 칩 폭이 들어갈 거리
+export const LABEL_MAX_WIDTH = 160; // 이름표 이름 최대 폭(px). RouteOverlay.module.css 와 같은 값
 
 export function labelOffset(selected) {
   return (selected ? SELECTED_MARKER_RADIUS : MARKER_RADIUS) + LABEL_GAP;

@@ -1,4 +1,4 @@
-import { preventMouseFocus } from "../../../utils/preventMouseFocus";
+import { blurAfterMouseClick } from "./blurAfterMouseClick";
 import styles from "./RegionLabel.module.css";
 
 function createLabelElement(label, onClick) {
@@ -16,16 +16,12 @@ function createLabelElement(label, onClick) {
   name.textContent = label.name;
   button.append(dot, name);
 
-  const handleClick = () => onClick?.(label.code);
-  button.addEventListener("click", handleClick);
-  button.addEventListener("mousedown", preventMouseFocus);
-  return {
-    button,
-    removeListener: () => {
-      button.removeEventListener("click", handleClick);
-      button.removeEventListener("mousedown", preventMouseFocus);
-    },
+  const handleClick = (event) => {
+    onClick?.(label.code);
+    blurAfterMouseClick(event);
   };
+  button.addEventListener("click", handleClick);
+  return { button, removeListener: () => button.removeEventListener("click", handleClick) };
 }
 
 // 지역 라벨을 CustomOverlay 로 그리고, 모두 지우는 함수를 돌려준다.

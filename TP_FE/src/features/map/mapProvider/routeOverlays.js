@@ -1,5 +1,5 @@
-import { preventMouseFocus } from "../../../utils/preventMouseFocus";
-import { labelOffset, layoutRoute } from "./routeLayout";
+import { blurAfterMouseClick } from "./blurAfterMouseClick";
+import { labelOffset, LABEL_MAX_WIDTH, layoutRoute } from "./routeLayout";
 import styles from "./RouteOverlay.module.css";
 
 // 카카오 Polyline 은 CSS 변수를 쓸 수 없어 global.css 와 같은 값을 상수로 둔다 (FRONTEND.md 6장).
@@ -12,7 +12,7 @@ export const Z_INDEX = { chip: 1, label: 2, selectedLabel: 3, marker: 4, selecte
 // 아직 DOM 에 붙지 않아 크기를 잴 수 없을 때 쓰는 이름표 크기 추정값(px)
 const CHAR_WIDTH = 12;
 function estimateLabelSize(stop, expandable) {
-  const nameWidth = stop.name.length * CHAR_WIDTH;
+  const nameWidth = Math.min(stop.name.length * CHAR_WIDTH, LABEL_MAX_WIDTH);
   if (expandable) return { width: nameWidth + (stop.timeLabel ? 96 : 0) + 44, height: 32 };
   return { width: nameWidth + 16, height: 22 };
 }
@@ -44,14 +44,15 @@ function span(className, text) {
   return el;
 }
 
-// 클릭 처리 + 마우스 클릭으로는 포커스를 옮기지 않는다 (키보드 포커스만 :focus-visible 테두리).
+// 클릭 처리. 지도 안에서는 mousedown 을 막지 않는다(지도 드래그 보호). 대신 마우스로 누른 버튼은
+// 클릭 뒤 포커스를 풀어 테두리가 남지 않게 한다. 키보드(Enter·Space)는 포커스·:focus-visible 그대로.
 function listen(element, cleanups, handler) {
-  element.addEventListener("click", handler);
-  element.addEventListener("mousedown", preventMouseFocus);
-  cleanups.push(() => {
-    element.removeEventListener("click", handler);
-    element.removeEventListener("mousedown", preventMouseFocus);
-  });
+  const handleClick = (event) => {
+    handler();
+    blurAfterMouseClick(event);
+  };
+  element.addEventListener("click", handleClick);
+  cleanups.push(() => element.removeEventListener("click", handleClick));
 }
 
 function createMarker(stop, selected, onMarkerClick, cleanups) {
@@ -79,12 +80,14 @@ function createLabel(stop, { selected, expandable, onExpand }, cleanups) {
     label.className = styles.expand;
     label.setAttribute("aria-label", `${stop.name} 장소 정보 펼치기`);
     label.setAttribute("aria-expanded", "false");
+    label.title = stop.name;
     label.append(span(styles.expandName, stop.name));
     if (stop.timeLabel) label.append(span(styles.expandTime, stop.timeLabel));
     label.append(chevronDown());
     listen(label, cleanups, () => onExpand?.(stop.step));
   } else {
     label = span(styles.label, stop.name);
+    label.title = stop.name; // 긴 이름은 말줄임
   }
   wrapper.append(label);
   return { wrapper, label };
@@ -167,7 +170,9 @@ export function renderRoute(
     });
   });
 
+  let active = true;
   const relayout = () => {
+    if (!active) return; // 지운 뒤 늦게 도착한 이벤트·프레임은 무시
     const projection = map.getProjection?.();
     if (!projection) return;
     // 숨긴 요소는 크기가 0 이라 먼저 모두 보이게 한 뒤 잰다.
@@ -195,6 +200,7 @@ export function renderRoute(
   cleanups.push(() => cancelAnimationFrame(frame));
 
   return () => {
+    active = false;
     cleanups.forEach((cleanup) => cleanup());
     overlays.forEach((overlay) => overlay.setMap(null));
   };

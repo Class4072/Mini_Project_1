@@ -1,10 +1,10 @@
 import { fireEvent, within } from "@testing-library/react";
-import { createMap } from "./createMap";
+import { createMap, MIN_FIT_LEVEL } from "./createMap";
 import { ROUTE_LINE_COLOR, Z_INDEX } from "./routeOverlays";
 
 // 카카오 SDK 대신 쓰는 가짜 window.kakao. 만든 오버레이·선을 기록해 검사한다.
 function installFakeKakao() {
-  const created = { overlays: [], polylines: [], controls: [], listeners: [] };
+  const created = { overlays: [], polylines: [], controls: [], listeners: [], maps: [] };
   class LatLng {
     constructor(lat, lng) {
       this.lat = lat;
@@ -63,6 +63,10 @@ function installFakeKakao() {
       this.setMapTypeId = jest.fn();
       this.panTo = jest.fn();
       this.relayout = jest.fn();
+      this.setDraggable = jest.fn();
+      this.setZoomable = jest.fn();
+      this.options = options;
+      created.maps.push(this);
     }
     // 간단한 선형 투영: 확대 수준이 1 줄면 2배 커진다. 지도 가운데가 (400, 300).
     getProjection() {
@@ -109,7 +113,9 @@ function installFakeKakao() {
       ControlPosition: { BOTTOMRIGHT: "BR" },
       MapTypeId: { ROADMAP: "ROADMAP", HYBRID: "HYBRID" },
       event: {
-        addListener: jest.fn((target, type, handler) => created.listeners.push({ type, handler })),
+        addListener: jest.fn((target, type, handler) =>
+          created.listeners.push({ target, type, handler }),
+        ),
         removeListener: jest.fn((target, type, handler) => {
           created.listeners = created.listeners.filter((l) => l.handler !== handler);
         }),
@@ -307,15 +313,101 @@ describe("createMap 동선 표시", () => {
     expect(created.overlays[0].map.relayout).toHaveBeenCalledTimes(1);
   });
 
-  it("마커·펼치기 버튼은 마우스로 눌러도 포커스를 옮기지 않는다 (클릭은 동작)", () => {
-    const onMarkerClick = jest.fn();
-    handle.setRoute({ stops: STOPS, selectedStep: 1, expandableStep: 1, onMarkerClick });
-    const marker = page().getByRole("button", { name: "2번 광치기해변" });
-    expect(fireEvent.mouseDown(marker)).toBe(false);
-    const expand = page().getByRole("button", { name: "성산일출봉 장소 정보 펼치기" });
-    expect(fireEvent.mouseDown(expand)).toBe(false);
-    fireEvent.click(marker);
-    expect(onMarkerClick).toHaveBeenCalledWith(2);
+  describe("지도 영역 마우스 처리 (드래그 보호)", () => {
+    it("마커·펼치기 버튼의 mousedown 은 preventDefault 하지 않는다 (지도 드래그가 mousedown 에서 시작)", () => {
+      handle.setRoute({ stops: STOPS, selectedStep: 1, expandableStep: 1 });
+      expect(fireEvent.mouseDown(page().getByRole("button", { name: "2번 광치기해변" }))).toBe(
+        true,
+      );
+      const expand = page().getByRole("button", { name: "성산일출봉 장소 정보 펼치기" });
+      expect(fireEvent.mouseDown(expand)).toBe(true);
+    });
+
+    it("마우스 클릭이면 클릭 처리 뒤 포커스를 풀고, 키보드(Enter·Space) 클릭이면 포커스를 그대로 둔다", () => {
+      const onMarkerClick = jest.fn();
+      handle.setRoute({ stops: STOPS, selectedStep: 1, onMarkerClick });
+      const marker = page().getByRole("button", { name: "2번 광치기해변" });
+
+      marker.focus();
+      fireEvent.click(marker, { detail: 1 }); // 마우스
+      expect(onMarkerClick).toHaveBeenLastCalledWith(2);
+      expect(marker).not.toHaveFocus();
+
+      marker.focus();
+      fireEvent.click(marker, { detail: 0 }); // 키보드 Enter·Space 가 만드는 click
+      expect(onMarkerClick).toHaveBeenCalledTimes(2);
+      expect(marker).toHaveFocus();
+    });
+
+    it("지도를 드래그 불가로 만들지 않는다 (draggable/zoomable 옵션·setDraggable 호출 없음)", () => {
+      const map = created.maps[0];
+      expect(map.options).not.toHaveProperty("draggable");
+      expect(map.options).not.toHaveProperty("scrollwheel");
+      handle.setRoute({ stops: STOPS, selectedStep: 1 });
+      handle.fitRoute();
+      handle.panIntoView(1, {});
+      expect(map.setDraggable).not.toHaveBeenCalled();
+      expect(map.setZoomable).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("사용자가 지도를 직접 움직였는지 (hasUserMoved)", () => {
+    const fire = (type) =>
+      created.listeners.filter((l) => l.type === type).forEach((l) => l.handler());
+
+    it("드래그·휠·확대/축소 버튼이면 true, 범위 맞춤(fitRoute·setView)을 하면 다시 false", () => {
+      handle.setRoute({ stops: STOPS, selectedStep: 1 });
+      expect(handle.hasUserMoved()).toBe(false);
+      fire("dragstart");
+      expect(handle.hasUserMoved()).toBe(true);
+      handle.fitRoute();
+      expect(handle.hasUserMoved()).toBe(false);
+
+      handle.zoomIn();
+      expect(handle.hasUserMoved()).toBe(true);
+      handle.setView({ center, level: 9 });
+      expect(handle.hasUserMoved()).toBe(false);
+    });
+
+    it("휠은 지도 컨테이너의 wheel 이벤트로 알아채고, 기본 동작을 막지 않는다", () => {
+      const container = document.createElement("div");
+      const own = createMap(container, { center, level: 10, zoomControl: false });
+      expect(fireEvent.wheel(container, { deltaY: -100 })).toBe(true);
+      expect(own.hasUserMoved()).toBe(true);
+      own.destroy();
+      own.setView({ center, level: 9 }); // false 로 되돌린 뒤
+      fireEvent.wheel(container, { deltaY: -100 });
+      expect(own.hasUserMoved()).toBe(false); // destroy 뒤에는 듣지 않는다
+    });
+  });
+
+  it("좌표가 전부 같거나 매우 가까우면 범위 대신 가운데로, 그 밖에도 MIN_FIT_LEVEL 보다 더 확대하지 않는다", () => {
+    const same = STOPS.map((stop) => ({ ...stop, lat: 33.45, lng: 126.94 }));
+    handle.setRoute({ stops: same, selectedStep: 1 });
+    const map = created.overlays[0].map;
+    handle.fitRoute({ top: 10 });
+    expect(map.setBounds).not.toHaveBeenCalled();
+    expect(map.getLevel()).toBe(5);
+    expect(map.getCenter()).toMatchObject({ lat: 33.45, lng: 126.94 });
+
+    // 약 100m 떨어진 두 곳: setBounds 가 level 1 까지 확대해도 MIN_FIT_LEVEL 에서 멈춘다
+    const near = [STOPS[0], { ...STOPS[1], lat: STOPS[0].lat + 0.001, lng: STOPS[0].lng }];
+    handle.setRoute({ stops: near, selectedStep: 1 });
+    map.setBounds.mockImplementation(() => map.setLevel(1));
+    handle.fitRoute();
+    expect(map.setBounds).toHaveBeenCalledTimes(1);
+    expect(map.getLevel()).toBe(MIN_FIT_LEVEL);
+  });
+
+  it("긴 장소 이름의 이름표·펼치기 버튼은 전체 이름을 title 로 둔다 (화면은 CSS 말줄임)", () => {
+    const longName = "제주특별자치도 서귀포시 안덕면 아주아주 긴 이름의 테마파크와 카페";
+    const stops = [{ ...STOPS[0], name: longName }, STOPS[2]];
+    handle.setRoute({ stops, selectedStep: 3, expandableStep: 3 });
+    expect(page().getByTitle(longName)).toHaveTextContent(longName);
+    expect(page().getByRole("button", { name: "비자림 장소 정보 펼치기" })).toHaveAttribute(
+      "title",
+      "비자림",
+    );
   });
 
   it("setView·지도 종류·확대·축소", () => {
@@ -404,5 +496,17 @@ describe("createMap 동선 표시", () => {
     fireEvent.click(marker);
     expect(onMarkerClick).not.toHaveBeenCalled();
     expect(created.listeners.filter((l) => l.type === "zoom_changed")).toHaveLength(0);
+    expect(created.listeners.filter((l) => l.type === "dragstart")).toHaveLength(0);
+  });
+
+  it("지운 뒤 늦게 도착한 zoom_changed 처리기는 아무것도 하지 않는다", () => {
+    handle.setRoute({ stops: STOPS, selectedStep: 3 });
+    const [late] = created.listeners.filter((l) => l.type === "zoom_changed");
+    const label = labelOf(1);
+    const display = label.style.display;
+    handle.destroy();
+    created.maps[0].setLevel(3);
+    expect(() => late.handler()).not.toThrow();
+    expect(label.style.display).toBe(display);
   });
 });
