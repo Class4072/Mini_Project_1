@@ -77,7 +77,7 @@ TP_FE/
 | 화면 | 경로 | 기능 ID | 상태 |
 | :--- | :--- | :--- | :--- |
 | 메인 (지도 탐색 + 질문 흐름) | `/` | — | 구현됨 (mock 응답) |
-| 일정 편집 (지도 전체 + 플로팅 패널, B안) | `/itinerary/:id` | D-16~20, E-21~22 | 자리만 있음 |
+| 일정 결과·편집 (지도 전체 + 플로팅 패널, B안) | `/itinerary/:id` | D-16~20, E-21~22 | 조회 구현됨 (편집은 2단계). AppLayout 밖 |
 | 한눈에 보기 (읽기 전용, C안) | 미정 | — | 예정 |
 | 공유 (링크·이미지) | 미정 | F-26 | 예정 |
 
@@ -93,7 +93,7 @@ TP_FE/
 
 `src/styles/global.css` 의 `:root` 변수만 사용한다. 색·모서리·그림자를 컴포넌트에 직접 쓰지 않는다.
 
-- 주요 색: `--color-primary`(앰버 #F2B01E), `--color-secondary`(인디고 #3949AB)
+- 주요 색: `--color-primary`(앰버 #F2B01E), `--color-secondary`(인디고 #3949AB), `--color-secondary-soft`(인디고 옅은 배경)
 - 글자·면: `--color-ink`, `--color-ink-soft`, `--color-surface`, `--color-bg`, `--color-line`
 - 모서리: `--radius-sm` ~ `--radius-2xl` / 그림자: `--shadow-sm`, `--shadow-md`
 - 폰트: Pretendard (`--font-sans`)
@@ -108,7 +108,7 @@ TP_FE/
   - 로드 Promise 를 캐싱해 여러 번 호출해도 스크립트를 한 번만 넣는다
   - 실패 시 오류를 던지고, 화면은 오류 상태를 보여준다
 - 지도를 쓰는 컴포넌트는 언마운트 시 마커·오버레이·이벤트를 정리한다
-- 동선 표시(예정): 순서 번호 마커는 `CustomOverlay`, 경로는 `Polyline`, 일자별 장소가 모두 보이도록 `LatLngBounds` 로 범위 조정
+- 동선 표시: 순서 번호 마커는 `CustomOverlay`, 경로는 `Polyline`(응답 좌표를 순서대로 잇는 직선, MAP-002 미사용), 일자별 장소가 모두 보이도록 `LatLngBounds` 로 범위 조정 (`createMap().setRoute / fitRoute`)
 
 ## 8. API 통신
 

@@ -1,0 +1,322 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { getTrip } from "../../features/itinerary/tripApi";
+import { MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
+import { TripNotFoundError } from "../../features/itinerary/tripErrors";
+import { toTripView } from "../../features/itinerary/toTripView";
+import { createMap, loadMapSdk } from "../../features/map/mapProvider";
+import { REGION_GEO } from "../../features/map/regionGeo";
+import ItineraryPage from "./ItineraryPage";
+
+jest.mock("../../features/map/mapProvider");
+jest.mock("../../features/itinerary/tripApi");
+
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const handle = () => createMap.mock.results[0].value;
+const lastRoute = () => handle().setRoute.mock.calls.at(-1)[0];
+
+function renderPage(id = "1") {
+  return render(
+    <MemoryRouter initialEntries={[`/itinerary/${id}`]}>
+      <Routes>
+        <Route path="/" element={<h1>메인</h1>} />
+        <Route path="/itinerary/:itineraryId" element={<ItineraryPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+async function renderReady(raw = MOCK_TRIP) {
+  getTrip.mockResolvedValue(toTripView(raw));
+  const utils = renderPage();
+  await screen.findByRole("heading", { level: 1, name: toTripView(raw).title });
+  await waitFor(() => expect(createMap).toHaveBeenCalled());
+  // 지도 준비(ready) 뒤 동선을 그리거나(장소 있음) 지운다(장소 없음).
+  await waitFor(() =>
+    expect(
+      handle().setRoute.mock.calls.length + handle().clearRoute.mock.calls.length,
+    ).toBeGreaterThan(0),
+  );
+  return utils;
+}
+
+const tab = (name) => screen.getByRole("tab", { name });
+const card = (name) => screen.getByRole("button", { name });
+const popup = () => screen.queryByRole("region", { name: /장소 정보$/ });
+const routeCard = () => screen.queryByRole("region", { name: "동선 설명" });
+
+describe("ItineraryPage", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    loadMapSdk.mockResolvedValue();
+  });
+
+  it("불러오는 동안 로딩 화면을 보여주고, 헤더에 제목·날짜·인원·이동수단·일차 탭을 그린다", async () => {
+    getTrip.mockResolvedValue(toTripView(MOCK_TRIP));
+    renderPage("1");
+    expect(screen.getByRole("status")).toHaveTextContent("일정을 불러오는 중이에요");
+
+    expect(await screen.findByRole("heading", { name: "제주 2박 3일" })).toBeInTheDocument();
+    expect(getTrip).toHaveBeenCalledWith("1");
+    expect(screen.getByText("10.10 – 10.12 · 2명 · 자동차")).toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "1일차 · 10.10",
+      "2일차 · 10.11",
+      "3일차 · 10.12",
+    ]);
+    expect(tab("1일차 · 10.10")).toHaveAttribute("aria-selected", "true");
+    // 2단계 기능은 자리만
+    ["공유", "저장", "여행 정보 편집"].forEach((name) =>
+      expect(screen.getByRole("button", { name })).toBeDisabled(),
+    );
+  });
+
+  it("지도에 1일차 동선을 그리고 범위를 맞춘다 (카카오 기본 줌 컨트롤 없이)", async () => {
+    await renderReady();
+    expect(createMap.mock.calls[0][1]).toMatchObject({ zoomControl: false });
+    await waitFor(() => expect(handle().setRoute).toHaveBeenCalled());
+
+    const route = lastRoute();
+    expect(route.stops.map((s) => s.name)).toEqual([
+      "용두암",
+      "동문재래시장",
+      "함덕해수욕장",
+      "서우봉 카페거리",
+    ]);
+    expect(route.stops[0]).toEqual({
+      step: 1,
+      name: "용두암",
+      lat: 33.5165,
+      lng: 126.512,
+      timeLabel: "10:00 – 10:40",
+      nextMoveLabel: "8분",
+    });
+    expect(route.selectedStep).toBe(1);
+    expect(route.expandableStep).toBeNull();
+    expect(handle().fitRoute).toHaveBeenCalledTimes(1);
+  });
+
+  it("일차 탭을 바꾸면 지도 동선·동선 카드·타임라인이 그 일차로 바뀌고 선택은 첫 장소로", async () => {
+    await renderReady();
+    fireEvent.click(card("3번 함덕해수욕장"));
+
+    fireEvent.click(tab("2일차 · 10.11"));
+    expect(tab("2일차 · 10.11")).toHaveAttribute("aria-selected", "true");
+    expect(lastRoute().stops.map((s) => s.name)).toEqual([
+      "성산일출봉",
+      "광치기해변",
+      "섭지코지",
+      "비자림",
+      "월정리 해변",
+    ]);
+    expect(lastRoute().selectedStep).toBe(1);
+    expect(handle().fitRoute).toHaveBeenCalledTimes(2);
+
+    expect(within(routeCard()).getByRole("heading")).toHaveTextContent("2일차 · 10월 11일 (일)");
+    expect(within(routeCard()).getByText("맑음 21°")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "2일차 타임라인" })).toBeInTheDocument();
+    expect(card("1번 성산일출봉")).toHaveAttribute("aria-pressed", "true");
+    expect(within(popup()).getByRole("heading", { name: "성산일출봉" })).toBeInTheDocument();
+  });
+
+  it("타임라인 카드를 누르면 지도 마커 선택과 팝업이 바뀐다 (선택만 바뀔 때는 범위를 다시 맞추지 않는다)", async () => {
+    await renderReady(MOCK_TRIP);
+    fireEvent.click(tab("2일차 · 10.11"));
+    fireEvent.click(card("4번 비자림"));
+
+    expect(card("4번 비자림")).toHaveAttribute("aria-pressed", "true");
+    expect(card("1번 성산일출봉")).toHaveAttribute("aria-pressed", "false");
+    expect(lastRoute().selectedStep).toBe(4);
+    expect(handle().fitRoute).toHaveBeenCalledTimes(2);
+
+    const place = within(popup());
+    expect(place.getByRole("heading", { name: "비자림" })).toBeInTheDocument();
+    expect(place.getByText("14:00 – 15:30 · 체류 1시간 30분 · 실외")).toBeInTheDocument();
+    expect(
+      place.getByText("햇빛이 강한 오후 시간이라 그늘진 숲길을 배치했어요."),
+    ).toBeInTheDocument();
+    expect(place.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("지도 마커를 누르면 타임라인 카드 선택과 팝업이 바뀐다", async () => {
+    await renderReady();
+    act(() => lastRoute().onMarkerClick(3));
+    expect(card("3번 함덕해수욕장")).toHaveAttribute("aria-pressed", "true");
+    expect(within(popup()).getByRole("heading", { name: "함덕해수욕장" })).toBeInTheDocument();
+    expect(lastRoute().selectedStep).toBe(3);
+  });
+
+  it("이미지가 있으면 팝업에 보여준다", async () => {
+    const raw = clone(MOCK_TRIP);
+    raw.dailySchedules[0].places[0].imageUrl = "https://example.com/a.jpg";
+    await renderReady(raw);
+    expect(within(popup()).getByRole("img", { name: "용두암" })).toHaveAttribute(
+      "src",
+      "https://example.com/a.jpg",
+    );
+  });
+
+  it("팝업을 접으면 닫히고 선택 마커 이름표가 펼치기 버튼이 된다. 펼치기를 누르면 다시 열린다", async () => {
+    await renderReady();
+    fireEvent.click(screen.getByRole("button", { name: "장소 정보 접기" }));
+    expect(popup()).not.toBeInTheDocument();
+    expect(lastRoute().expandableStep).toBe(1);
+
+    act(() => lastRoute().onExpand(1));
+    expect(popup()).toBeInTheDocument();
+    expect(lastRoute().expandableStep).toBeNull();
+  });
+
+  it("동선 설명 카드를 접으면 한 줄 요약, 펼치면 다시 전체", async () => {
+    await renderReady();
+    expect(within(routeCard()).getByText(/^공항에서 가까운 용두암부터/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
+    expect(routeCard()).not.toBeInTheDocument();
+    expect(screen.getByText("1일차 · 흐림 19°")).toBeInTheDocument();
+    expect(screen.getByText("4곳 · 52분 · 31.2km")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "동선 설명 펼치기" }));
+    expect(routeCard()).toBeInTheDocument();
+  });
+
+  it("정보 모두 접기/펼치기는 동선 카드와 장소 팝업을 함께 접고 편다", async () => {
+    await renderReady();
+    fireEvent.click(screen.getByRole("button", { name: "정보 모두 접기" }));
+    expect(routeCard()).not.toBeInTheDocument();
+    expect(popup()).not.toBeInTheDocument();
+    expect(lastRoute().expandableStep).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "정보 모두 펼치기" }));
+    expect(routeCard()).toBeInTheDocument();
+    expect(popup()).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "정보 모두 접기" })).toBeInTheDocument();
+  });
+
+  it("지도/스카이뷰 전환, 확대·축소 버튼은 mapProvider 를 부른다", async () => {
+    await renderReady();
+    await screen.findByRole("button", { name: "확대" });
+    fireEvent.click(screen.getByRole("button", { name: "스카이뷰" }));
+    expect(handle().setMapType).toHaveBeenLastCalledWith("skyview");
+    expect(screen.getByRole("button", { name: "스카이뷰" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "축소" }));
+    expect(handle().zoomIn).toHaveBeenCalledTimes(1);
+    expect(handle().zoomOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("타임라인 카드에 시간·장소명·카테고리·체류·메모, 카드 사이에 이동 정보를 보여준다", async () => {
+    await renderReady();
+    const first = card("1번 용두암");
+    expect(first).toHaveTextContent("10:00");
+    expect(first).toHaveTextContent("관광지 · 40분");
+    expect(card("2번 동문재래시장")).toHaveTextContent("메모 · 고기국수 줄 서는 곳");
+    expect(screen.getByLabelText("다음 장소까지 이동 8분 2.3km")).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/^다음 장소까지 이동/)).toHaveLength(3);
+  });
+
+  it("BE 가정 필드가 없으면 그 영역만 숨긴다", async () => {
+    const raw = clone(MOCK_TRIP);
+    raw.dailySchedules.forEach((day) => {
+      delete day.routeDescription;
+      delete day.totalMoveMinutes;
+      delete day.totalDistanceMeters;
+      day.places.forEach((p) => {
+        delete p.moveToNext;
+        delete p.memo;
+      });
+    });
+    await renderReady(raw);
+
+    expect(within(routeCard()).queryByText("AI 동선 설명")).not.toBeInTheDocument();
+    expect(within(routeCard()).getByText("장소")).toBeInTheDocument();
+    expect(within(routeCard()).queryByText("이동 시간")).not.toBeInTheDocument();
+    expect(within(routeCard()).queryByText("이동 거리")).not.toBeInTheDocument();
+    expect(screen.queryAllByLabelText(/^다음 장소까지 이동/)).toHaveLength(0);
+    expect(card("2번 동문재래시장")).not.toHaveTextContent("메모");
+    expect(lastRoute().stops.every((s) => s.nextMoveLabel === null)).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
+    expect(screen.getByText("4곳")).toBeInTheDocument();
+  });
+
+  it("장소가 0곳인 일차는 지도를 지역 중심으로 옮기고 타임라인에 '이 날은 일정이 없어요'", async () => {
+    const raw = clone(MOCK_TRIP);
+    raw.dailySchedules[2].places = [];
+    await renderReady(raw);
+    await waitFor(() => expect(handle().setRoute).toHaveBeenCalled());
+
+    fireEvent.click(tab("3일차 · 10.12"));
+    expect(screen.getByText("이 날은 일정이 없어요")).toBeInTheDocument();
+    expect(handle().clearRoute).toHaveBeenCalled();
+    expect(handle().setView).toHaveBeenLastCalledWith({
+      center: REGION_GEO["39"].center,
+      level: REGION_GEO["39"].level,
+    });
+    expect(popup()).not.toBeInTheDocument();
+    expect(within(routeCard()).getByText("0곳")).toBeInTheDocument();
+
+    // 다른 일차로 돌아가면 다시 동선
+    fireEvent.click(tab("1일차 · 10.10"));
+    expect(lastRoute().stops).toHaveLength(4);
+  });
+
+  it.each([
+    ["FAILED", "일정을 만들지 못했어요"],
+    ["GENERATING", "아직 일정을 만들고 있어요"],
+  ])("trip status 가 %s 면 지도 대신 안내 화면과 처음으로 버튼", async (status, title) => {
+    getTrip.mockResolvedValue(toTripView({ ...MOCK_TRIP, status, dailySchedules: [] }));
+    renderPage();
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    expect(loadMapSdk).not.toHaveBeenCalled();
+    expect(createMap).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "처음으로" }));
+    expect(screen.getByRole("heading", { name: "메인" })).toBeInTheDocument();
+  });
+
+  it("없는 일정(404)이면 안내와 처음으로", async () => {
+    getTrip.mockRejectedValue(new TripNotFoundError());
+    renderPage("99");
+    expect(
+      await screen.findByRole("heading", { name: "일정을 찾을 수 없어요" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "처음으로" }));
+    expect(screen.getByRole("heading", { name: "메인" })).toBeInTheDocument();
+  });
+
+  it("불러오기 오류면 다시 시도로 재요청한다", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+    getTrip
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockResolvedValueOnce(toTripView(MOCK_TRIP));
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "일정을 불러오지 못했어요" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect(await screen.findByRole("heading", { name: "제주 2박 3일" })).toBeInTheDocument();
+    expect(getTrip).toHaveBeenCalledTimes(2);
+    consoleError.mockRestore();
+  });
+
+  it("지도 SDK 를 못 불러와도 헤더·타임라인은 그대로 쓴다", async () => {
+    loadMapSdk.mockRejectedValue(new Error("load failed"));
+    getTrip.mockResolvedValue(toTripView(MOCK_TRIP));
+    renderPage();
+    expect(
+      await screen.findByText("지도를 불러오지 못했어요. 아래 타임라인에서 일정을 확인해 주세요."),
+    ).toBeInTheDocument();
+    fireEvent.click(card("2번 동문재래시장"));
+    expect(within(popup()).getByRole("heading", { name: "동문재래시장" })).toBeInTheDocument();
+  });
+
+  it("사라질 때 지도를 destroy 한다", async () => {
+    const { unmount } = await renderReady();
+    unmount();
+    expect(handle().destroy).toHaveBeenCalledTimes(1);
+  });
+});
