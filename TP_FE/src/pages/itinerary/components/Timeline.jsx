@@ -32,7 +32,9 @@ const TimelineCard = memo(function TimelineCard({ place, selected, onSelect }) {
         </span>
         {place.startTime && <span className={styles.time}>{place.startTime}</span>}
       </span>
-      <span className={styles.name}>{place.placeName}</span>
+      <span className={styles.name} title={place.placeName}>
+        {place.placeName}
+      </span>
       {meta && <span className={styles.meta}>{meta}</span>}
       {place.memo && <span className={styles.memo}>{place.memo}</span>}
     </button>

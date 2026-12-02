@@ -1,5 +1,6 @@
 import PencilIcon from "../../../components/icons/PencilIcon";
 import PinIcon from "../../../components/icons/PinIcon";
+import { useRef } from "react";
 import ShareIcon from "../../../components/icons/ShareIcon";
 import styles from "./ItineraryHeader.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
@@ -9,6 +10,21 @@ const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
 // 지도 위 상단 플로팅 헤더. 공유·저장·여행 정보 편집은 2단계 기능이라 자리만 두고 비활성.
 // compact(좁은 화면): "여행 정보 편집"·"공유" 는 아이콘만. 날짜·인원 줄은 CSS 로 말줄임, 저장은 항상 보인다.
 export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, compact = false }) {
+  const tabRefs = useRef([]);
+  // 탭 키보드: ←/→ 로 이전·다음 일차(끝에서 반대쪽으로), Home/End 로 처음·마지막. 고르면서 포커스도 옮긴다.
+  const handleTabKeyDown = (event) => {
+    const last = trip.days.length - 1;
+    const next = {
+      ArrowRight: selectedDayIndex === last ? 0 : selectedDayIndex + 1,
+      ArrowLeft: selectedDayIndex === 0 ? last : selectedDayIndex - 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    onSelectDay(next);
+    tabRefs.current[next]?.focus();
+  };
   const meta = [trip.dateRangeLabel, trip.travelerLabel, trip.transportLabel]
     .filter(Boolean)
     .join(" · ");
@@ -47,7 +63,12 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
 
       <div className={styles.tabsWrap}>
         {trip.days.length > 0 && (
-          <div role="tablist" aria-label="일차" className={styles.tabs}>
+          <div
+            role="tablist"
+            aria-label="일차"
+            className={styles.tabs}
+            onKeyDown={handleTabKeyDown}
+          >
             {trip.days.map((day, index) => {
               const selected = index === selectedDayIndex;
               return (
@@ -56,7 +77,11 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
                   type="button"
                   onMouseDown={preventMouseFocus}
                   role="tab"
+                  ref={(element) => {
+                    tabRefs.current[index] = element;
+                  }}
                   aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
                   className={[styles.tab, selected && styles.tabSelected].filter(Boolean).join(" ")}
                   onClick={() => onSelectDay(index)}
                 >

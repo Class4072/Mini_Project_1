@@ -27,7 +27,9 @@ export default function PlacePopup({ place, onCollapse }) {
         <span className={styles.number} aria-hidden="true">
           {place.step}
         </span>
-        <h2 className={styles.name}>{place.placeName}</h2>
+        <h2 className={styles.name} title={place.placeName}>
+          {place.placeName}
+        </h2>
         <button
           type="button"
           onMouseDown={preventMouseFocus}

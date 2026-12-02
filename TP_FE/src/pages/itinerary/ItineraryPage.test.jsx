@@ -468,54 +468,144 @@ describe("ItineraryPage", () => {
       expect(popup()).toBeInTheDocument();
     });
 
-    it("카드·마커를 선택하면 그 마커가 가려지지 않게 panIntoView 를 부른다", async () => {
+    it("카드·마커를 선택하면 그 마커가 가려지지 않게 panIntoView (일차 전환만으로는 부르지 않음)", async () => {
       await renderAt(1440);
       fireEvent.click(tab("3일차 · 10.12"));
+      expect(handle().panIntoView).not.toHaveBeenCalled();
+
+      fireEvent.click(card("2번 오설록 티뮤지엄"));
       expect(handle().panIntoView).toHaveBeenLastCalledWith(
-        1,
+        2,
         expect.objectContaining({ left: 708 }),
       );
-      fireEvent.click(card("2번 오설록 티뮤지엄"));
-      expect(handle().panIntoView).toHaveBeenLastCalledWith(2, expect.any(Object));
       act(() => lastRoute().onMarkerClick(3));
       expect(handle().panIntoView).toHaveBeenLastCalledWith(3, expect.any(Object));
     });
 
-    it("패널을 접으면 여백이 줄어든 값으로, 다시 펼치면 늘어난 값으로 다시 확인한다", async () => {
+    it("패널을 접고 펼치는 것만으로는 지도를 옮기지 않고, 다음 선택 때 그때의 패널 크기로 계산한다", async () => {
       await renderAt(1440);
       fireEvent.click(screen.getByRole("button", { name: "정보 모두 접기" }));
-      expect(handle().panIntoView).toHaveBeenLastCalledWith(
-        1,
-        expect.objectContaining({ left: 360 }),
-      );
       fireEvent.click(screen.getByRole("button", { name: "정보 모두 펼치기" }));
+      fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
+      expect(handle().panIntoView).not.toHaveBeenCalled();
+
+      // 동선 카드 접힘(320) + 팝업(308) 상태에서 고르면 그 크기로
+      fireEvent.click(card("3번 함덕해수욕장"));
       expect(handle().panIntoView).toHaveBeenLastCalledWith(
-        1,
-        expect.objectContaining({ left: 708 }),
+        3,
+        expect.objectContaining({ left: 16 + 320 + 308 + 24 }),
       );
     });
   });
 
-  it("일차 탭을 포함한 화면의 모든 버튼은 마우스로 눌러도 포커스를 옮기지 않는다", async () => {
-    await renderReady();
-    await screen.findByRole("button", { name: "확대" });
-    // 비활성 버튼(공유·저장·편집)은 포커스를 받지 않으므로 제외
-    const buttons = [...screen.getAllByRole("tab"), ...screen.getAllByRole("button")].filter(
-      (button) => !button.disabled,
-    );
-    expect(buttons.length).toBeGreaterThan(12);
-    buttons.forEach((button) => {
-      expect([
-        button.textContent || button.getAttribute("aria-label"),
-        fireEvent.mouseDown(button),
-      ]).toEqual([button.textContent || button.getAttribute("aria-label"), false]);
+  describe("드래그·자동 이동 (지도 드래그 불가 회귀)", () => {
+    const counts = () => ({
+      setRoute: handle().setRoute.mock.calls.length,
+      fitRoute: handle().fitRoute.mock.calls.length,
+      setView: handle().setView.mock.calls.length,
+      relayout: handle().relayout.mock.calls.length,
+      panIntoView: handle().panIntoView.mock.calls.length,
+    });
+    const canvas = () => createMap.mock.calls[0][0];
+
+    it("같은 일차에서 리렌더만으로는 setRoute·fitRoute 를 다시 부르지 않는다", async () => {
+      await renderReady();
+      const before = counts();
+      // 지도 종류 전환·동선 카드 접기/펼치기·리렌더를 일으키는 조작
+      fireEvent.click(screen.getByRole("button", { name: "스카이뷰" }));
+      fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
+      fireEvent.click(screen.getByRole("button", { name: "동선 설명 펼치기" }));
+      fireEvent.click(screen.getByRole("button", { name: "지도" }));
+      expect(counts()).toEqual(before);
     });
 
-    // 탭은 마우스로 눌러도 전환되고, 키보드 포커스는 받는다
-    fireEvent.click(tab("2일차 · 10.11"));
-    expect(tab("2일차 · 10.11")).toHaveAttribute("aria-selected", "true");
-    act(() => tab("3일차 · 10.12").focus());
-    expect(tab("3일차 · 10.12")).toHaveFocus();
+    it("사용자가 지도를 움직인 뒤(드래그·휠)에는 창 크기가 바뀌어도 범위를 다시 맞추지 않고, 카드를 고르면 panIntoView 는 동작한다", async () => {
+      await renderReady();
+      const before = counts();
+      handle().hasUserMoved.mockReturnValue(true); // dragstart 이후
+      act(() => {
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: 700 });
+        window.dispatchEvent(new Event("resize"));
+      });
+      await waitFor(() => expect(handle().relayout.mock.calls.length).toBe(before.relayout + 1));
+      expect(counts()).toMatchObject({ fitRoute: before.fitRoute, setView: before.setView });
+
+      fireEvent.click(card("3번 함덕해수욕장"));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(3, expect.any(Object));
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 768 });
+    });
+
+    it("창 크기가 그대로면 resize 이벤트가 와도 relayout·fitRoute 를 반복하지 않고, 실제로 바뀌면 한 번만", async () => {
+      await renderReady();
+      const before = counts();
+      for (let i = 0; i < 5; i += 1) {
+        act(() => window.dispatchEvent(new Event("resize")));
+        await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      }
+      expect(counts()).toEqual(before);
+
+      act(() => {
+        setViewportWidth(1300);
+        window.dispatchEvent(new Event("resize"));
+      });
+      await waitFor(() => expect(handle().relayout.mock.calls.length).toBe(before.relayout + 1));
+      expect(handle().fitRoute.mock.calls.length).toBe(before.fitRoute + 1);
+    });
+
+    it("지도 영역의 mousedown·wheel 은 preventDefault 되지 않는다", async () => {
+      await renderReady();
+      expect(fireEvent.mouseDown(canvas())).toBe(true);
+      expect(fireEvent.wheel(canvas(), { deltaY: -100 })).toBe(true);
+    });
+
+    it("지도 위 패널·컨트롤을 감싸는 상자는 pointer-events: none, 실제 패널·버튼만 auto", () => {
+      // eslint-disable-next-line no-undef -- Jest(CommonJS) 에서 제공
+      const css = (file) => readFileSync(path.join(__dirname, file), "utf8");
+      const page = css("ItineraryPage.module.css");
+      const controls = css("components/MapControls.module.css");
+      expect(page).toMatch(/\.leftPanels \{[^}]*pointer-events: none;/);
+      expect(page).toMatch(/\.leftPanels > \* \{\s*pointer-events: auto;/);
+      expect(controls).toMatch(/\.controls \{[^}]*pointer-events: none;/);
+      expect(controls).toMatch(/\.controls > \* \{\s*pointer-events: auto;/);
+    });
+  });
+
+  describe("일차 탭 키보드", () => {
+    it("←/→ 로 이전·다음 일차(끝에서는 반대쪽), Home/End 로 처음·마지막. 선택과 포커스가 함께 움직인다", async () => {
+      await renderReady();
+      const tablist = screen.getByRole("tablist", { name: "일차" });
+      expect(screen.getAllByRole("tab").map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+
+      act(() => tab("1일차 · 10.10").focus());
+      fireEvent.keyDown(tablist, { key: "ArrowRight" });
+      expect(tab("2일차 · 10.11")).toHaveAttribute("aria-selected", "true");
+      expect(tab("2일차 · 10.11")).toHaveFocus();
+      expect(screen.getAllByRole("tab").map((t) => t.tabIndex)).toEqual([-1, 0, -1]);
+      expect(lastRoute().stops[0].name).toBe("성산일출봉");
+
+      fireEvent.keyDown(tablist, { key: "End" });
+      expect(tab("3일차 · 10.12")).toHaveFocus();
+      fireEvent.keyDown(tablist, { key: "ArrowRight" });
+      expect(tab("1일차 · 10.10")).toHaveAttribute("aria-selected", "true");
+      fireEvent.keyDown(tablist, { key: "ArrowLeft" });
+      expect(tab("3일차 · 10.12")).toHaveFocus();
+      fireEvent.keyDown(tablist, { key: "Home" });
+      expect(tab("1일차 · 10.10")).toHaveFocus();
+    });
+  });
+
+  it("긴 장소 이름은 카드·팝업에서 말줄임되고 전체 이름을 title 로 볼 수 있다", async () => {
+    const longName = "제주특별자치도 제주시 아주아주 긴 이름의 전통시장과 먹자골목";
+    const raw = clone(MOCK_TRIP);
+    raw.dailySchedules[0].places[0].placeName = longName;
+    await renderReady(raw);
+    const titled = screen.getAllByTitle(longName);
+    expect(titled.map((el) => el.tagName)).toEqual(expect.arrayContaining(["SPAN", "H2"]));
+    // eslint-disable-next-line no-undef -- Jest(CommonJS) 에서 제공
+    const css = (file) => readFileSync(path.join(__dirname, "components", file), "utf8");
+    [css("Timeline.module.css"), css("PlacePopup.module.css")].forEach((text) =>
+      expect(text).toMatch(/\.name \{[^}]*text-overflow: ellipsis;/),
+    );
   });
 
   describe("타임라인 카드 포커스 테두리", () => {

@@ -6,19 +6,19 @@ import styles from "./ItineraryMap.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 일정 동선 지도. 카카오 SDK 는 mapProvider 를 통해서만 쓴다.
-// - stops 가 있으면 동선을 그리고, viewKey(일차)가 바뀔 때 범위를 맞춘다
-// - stops 가 비면 동선을 지우고 emptyView(지역 중심)로 옮긴다
-// - getInsets(): 지도 위 패널이 가리는 여백(실측). 범위 맞춤과 선택 마커 이동에 쓴다
-// - layoutKey(창 폭)가 바뀌면 지도 크기를 다시 잡고(relayout) 범위를 다시 맞춘다
-// - 선택이 바뀌거나 패널이 열리고 닫히면(panelKey) 선택 마커가 패널에 가려질 때만 지도를 옮긴다
+// 지도를 자동으로 움직이는 경우는 아래뿐이다. 그 밖(리렌더·패널 접기/펼치기·드래그 뒤)에는 움직이지 않는다.
+// - 범위 맞춤(fitRoute / 장소 없으면 emptyView): 최초 로드, 일차 전환(viewKey),
+//   실제로 창 크기가 바뀐 경우(layoutKey) 중 사용자가 지도를 직접 움직이지 않았을 때
+// - 선택 마커 보이게 하기(panIntoView): 사용자가 카드·마커·펼치기 버튼으로 고를 때마다(panRequest)
+// - getInsets(): 지도 위 패널이 가리는 여백(실측)
 export default function ItineraryMap({
   stops,
   selectedStep,
   expandableStep,
   emptyView,
   viewKey,
-  panelKey,
   layoutKey,
+  panRequest,
   getInsets,
   mapType,
   onMarkerClick,
@@ -57,21 +57,33 @@ export default function ItineraryMap({
     mapRef.current.setRoute({ stops, selectedStep, expandableStep, onMarkerClick, onExpand });
   }, [status, stops, selectedStep, expandableStep, onMarkerClick, onExpand]);
 
-  // 일차가 바뀌거나 창 크기가 바뀔 때(layoutKey) 범위를 맞춘다. (선택만 바뀔 때는 움직이지 않는다)
-  useEffect(() => {
-    if (status !== "ready") return;
-    mapRef.current.relayout();
+  const frameDay = () => {
     if (stops.length === 0) mapRef.current.setView(emptyView);
     else mapRef.current.fitRoute(getInsets());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, viewKey, layoutKey]);
+  };
 
-  // 범위 맞춤 뒤에 실행되도록 위 effect 다음에 둔다.
+  // 최초 로드·일차 전환: 범위 맞춤
   useEffect(() => {
-    if (status !== "ready" || selectedStep === null || stops.length === 0) return;
-    mapRef.current.panIntoView(selectedStep, getInsets());
+    if (status === "ready") frameDay();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, viewKey, layoutKey, selectedStep, panelKey]);
+  }, [status, viewKey]);
+
+  // 실제로 창 크기가 바뀐 경우: 지도 크기를 다시 잡고, 사용자가 지도를 움직이지 않았을 때만 범위를 다시 맞춘다
+  const lastLayoutKey = useRef(layoutKey);
+  useEffect(() => {
+    if (status !== "ready" || lastLayoutKey.current === layoutKey) return;
+    lastLayoutKey.current = layoutKey;
+    mapRef.current.relayout();
+    if (!mapRef.current.hasUserMoved()) frameDay();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, layoutKey]);
+
+  // 사용자가 장소를 고를 때마다: 그 마커가 패널에 가려지면 지도를 옮긴다 (드래그한 뒤에도 동작)
+  useEffect(() => {
+    if (status !== "ready" || !panRequest) return;
+    mapRef.current.panIntoView(panRequest.step, getInsets());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, panRequest]);
 
   useEffect(() => {
     if (status === "ready") mapRef.current.setMapType(mapType);

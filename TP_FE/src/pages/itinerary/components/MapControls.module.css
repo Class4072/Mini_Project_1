@@ -7,6 +7,11 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+  pointer-events: none; /* 감싸는 상자는 지도 이벤트를 막지 않고, 실제 버튼 묶음만 받는다 */
+}
+
+.controls > * {
+  pointer-events: auto;
 }
 
 .segment {

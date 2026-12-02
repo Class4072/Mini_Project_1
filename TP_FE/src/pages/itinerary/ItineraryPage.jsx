@@ -11,7 +11,7 @@ import MapControls from "./components/MapControls";
 import PlacePopup from "./components/PlacePopup";
 import RouteSummaryCard from "./components/RouteSummaryCard";
 import StatusScreen from "./components/StatusScreen";
-import { useViewportWidth } from "../../hooks/useViewportWidth";
+import { useViewportSizeKey, useViewportWidth } from "../../hooks/useViewportWidth";
 import { COMPACT_HEADER_WIDTH, measureMapInsets, shouldStartPopupCollapsed } from "./mapInsets";
 import Timeline from "./components/Timeline";
 import styles from "./ItineraryPage.module.css";
@@ -44,6 +44,9 @@ function ItineraryView({ trip }) {
   const [mapType, setMapType] = useState("roadmap");
   const screenRef = useRef(null);
   const viewportWidth = useViewportWidth();
+  const viewportSizeKey = useViewportSizeKey();
+  // 사용자가 카드·마커·펼치기 버튼으로 장소를 고른 요청. 같은 장소를 다시 골라도 새 요청이다.
+  const [panRequest, setPanRequest] = useState(null);
   const popupOpen =
     popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
@@ -69,6 +72,7 @@ function ItineraryView({ trip }) {
   const handleSelectPlace = useCallback((step) => {
     setSelectedStep(step);
     setPopupMode("open");
+    setPanRequest((prev) => ({ step, id: (prev?.id ?? 0) + 1 }));
   }, []);
 
   const handleToggleAll = () => {
@@ -93,8 +97,8 @@ function ItineraryView({ trip }) {
           expandableStep={selectedPlace && !showPopup ? selectedStep : null}
           emptyView={emptyView}
           viewKey={dayIndex}
-          panelKey={`${infoOpen}-${showPopup}`}
-          layoutKey={viewportWidth}
+          layoutKey={viewportSizeKey}
+          panRequest={panRequest}
           getInsets={getInsets}
           mapType={mapType}
           onMarkerClick={handleSelectPlace}
