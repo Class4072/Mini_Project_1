@@ -1,0 +1,101 @@
+/* 일정 동선 오버레이(번호 마커·이름표·구간 칩). 카카오 CustomOverlay 의 content 로 쓰인다. */
+.stop {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 3px solid var(--color-surface);
+  border-radius: 50%;
+  background-color: var(--color-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.marker:focus-visible,
+.expand:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+.selected .marker {
+  width: 36px;
+  height: 36px;
+  font-size: 15px;
+  box-shadow:
+    0 0 0 5px var(--color-primary-soft),
+    var(--shadow-md);
+}
+
+.label,
+.expand {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 6px);
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.label {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.expand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border: 1.5px solid var(--color-primary);
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+}
+
+.expandName {
+  font-weight: 700;
+}
+
+.expandTime {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-soft);
+}
+
+.expandIcon {
+  color: var(--color-secondary);
+}
+
+.chip {
+  padding: 3px 9px;
+  border: 1.5px solid var(--color-secondary);
+  border-radius: 999px;
+  background-color: var(--color-surface);
+  color: var(--color-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
