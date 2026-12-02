@@ -496,6 +496,28 @@ describe("ItineraryPage", () => {
     });
   });
 
+  it("일차 탭을 포함한 화면의 모든 버튼은 마우스로 눌러도 포커스를 옮기지 않는다", async () => {
+    await renderReady();
+    await screen.findByRole("button", { name: "확대" });
+    // 비활성 버튼(공유·저장·편집)은 포커스를 받지 않으므로 제외
+    const buttons = [...screen.getAllByRole("tab"), ...screen.getAllByRole("button")].filter(
+      (button) => !button.disabled,
+    );
+    expect(buttons.length).toBeGreaterThan(12);
+    buttons.forEach((button) => {
+      expect([
+        button.textContent || button.getAttribute("aria-label"),
+        fireEvent.mouseDown(button),
+      ]).toEqual([button.textContent || button.getAttribute("aria-label"), false]);
+    });
+
+    // 탭은 마우스로 눌러도 전환되고, 키보드 포커스는 받는다
+    fireEvent.click(tab("2일차 · 10.11"));
+    expect(tab("2일차 · 10.11")).toHaveAttribute("aria-selected", "true");
+    act(() => tab("3일차 · 10.12").focus());
+    expect(tab("3일차 · 10.12")).toHaveFocus();
+  });
+
   describe("타임라인 카드 포커스 테두리", () => {
     it("마우스로 누르면 포커스를 옮기지 않아 테두리가 생기지 않는다 (선택은 된다)", async () => {
       await renderReady();

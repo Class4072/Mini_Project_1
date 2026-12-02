@@ -2,6 +2,7 @@ import PencilIcon from "../../../components/icons/PencilIcon";
 import PinIcon from "../../../components/icons/PinIcon";
 import ShareIcon from "../../../components/icons/ShareIcon";
 import styles from "./ItineraryHeader.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
 
@@ -34,6 +35,7 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
       </div>
       <button
         type="button"
+        onMouseDown={preventMouseFocus}
         className={[styles.editButton, compact && styles.iconOnly].filter(Boolean).join(" ")}
         disabled
         title={NEXT_STEP_HINT}
@@ -52,6 +54,7 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
                 <button
                   key={day.scheduleId ?? day.dayNumber}
                   type="button"
+                  onMouseDown={preventMouseFocus}
                   role="tab"
                   aria-selected={selected}
                   className={[styles.tab, selected && styles.tabSelected].filter(Boolean).join(" ")}
@@ -67,6 +70,7 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
 
       <button
         type="button"
+        onMouseDown={preventMouseFocus}
         className={[styles.shareButton, compact && styles.iconOnly].filter(Boolean).join(" ")}
         disabled
         title={NEXT_STEP_HINT}
@@ -75,7 +79,13 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
         <ShareIcon size={16} />
         {!compact && "공유"}
       </button>
-      <button type="button" className={styles.saveButton} disabled title={NEXT_STEP_HINT}>
+      <button
+        type="button"
+        onMouseDown={preventMouseFocus}
+        className={styles.saveButton}
+        disabled
+        title={NEXT_STEP_HINT}
+      >
         저장
       </button>
     </header>

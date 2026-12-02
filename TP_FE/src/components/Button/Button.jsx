@@ -1,4 +1,5 @@
 import styles from "./Button.module.css";
+import { preventMouseFocus } from "../../utils/preventMouseFocus";
 
 export default function Button({
   variant = "primary",
@@ -13,7 +14,7 @@ export default function Button({
     .join(" ");
 
   return (
-    <button type={type} className={classNames} {...props}>
+    <button type={type} onMouseDown={preventMouseFocus} className={classNames} {...props}>
       {children}
     </button>
   );

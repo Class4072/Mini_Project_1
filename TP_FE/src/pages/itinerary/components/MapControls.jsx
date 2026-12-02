@@ -1,5 +1,6 @@
 import LayersIcon from "../../../components/icons/LayersIcon";
 import styles from "./MapControls.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 const MAP_TYPES = [
   { value: "roadmap", label: "지도" },
@@ -15,6 +16,7 @@ export default function MapControls({ mapType, onChangeMapType, anyOpen, onToggl
           <button
             key={value}
             type="button"
+            onMouseDown={preventMouseFocus}
             aria-pressed={mapType === value}
             className={[styles.segmentButton, mapType === value && styles.segmentSelected]
               .filter(Boolean)
@@ -25,7 +27,12 @@ export default function MapControls({ mapType, onChangeMapType, anyOpen, onToggl
           </button>
         ))}
       </div>
-      <button type="button" className={styles.toggleAll} onClick={onToggleAll}>
+      <button
+        type="button"
+        onMouseDown={preventMouseFocus}
+        className={styles.toggleAll}
+        onClick={onToggleAll}
+      >
         <LayersIcon />
         {anyOpen ? "정보 모두 접기" : "정보 모두 펼치기"}
       </button>

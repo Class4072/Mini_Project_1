@@ -4,6 +4,7 @@ import { logger } from "../../utils/logger";
 import { createMap, loadMapSdk } from "./mapProvider";
 import { getLabelPosition, NATIONAL_VIEW, REGION_GEO } from "./regionGeo";
 import styles from "./RegionMap.module.css";
+import { preventMouseFocus } from "../../utils/preventMouseFocus";
 
 function labelState(code, selectedCode) {
   if (!selectedCode) return "default";
@@ -77,6 +78,7 @@ export default function RegionMap({ regions, selectedRegionCode, onSelectRegion 
             <button
               key={code}
               type="button"
+              onMouseDown={preventMouseFocus}
               className={styles.shortcut}
               aria-label={`${name} 선택`}
               onClick={() => onSelectRegion(code)}

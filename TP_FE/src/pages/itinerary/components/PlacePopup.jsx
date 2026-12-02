@@ -1,5 +1,6 @@
 import ChevronUpIcon from "../../../components/icons/ChevronUpIcon";
 import styles from "./PlacePopup.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 function indoorLabel(isIndoor) {
   if (isIndoor === true) return "실내";
@@ -29,6 +30,7 @@ export default function PlacePopup({ place, onCollapse }) {
         <h2 className={styles.name}>{place.placeName}</h2>
         <button
           type="button"
+          onMouseDown={preventMouseFocus}
           className={styles.collapse}
           aria-label="장소 정보 접기"
           aria-expanded="true"

@@ -1,3 +1,4 @@
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 import styles from "./RegionLabel.module.css";
 
 function createLabelElement(label, onClick) {
@@ -17,7 +18,14 @@ function createLabelElement(label, onClick) {
 
   const handleClick = () => onClick?.(label.code);
   button.addEventListener("click", handleClick);
-  return { button, removeListener: () => button.removeEventListener("click", handleClick) };
+  button.addEventListener("mousedown", preventMouseFocus);
+  return {
+    button,
+    removeListener: () => {
+      button.removeEventListener("click", handleClick);
+      button.removeEventListener("mousedown", preventMouseFocus);
+    },
+  };
 }
 
 // 지역 라벨을 CustomOverlay 로 그리고, 모두 지우는 함수를 돌려준다.

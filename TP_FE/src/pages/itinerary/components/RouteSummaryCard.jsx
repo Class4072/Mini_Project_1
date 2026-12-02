@@ -3,6 +3,7 @@ import ChevronUpIcon from "../../../components/icons/ChevronUpIcon";
 import SparkleIcon from "../../../components/icons/SparkleIcon";
 import WeatherIcon from "../../../components/icons/WeatherIcon";
 import styles from "./RouteSummaryCard.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 왼쪽 위 동선 설명 카드. 이동 시간·거리·AI 설명은 BE 가정 필드라 값이 있을 때만 보여준다.
 export default function RouteSummaryCard({ day, open, onToggle }) {
@@ -22,6 +23,7 @@ export default function RouteSummaryCard({ day, open, onToggle }) {
         <span className={styles.collapsedSummary}>{summary}</span>
         <button
           type="button"
+          onMouseDown={preventMouseFocus}
           className={styles.iconButton}
           aria-label="동선 설명 펼치기"
           aria-expanded="false"
@@ -48,6 +50,7 @@ export default function RouteSummaryCard({ day, open, onToggle }) {
         )}
         <button
           type="button"
+          onMouseDown={preventMouseFocus}
           className={styles.iconButton}
           aria-label="동선 설명 접기"
           aria-expanded="true"

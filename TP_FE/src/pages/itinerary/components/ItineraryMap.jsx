@@ -3,6 +3,7 @@ import MinusIcon from "../../../components/icons/MinusIcon";
 import PlusIcon from "../../../components/icons/PlusIcon";
 import { createMap, loadMapSdk } from "../../../features/map/mapProvider";
 import styles from "./ItineraryMap.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 일정 동선 지도. 카카오 SDK 는 mapProvider 를 통해서만 쓴다.
 // - stops 가 있으면 동선을 그리고, viewKey(일차)가 바뀔 때 범위를 맞춘다
@@ -87,10 +88,20 @@ export default function ItineraryMap({
       )}
       {status === "ready" && (
         <div className={styles.zoom} data-map-inset="right">
-          <button type="button" aria-label="확대" onClick={() => mapRef.current?.zoomIn()}>
+          <button
+            type="button"
+            onMouseDown={preventMouseFocus}
+            aria-label="확대"
+            onClick={() => mapRef.current?.zoomIn()}
+          >
             <PlusIcon size={18} />
           </button>
-          <button type="button" aria-label="축소" onClick={() => mapRef.current?.zoomOut()}>
+          <button
+            type="button"
+            onMouseDown={preventMouseFocus}
+            aria-label="축소"
+            onClick={() => mapRef.current?.zoomOut()}
+          >
             <MinusIcon size={18} />
           </button>
         </div>

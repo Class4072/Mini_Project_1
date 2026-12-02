@@ -6,6 +6,7 @@ import {
   TRAVELER_COUNT_PRESETS,
 } from "../../../features/trip-request/tripRequestOptions";
 import styles from "./TravelerCountStep.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 마지막 프리셋("6명 이상")부터는 아래 조절 박스로 인원을 맞춘다.
 const STEPPER_MIN = TRAVELER_COUNT_PRESETS.at(-1).value;
@@ -43,6 +44,7 @@ export default function TravelerCountStep({ value, onChange, maxTravelers = MAX_
         <div className={styles.controls}>
           <button
             type="button"
+            onMouseDown={preventMouseFocus}
             className={styles.stepperButton}
             aria-label="인원 줄이기"
             disabled={!isStepperActive || value <= STEPPER_MIN}
@@ -55,6 +57,7 @@ export default function TravelerCountStep({ value, onChange, maxTravelers = MAX_
           </span>
           <button
             type="button"
+            onMouseDown={preventMouseFocus}
             className={styles.stepperButton}
             aria-label="인원 늘리기"
             disabled={!isStepperActive || (maxTravelers !== null && value >= maxTravelers)}
