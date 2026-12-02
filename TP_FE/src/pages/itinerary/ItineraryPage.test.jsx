@@ -3,6 +3,7 @@ import path from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { getTrip } from "../../features/itinerary/tripApi";
+import { REAL_TRIP_RESPONSE } from "../../features/itinerary/__fixtures__/tripDetail.real";
 import { MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
 import { TripNotFoundError } from "../../features/itinerary/tripErrors";
 import { toTripView } from "../../features/itinerary/toTripView";
@@ -631,6 +632,163 @@ describe("ItineraryPage", () => {
       const css = readFileSync(path.join(__dirname, "components", "Timeline.module.css"), "utf8");
       expect(css).toMatch(/\.card:focus \{\s*outline: none;\s*\}/);
       expect(css).toMatch(/\.card:focus-visible \{\s*outline: 2px solid var\(--color-secondary\);/);
+    });
+  });
+
+  describe("선택 마커 보이게 하기 (사용자 선택마다)", () => {
+    const rect = (left, top, width, height) => ({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+    });
+    let spy;
+    // 1440×900, 왼쪽 패널 폭 = 동선 카드(360/320) + 팝업(308, 열려 있을 때)
+    beforeEach(() => {
+      spy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
+        if (this.tagName === "MAIN") return rect(0, 0, 1440, 900);
+        if (this.dataset?.mapInset === "left") {
+          const card = this.querySelector('[aria-label="동선 설명"]') ? 360 : 320;
+          const popup = this.querySelector('[aria-label$="장소 정보"]') ? 308 : 0;
+          return rect(16, 96, card + popup, 420);
+        }
+        return rect(0, 0, 0, 0);
+      });
+    });
+    afterEach(() => spy.mockRestore());
+
+    it("마지막 카드를 골라도 같은 규칙으로 panIntoView", async () => {
+      await renderReady();
+      fireEvent.click(card("4번 서우봉 카페거리"));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(
+        4,
+        expect.objectContaining({ left: 708 }),
+      );
+    });
+
+    it("일차를 바꾼 직후에 카드를 고르면 그 일차의 장소로 panIntoView", async () => {
+      await renderReady();
+      fireEvent.click(tab("2일차 · 10.11"));
+      fireEvent.click(card("5번 월정리 해변"));
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(5, expect.any(Object));
+      expect(lastRoute().stops).toHaveLength(5);
+    });
+
+    it("펼치기 버튼으로 팝업을 다시 열면 팝업이 열린 여백으로 panIntoView (같은 장소라도)", async () => {
+      await renderReady();
+      fireEvent.click(screen.getByRole("button", { name: "장소 정보 접기" }));
+      expect(handle().panIntoView).not.toHaveBeenCalled();
+      act(() => lastRoute().onExpand(1));
+      expect(popup()).toBeInTheDocument();
+      expect(handle().panIntoView).toHaveBeenLastCalledWith(
+        1,
+        expect.objectContaining({ left: 708 }),
+      );
+      act(() => lastRoute().onMarkerClick(1)); // 같은 마커를 다시 눌러도 새 요청
+      expect(handle().panIntoView).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("접근성", () => {
+    it("접기/펼치기 버튼의 aria-expanded 가 실제 상태와 같다", async () => {
+      await renderReady();
+      expect(screen.getByRole("button", { name: "동선 설명 접기" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: "장소 정보 접기" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
+      expect(screen.getByRole("button", { name: "동선 설명 펼치기" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(routeCard()).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "장소 정보 접기" }));
+      expect(popup()).not.toBeInTheDocument();
+      // 팝업이 닫히면 지도 펼치기 버튼(aria-expanded=false 는 mapProvider 테스트에서 검사)으로 넘긴다
+      expect(lastRoute().expandableStep).toBe(1);
+    });
+
+    it("타임라인 카드는 키보드로 고를 수 있는 버튼이고, 키보드로 누르면 포커스가 남는다", async () => {
+      await renderReady();
+      const target = card("3번 함덕해수욕장");
+      expect(target.tagName).toBe("BUTTON");
+      expect(target).toHaveAttribute("type", "button");
+      act(() => target.focus());
+      // Enter·Space 는 브라우저가 click(detail 0)으로 바꿔 보낸다 (jsdom 은 키→클릭 변환을 하지 않아 click 으로 검사)
+      fireEvent.click(target, { detail: 0 });
+      expect(target).toHaveAttribute("aria-pressed", "true");
+      expect(target).toHaveFocus();
+    });
+  });
+
+  describe("데이터 경계", () => {
+    it("일차가 1개(당일치기)면 탭 하나를 선택 상태로 보여준다", async () => {
+      const raw = clone(MOCK_TRIP);
+      raw.endDate = raw.startDate;
+      raw.dailySchedules = raw.dailySchedules.slice(0, 1);
+      await renderReady(raw);
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("제주 당일치기");
+      expect(screen.getAllByRole("tab")).toHaveLength(1);
+      expect(tab("1일차 · 10.10")).toHaveAttribute("aria-selected", "true");
+      fireEvent.keyDown(screen.getByRole("tablist"), { key: "ArrowRight" });
+      expect(tab("1일차 · 10.10")).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("reason·imageUrl·stayTimeMinutes·startTime·endTime 이 null 인 장소도 있는 값만 보여준다", async () => {
+      const raw = clone(MOCK_TRIP);
+      Object.assign(raw.dailySchedules[0].places[0], {
+        reason: null,
+        imageUrl: null,
+        stayTimeMinutes: null,
+        startTime: null,
+        endTime: null,
+      });
+      await renderReady(raw);
+      const place = within(popup());
+      expect(place.getByRole("heading", { name: "용두암" })).toBeInTheDocument();
+      expect(place.getByText("실외")).toBeInTheDocument();
+      expect(place.queryByText("AI 추천 이유")).not.toBeInTheDocument();
+      expect(place.queryByRole("img")).not.toBeInTheDocument();
+      expect(card("1번 용두암")).toHaveTextContent(/^1용두암관광지$/);
+      expect(lastRoute().stops[0].timeLabel).toBeNull();
+    });
+
+    it("실제 응답 형태(가정 필드 없음) 픽스처로 화면 전체를 그린다", async () => {
+      await renderReady(REAL_TRIP_RESPONSE.data);
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+        "제주 맞춤 여행 3일 코스",
+      );
+      expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+        "1일차 · 12.06",
+        "2일차 · 12.07",
+      ]);
+      // 동선 카드: 날씨(기온 없음), 장소 수만. AI 설명·이동 시간·거리 없음
+      const summary = within(routeCard());
+      expect(summary.getByText("맑음")).toBeInTheDocument();
+      expect(summary.getByText("3곳")).toBeInTheDocument();
+      expect(summary.queryByText("AI 동선 설명")).not.toBeInTheDocument();
+      expect(summary.queryByText("이동 시간")).not.toBeInTheDocument();
+      // 팝업: 시간·체류·실내외, 추천 이유, 이미지
+      const place = within(popup());
+      expect(place.getByRole("heading", { name: "이상한나라의 앨리스" })).toBeInTheDocument();
+      expect(place.getByText("10:00 – 11:30 · 체류 1시간 30분 · 실외")).toBeInTheDocument();
+      expect(place.getByRole("img", { name: "이상한나라의 앨리스" })).toBeInTheDocument();
+      // 타임라인: 카드 3장, 이동 정보 없음
+      expect(screen.getAllByRole("button", { name: /^\d번 / })).toHaveLength(3);
+      expect(screen.queryAllByLabelText(/^다음 장소까지 이동/)).toHaveLength(0);
+      // 지도: 응답 좌표로 3곳, 칩 없음
+      expect(lastRoute().stops.map((s) => s.name)).toEqual([
+        "이상한나라의 앨리스",
+        "진미명가",
+        "나비정원",
+      ]);
+      expect(lastRoute().stops.every((s) => s.nextMoveLabel === null)).toBe(true);
     });
   });
 
