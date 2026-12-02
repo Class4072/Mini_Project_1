@@ -62,6 +62,7 @@ function installFakeKakao() {
       this.setBounds = jest.fn();
       this.setMapTypeId = jest.fn();
       this.panTo = jest.fn();
+      this.relayout = jest.fn();
     }
     // 간단한 선형 투영: 확대 수준이 1 줄면 2배 커진다. 지도 가운데가 (400, 300).
     getProjection() {
@@ -298,6 +299,23 @@ describe("createMap 동선 표시", () => {
     handle.clearRoute();
     handle.fitRoute();
     expect(map.setBounds).not.toHaveBeenCalled();
+  });
+
+  it("relayout 은 카카오 map.relayout 을 부른다 (창 크기 변경)", () => {
+    handle.setRoute({ stops: STOPS, selectedStep: 1 });
+    handle.relayout();
+    expect(created.overlays[0].map.relayout).toHaveBeenCalledTimes(1);
+  });
+
+  it("마커·펼치기 버튼은 마우스로 눌러도 포커스를 옮기지 않는다 (클릭은 동작)", () => {
+    const onMarkerClick = jest.fn();
+    handle.setRoute({ stops: STOPS, selectedStep: 1, expandableStep: 1, onMarkerClick });
+    const marker = page().getByRole("button", { name: "2번 광치기해변" });
+    expect(fireEvent.mouseDown(marker)).toBe(false);
+    const expand = page().getByRole("button", { name: "성산일출봉 장소 정보 펼치기" });
+    expect(fireEvent.mouseDown(expand)).toBe(false);
+    fireEvent.click(marker);
+    expect(onMarkerClick).toHaveBeenCalledWith(2);
   });
 
   it("setView·지도 종류·확대·축소", () => {

@@ -1,3 +1,4 @@
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 import { labelOffset, layoutRoute } from "./routeLayout";
 import styles from "./RouteOverlay.module.css";
 
@@ -43,9 +44,14 @@ function span(className, text) {
   return el;
 }
 
+// 클릭 처리 + 마우스 클릭으로는 포커스를 옮기지 않는다 (키보드 포커스만 :focus-visible 테두리).
 function listen(element, cleanups, handler) {
   element.addEventListener("click", handler);
-  cleanups.push(() => element.removeEventListener("click", handler));
+  element.addEventListener("mousedown", preventMouseFocus);
+  cleanups.push(() => {
+    element.removeEventListener("click", handler);
+    element.removeEventListener("mousedown", preventMouseFocus);
+  });
 }
 
 function createMarker(stop, selected, onMarkerClick, cleanups) {

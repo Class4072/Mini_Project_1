@@ -131,6 +131,11 @@ export function createMap(container, { center, level, zoomControl = true }) {
       );
     },
 
+    // 지도 컨테이너 크기가 바뀐 뒤(창 크기 변경) 지도 크기를 다시 잡는다.
+    relayout() {
+      map.relayout();
+    },
+
     // 'roadmap' | 'skyview' (스카이뷰는 지명이 보이도록 HYBRID 를 쓴다)
     setMapType(type) {
       map.setMapTypeId(type === "skyview" ? maps.MapTypeId.HYBRID : maps.MapTypeId.ROADMAP);
