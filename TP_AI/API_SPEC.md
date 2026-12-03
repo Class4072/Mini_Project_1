@@ -22,20 +22,20 @@ flowchart TD
     API -->|"AIScheduleRequest DTO 검증"| Service["AIScheduleService"]
     
     subgraph Engine ["TP_AI 코어 엔진"]
-        Service -->|"1단계: 시맨틱 검색"| RAG["pgvector HNSW 검색 (30개 추출)"]
-        RAG -->|"하이브리드 리랭킹"| ReRank["날씨/동행/테마 가중치 산출"]
+        Service -->|"1단계: tour_db 후보 조회"| RAG["tour_places + tour_place_details 조회 (계층 지역 필터)"]
+        RAG -->|"룰/하이브리드 리랭킹"| ReRank["날씨/실내여부/테마/거리 가중치 산출"]
         ReRank -->|"2단계: 지리적 동선 최적화"| RoutePlanner["RoutePlanner 동선 최적화 Engine"]
         RoutePlanner -->|"식사 슬롯팅 & 식사 후 카페 시퀀스"| Slots["오전 컨텐츠 -> 점심 -> 카페 -> 오후 컨텐츠"]
         RoutePlanner -->|"거점 앵커링"| Anchor["KTX역/공항/숙소 인접 장소부터 시작"]
         Slots -->|"토큰 다이어트 (핵심 12~16개 압축)"| PromptBuilder["PromptBuilder (System & User 프롬프트 빌드)"]
     end
     
-    PromptBuilder -->|"JSON Mode 제약 프롬프트 전달"| LLM["LLM 엔진 (Ollama / Gemini / OpenAI)"]
+    PromptBuilder -->|"JSON Mode 제약 프롬프트 전달"| LLM["LLM 엔진 (Ollama travel-llama3 / Gemini / OpenAI)"]
     LLM -->|"순수 JSON 응답 수신"| Parser["ScheduleJSONParser"]
     Parser -->|"문법 복구 & AI 환각 검출기"| IntegrityCheck{"후보군 검증"}
     
-    IntegrityCheck -- "환각 검출 시" -->|"피드백 기반 Self-Correction 재요청"| LLM
-    IntegrityCheck -- "정상 통과" --> Response["AIScheduleResponse (최종 JSON 완성)"]
+    IntegrityCheck -- "환각 검출 시 (최대 1회)" -->|"피드백 기반 Self-Correction 재요청 (85초 데드라인)"| LLM
+    IntegrityCheck -- "정상 통과 (또는 Fallback)" --> Response["AIScheduleResponse (최종 JSON 완성)"]
     Response --> Client
 ```
 
@@ -45,9 +45,9 @@ flowchart TD
 
 | 메서드 | 엔드포인트 URL | 설명 | 응답 모델 |
 |:---:|---|---|---|
-| `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (RAG ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
+| `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (`tour_db` 조회 ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
 | `POST` | `/api/v1/ai/reschedule` | 기상 악화(우천/폭설) 대응 실시간 대체 일정 재추천 | `AIRescheduleResponse` |
-| `POST` | `/api/v1/travel/recommend` | pgvector 기반 기본 지역 여행 코스 추천 | `TravelRecommendResponse` |
+| `POST` | `/api/v1/travel/recommend` | *(Deprecated — `aidb` 레거시, 제거 예정)* 기존 추천 API | `TravelRecommendResponse` |
 | `GET` | `/health` | 서버 상태, DB 연결, 임베딩 모델 및 LLM 제공자 진단 | `dict` |
 
 ---
@@ -56,13 +56,13 @@ flowchart TD
 
 ### 3.1. 엔드포인트: `POST /api/v1/ai/schedule`
 - **Content-Type**: `application/json`
-- **타임아웃 권장**: 60초 ~ 120초
+- **타임아웃 규격**: AI 내부 전체 데드라인 **85초** (단일 호출 `LLM_TIMEOUT_SECONDS=55.0`, BE 대기 타임아웃 100초 이내 응답 보장)
 
 ### 3.2. 요청 JSON 필드 상세 명세 (`AIScheduleRequest`)
 
 | 필드명 | 데이터 타입 | 필수 | 기본값 | 제약조건 및 유효성 검증 | 설명 |
 |---|:---:|:---:|:---:|---|---|
-| `regionCodes` | `List[str]` | **O** | - | 최대 5개 이하 | TourAPI 시도 지역코드 배열 또는 한글명 (예: `["6"]`, `["6", "7"]`) |
+| `regionCodes` | `List[str]` | **O** | - | 최대 5개 이하 | TourAPI 지역코드 배열 또는 한글명 (예: `["6"]`, 전남광주 `["38", "5"]`) |
 | `startDate` | `date` | **O** | - | `YYYY-MM-DD` | 여행 시작일 |
 | `endDate` | `date` | **O** | - | `endDate >= startDate`<br>최대 14일 이내 | 여행 종료일 (당일치기는 시작일과 동일) |
 | `companionType` | `str` | X | `"FRIENDS"` | 아래 코드표 참조 | 동행자 유형 코드 |

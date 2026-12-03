@@ -1,27 +1,13 @@
-from app.schemas.travel import (
-    TravelSpotCreate,
-    BulkTravelSpotCreate,
-    TravelSpotResponse,
-    TravelSpotListResponse,
-    TravelRecommendRequest,
-    TravelRecommendResponse,
-    ItineraryDay,
-    RouteStep,
-    DestinationSummary,
-    WeatherSummary,
-    TravelSearchRequest,
+from app.schemas.ai import (
+    AIScheduleRequest,
+    AIScheduleResponse,
+    AIRescheduleRequest,
+    AIRescheduleResponse,
 )
 
 __all__ = [
-    "TravelSpotCreate",
-    "BulkTravelSpotCreate",
-    "TravelSpotResponse",
-    "TravelSpotListResponse",
-    "TravelRecommendRequest",
-    "TravelRecommendResponse",
-    "ItineraryDay",
-    "RouteStep",
-    "DestinationSummary",
-    "WeatherSummary",
-    "TravelSearchRequest",
+    "AIScheduleRequest",
+    "AIScheduleResponse",
+    "AIRescheduleRequest",
+    "AIRescheduleResponse",
 ]

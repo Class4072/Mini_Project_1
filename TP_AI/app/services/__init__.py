@@ -1,3 +1,3 @@
-from app.services.travel_service import travel_service, TravelService
+from app.services.ai_schedule_service import ai_schedule_service, AIScheduleService
 
-__all__ = ["travel_service", "TravelService"]
+__all__ = ["ai_schedule_service", "AIScheduleService"]

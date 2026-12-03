@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef } from "react";
 import CloseIcon from "../../../components/icons/CloseIcon";
 import RegionGrid from "./RegionGrid";
 import styles from "./RegionPopup.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 질문 패널 안에 뜨는 지역 바꾸기 팝업. triggerRef 는 팝업을 연 지역 칩.
 // X·Esc·지역 선택으로 닫으면 칩으로 포커스를 돌려주고, 바깥 클릭으로 닫을 때는 그대로 둔다.
@@ -49,6 +50,7 @@ export default function RegionPopup({ id, regionCode, triggerRef, onSelect, onCl
         </h2>
         <button
           type="button"
+          onMouseDown={preventMouseFocus}
           className={styles.closeButton}
           aria-label="닫기"
           onClick={closeAndRestoreFocus}
