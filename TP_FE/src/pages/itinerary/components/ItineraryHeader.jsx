@@ -1,0 +1,118 @@
+import PencilIcon from "../../../components/icons/PencilIcon";
+import PinIcon from "../../../components/icons/PinIcon";
+import { useRef } from "react";
+import ShareIcon from "../../../components/icons/ShareIcon";
+import styles from "./ItineraryHeader.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
+
+const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
+
+// 지도 위 상단 플로팅 헤더. 공유·저장·여행 정보 편집은 2단계 기능이라 자리만 두고 비활성.
+// compact(좁은 화면): "여행 정보 편집"·"공유" 는 아이콘만. 날짜·인원 줄은 CSS 로 말줄임, 저장은 항상 보인다.
+export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, compact = false }) {
+  const tabRefs = useRef([]);
+  // 탭 키보드: ←/→ 로 이전·다음 일차(끝에서 반대쪽으로), Home/End 로 처음·마지막. 고르면서 포커스도 옮긴다.
+  const handleTabKeyDown = (event) => {
+    const last = trip.days.length - 1;
+    const next = {
+      ArrowRight: selectedDayIndex === last ? 0 : selectedDayIndex + 1,
+      ArrowLeft: selectedDayIndex === 0 ? last : selectedDayIndex - 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    onSelectDay(next);
+    tabRefs.current[next]?.focus();
+  };
+  const meta = [trip.dateRangeLabel, trip.travelerLabel, trip.transportLabel]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <header
+      className={[styles.header, compact && styles.compact].filter(Boolean).join(" ")}
+      data-map-inset="top"
+    >
+      <div className={styles.brand}>
+        <span className={styles.logoMark}>
+          <PinIcon size={18} />
+        </span>
+        <span className={styles.logoText}>TP</span>
+      </div>
+      <span className={styles.divider} aria-hidden="true" />
+      <div className={styles.titleBlock}>
+        <h1 className={styles.title}>{trip.title}</h1>
+        {meta && (
+          <span className={styles.meta} title={meta}>
+            {meta}
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        onMouseDown={preventMouseFocus}
+        className={[styles.editButton, compact && styles.iconOnly].filter(Boolean).join(" ")}
+        disabled
+        title={NEXT_STEP_HINT}
+        aria-label={compact ? "여행 정보 편집" : undefined}
+      >
+        <PencilIcon size={14} />
+        {!compact && "여행 정보 편집"}
+      </button>
+
+      <div className={styles.tabsWrap}>
+        {trip.days.length > 0 && (
+          <div
+            role="tablist"
+            aria-label="일차"
+            className={styles.tabs}
+            onKeyDown={handleTabKeyDown}
+          >
+            {trip.days.map((day, index) => {
+              const selected = index === selectedDayIndex;
+              return (
+                <button
+                  key={day.scheduleId ?? day.dayNumber}
+                  type="button"
+                  onMouseDown={preventMouseFocus}
+                  role="tab"
+                  ref={(element) => {
+                    tabRefs.current[index] = element;
+                  }}
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  className={[styles.tab, selected && styles.tabSelected].filter(Boolean).join(" ")}
+                  onClick={() => onSelectDay(index)}
+                >
+                  {day.dayNumber}일차{day.shortDateLabel ? ` · ${day.shortDateLabel}` : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onMouseDown={preventMouseFocus}
+        className={[styles.shareButton, compact && styles.iconOnly].filter(Boolean).join(" ")}
+        disabled
+        title={NEXT_STEP_HINT}
+        aria-label={compact ? "공유" : undefined}
+      >
+        <ShareIcon size={16} />
+        {!compact && "공유"}
+      </button>
+      <button
+        type="button"
+        onMouseDown={preventMouseFocus}
+        className={styles.saveButton}
+        disabled
+        title={NEXT_STEP_HINT}
+      >
+        저장
+      </button>
+    </header>
+  );
+}

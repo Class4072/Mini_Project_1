@@ -4,6 +4,16 @@ export const loadMapSdk = jest.fn(() => Promise.resolve());
 
 export const createMap = jest.fn(() => ({
   focus: jest.fn(),
+  setView: jest.fn(),
   setRegionLabels: jest.fn(),
+  setRoute: jest.fn(),
+  clearRoute: jest.fn(),
+  fitRoute: jest.fn(),
+  panIntoView: jest.fn(),
+  relayout: jest.fn(),
+  hasUserMoved: jest.fn(() => false),
+  setMapType: jest.fn(),
+  zoomIn: jest.fn(),
+  zoomOut: jest.fn(),
   destroy: jest.fn(),
 }));

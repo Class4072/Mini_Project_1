@@ -1,0 +1,155 @@
+import { MOCK_TRIP } from "./tripApi.mock";
+import { toTripView } from "./toTripView";
+
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+// 실제 BE 응답 모양: 가정 필드(moveToNext, totalMoveMinutes, totalDistanceMeters, routeDescription, memo)가 없다.
+function withoutAssumedFields(raw) {
+  return {
+    ...raw,
+    dailySchedules: raw.dailySchedules.map((day) => {
+      const rest = { ...day };
+      delete rest.totalMoveMinutes;
+      delete rest.totalDistanceMeters;
+      delete rest.routeDescription;
+      return {
+        ...rest,
+        places: day.places.map((p) => {
+          const place = { ...p };
+          delete place.moveToNext;
+          delete place.memo;
+          return place;
+        }),
+      };
+    }),
+  };
+}
+
+describe("toTripView", () => {
+  it("여행 정보를 화면용으로 바꾼다 (제목이 없으면 '지역명 n박 m일')", () => {
+    const view = toTripView(MOCK_TRIP);
+    expect(view).toMatchObject({
+      tripId: 1,
+      status: "COMPLETED",
+      isCompleted: true,
+      title: "제주 2박 3일",
+      dateRangeLabel: "10.10 – 10.12",
+      travelerLabel: "2명",
+      transportLabel: "자동차",
+    });
+    expect(view.days.map((d) => d.dayNumber)).toEqual([1, 2, 3]);
+  });
+
+  it("제목이 있으면 그대로 쓰고, 당일 여행은 '당일치기' 로 표시한다", () => {
+    expect(toTripView({ ...MOCK_TRIP, title: "우리 제주 여행" }).title).toBe("우리 제주 여행");
+    expect(toTripView({ ...MOCK_TRIP, startDate: "2026-10-10", endDate: "2026-10-10" }).title).toBe(
+      "제주 당일치기",
+    );
+    expect(toTripView({ ...MOCK_TRIP, regionName: null }).title).toBe("여행 2박 3일");
+  });
+
+  it("COMPLETED 가 아니면 isCompleted 가 false 다", () => {
+    expect(toTripView({ ...MOCK_TRIP, status: "FAILED" }).isCompleted).toBe(false);
+    expect(toTripView({ ...MOCK_TRIP, status: "GENERATING" }).isCompleted).toBe(false);
+  });
+
+  it("일차·장소를 dayNumber·step 순으로 정렬한다", () => {
+    const [day1, day2] = MOCK_TRIP.dailySchedules;
+    const shuffled = {
+      ...MOCK_TRIP,
+      dailySchedules: [{ ...day2, places: [...day2.places].reverse() }, day1],
+    };
+    const view = toTripView(shuffled);
+    expect(view.days.map((d) => d.dayNumber)).toEqual([1, 2]);
+    expect(view.days[1].places.map((p) => p.step)).toEqual([1, 2, 3, 4, 5]);
+    // 정렬 후 마지막 장소에는 다음 구간이 없다
+    expect(view.days[1].places.at(-1).moveToNext).toBeNull();
+    expect(view.days[1].places[0].moveToNext).not.toBeNull();
+  });
+
+  it("일차·장소 표시값을 만든다", () => {
+    const day = toTripView(MOCK_TRIP).days[1];
+    expect(day).toMatchObject({
+      shortDateLabel: "10.11",
+      longDateLabel: "10월 11일 (일)",
+      weatherLabel: "맑음 21°",
+    });
+    expect(day.places[3]).toMatchObject({
+      step: 4,
+      placeName: "비자림",
+      categoryLabel: "레포츠",
+      timeRangeLabel: "14:00 – 15:30",
+      stayLabel: "1시간 30분",
+      isIndoor: false,
+      reason: "햇빛이 강한 오후 시간이라 그늘진 숲길을 배치했어요.",
+      imageUrl: null,
+    });
+  });
+
+  it("시각은 'HH:mm:ss' 로 와도 'HH:mm' 으로 맞추고, 시각이 없으면 null 이다", () => {
+    const raw = clone(MOCK_TRIP);
+    raw.dailySchedules[0].places[0].startTime = "10:00:00";
+    raw.dailySchedules[0].places[0].endTime = null;
+    raw.dailySchedules[0].places[1].startTime = null;
+    raw.dailySchedules[0].places[1].endTime = null;
+    raw.dailySchedules[0].places[1].stayTimeMinutes = null;
+    const [first, second] = toTripView(raw).days[0].places;
+    expect(first.timeRangeLabel).toBe("10:00");
+    expect(second.timeRangeLabel).toBeNull();
+    expect(second.stayLabel).toBeNull();
+  });
+
+  describe("BE 이슈 반영 전 가정 필드", () => {
+    it("있으면 표시값까지 만든다", () => {
+      const day = toTripView(MOCK_TRIP).days[1];
+      expect(day.routeDescription).toMatch(/^동쪽 해안의 일출 명소/);
+      expect(day.totalMoveLabel).toBe("1시간 13분");
+      expect(day.totalDistanceLabel).toBe("47.9km");
+      expect(day.places[0].memo).toBe("메모 · 등반로 왕복 약 50분");
+      expect(day.places[2].moveToNext).toEqual({
+        durationMinutes: 38,
+        distanceMeters: 27000,
+        durationLabel: "38분",
+        distanceLabel: "27km",
+      });
+    });
+
+    it("없으면 모두 null 이고 가짜 값을 만들지 않는다", () => {
+      const view = toTripView(withoutAssumedFields(MOCK_TRIP));
+      view.days.forEach((day) => {
+        expect(day.routeDescription).toBeNull();
+        expect(day.totalMoveMinutes).toBeNull();
+        expect(day.totalDistanceMeters).toBeNull();
+        expect(day.totalMoveLabel).toBeNull();
+        expect(day.totalDistanceLabel).toBeNull();
+        day.places.forEach((place) => {
+          expect(place.moveToNext).toBeNull();
+          expect(place.memo).toBeNull();
+        });
+      });
+      // 실제 응답에 있는 필드는 그대로
+      expect(view.days[1].places[3].reason).toMatch(/그늘진 숲길/);
+    });
+
+    it("moveToNext 값이 숫자가 아니면 없는 것으로 본다", () => {
+      const raw = clone(MOCK_TRIP);
+      raw.dailySchedules[0].places[0].moveToNext = { durationMinutes: "8분" };
+      raw.dailySchedules[0].places[1].moveToNext = { durationMinutes: 5, distanceMeters: null };
+      const [first, second] = toTripView(raw).days[0].places;
+      expect(first.moveToNext).toBeNull();
+      expect(second.moveToNext).toEqual({
+        durationMinutes: 5,
+        distanceMeters: null,
+        durationLabel: "5분",
+        distanceLabel: null,
+      });
+    });
+  });
+
+  it("날씨 값이 없으면 weatherLabel 이 null 이다", () => {
+    const raw = clone(MOCK_TRIP);
+    raw.dailySchedules[0].weatherCondition = null;
+    raw.dailySchedules[0].temperature = null;
+    expect(toTripView(raw).days[0].weatherLabel).toBeNull();
+  });
+});

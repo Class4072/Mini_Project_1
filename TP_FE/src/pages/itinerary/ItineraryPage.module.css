@@ -1,27 +1,34 @@
-.page {
+/* 데스크톱 우선(최소 1024px, mapInsets.MIN_SCREEN_WIDTH). 지도 전체 위에 헤더·패널·타임라인을 띄운다. */
+.screen {
+  position: relative;
+  min-width: 1024px;
+  height: 100vh;
+  min-height: 720px;
+  overflow: hidden;
+  background-color: var(--color-map-water);
+}
+
+.leftPanels {
+  position: absolute;
+  top: 96px;
+  left: 16px;
+  z-index: 10;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 600px;
-  padding: 48px 96px;
-  background-color: var(--color-surface);
-  text-align: center;
+  align-items: flex-start;
+  gap: 16px;
+  pointer-events: none; /* 감싸는 상자는 지도 이벤트를 막지 않고, 실제 패널만 받는다 */
 }
 
-.title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 800;
+.leftPanels > * {
+  pointer-events: auto;
 }
 
-.id {
-  margin: 0;
-  font-size: 15px;
-  color: var(--color-ink-soft);
+.mapFallback {
+  position: absolute;
+  inset: 0;
+  background-color: var(--color-map-water);
 }
 
-.homeButton {
-  margin-top: 16px;
+.pageFallback {
+  min-height: 100vh;
 }

@@ -1,0 +1,93 @@
+import ChevronDownIcon from "../../../components/icons/ChevronDownIcon";
+import ChevronUpIcon from "../../../components/icons/ChevronUpIcon";
+import SparkleIcon from "../../../components/icons/SparkleIcon";
+import WeatherIcon from "../../../components/icons/WeatherIcon";
+import styles from "./RouteSummaryCard.module.css";
+import { preventMouseFocus } from "../../../utils/preventMouseFocus";
+
+// 왼쪽 위 동선 설명 카드. 이동 시간·거리·AI 설명은 BE 가정 필드라 값이 있을 때만 보여준다.
+export default function RouteSummaryCard({ day, open, onToggle }) {
+  const placeCountLabel = `${day.places.length}곳`;
+  const summary = [placeCountLabel, day.totalMoveLabel, day.totalDistanceLabel]
+    .filter(Boolean)
+    .join(" · ");
+  const dayTitle = `${day.dayNumber}일차`;
+
+  if (!open) {
+    return (
+      <div className={styles.collapsed} data-map-panel="card">
+        <SparkleIcon className={styles.sparkle} />
+        <span className={styles.collapsedTitle}>
+          {[dayTitle, day.weatherLabel].filter(Boolean).join(" · ")}
+        </span>
+        <span className={styles.collapsedSummary}>{summary}</span>
+        <button
+          type="button"
+          onMouseDown={preventMouseFocus}
+          className={styles.iconButton}
+          aria-label="동선 설명 펼치기"
+          aria-expanded="false"
+          onClick={onToggle}
+        >
+          <ChevronDownIcon size={16} />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <section className={styles.card} aria-label="동선 설명" data-map-panel="card">
+      <div className={styles.head}>
+        <h2 className={styles.title}>
+          {dayTitle}
+          {day.longDateLabel ? ` · ${day.longDateLabel}` : ""}
+        </h2>
+        {day.weatherLabel && (
+          <span className={styles.weather}>
+            <WeatherIcon condition={day.weatherCondition} />
+            {day.weatherLabel}
+          </span>
+        )}
+        <button
+          type="button"
+          onMouseDown={preventMouseFocus}
+          className={styles.iconButton}
+          aria-label="동선 설명 접기"
+          aria-expanded="true"
+          onClick={onToggle}
+        >
+          <ChevronUpIcon />
+        </button>
+      </div>
+
+      {day.routeDescription && (
+        <div className={styles.description}>
+          <span className={styles.descriptionLabel}>
+            <SparkleIcon size={14} />
+            AI 동선 설명
+          </span>
+          <p className={styles.descriptionText}>{day.routeDescription}</p>
+        </div>
+      )}
+
+      <dl className={styles.stats}>
+        <div className={styles.stat}>
+          <dt>장소</dt>
+          <dd>{placeCountLabel}</dd>
+        </div>
+        {day.totalMoveLabel && (
+          <div className={styles.stat}>
+            <dt>이동 시간</dt>
+            <dd>{day.totalMoveLabel}</dd>
+          </div>
+        )}
+        {day.totalDistanceLabel && (
+          <div className={styles.stat}>
+            <dt>이동 거리</dt>
+            <dd>{day.totalDistanceLabel}</dd>
+          </div>
+        )}
+      </dl>
+    </section>
+  );
+}

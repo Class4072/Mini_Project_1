@@ -9,8 +9,9 @@ export default function App() {
       <Routes>
         <Route element={<AppLayout />}>
           <Route path="/" element={<MainPage />} />
-          <Route path="/itinerary/:itineraryId" element={<ItineraryPage />} />
         </Route>
+        {/* 일정 화면은 지도 전체 + 자체 헤더라 AppLayout(앱 헤더·푸터) 밖에 둔다. */}
+        <Route path="/itinerary/:itineraryId" element={<ItineraryPage />} />
       </Routes>
     </BrowserRouter>
   );
