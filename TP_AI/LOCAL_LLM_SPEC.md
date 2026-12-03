@@ -9,14 +9,14 @@
 우리 시스템은 **[백엔드: 팩트 검증 및 물리 제약 계산] ➡️ [로컬 LLM: 지능적 큐레이션 및 스토리텔링]**의 RAG 분업 구조를 취합니다.
 
 ```
-[백엔드 (FastAPI + pgvector + 기상청 DB)]
-  - 팩트 날씨 DB 조회 (기상청 예보 1순위)
-  - 시맨틱 벡터 검색 & 날씨/동행자 가중치 부여
+[백엔드 (FastAPI + tour_db + RoutePlanner)]
+  - BE 전달 날씨(dailyWeathers) 우선 반영 (미입력 시 계절 기반 Fallback)
+  - tour_db(tour_places + tour_place_details) 계층 지역 조회 & 날씨/테마/실내여부 스코어링
   - 거리/이동시간 계산 (Haversine)
-  - 후보 장소 12~16곳 압축 (토큰 다이어트)
+  - 후보 장소 12~16곳 압축 (설명 60자 요약, 좌표 소수점 4자리)
                  │
                  ▼ [후보 장소 목록 + 여행 조건 전달]
-[로컬 LLM (Ollama / Qwen 2.5 / EXAONE 등)]
+[로컬 LLM (Ollama travel-llama3 — Modelfile 튜닝)]
   - 🎯 후보 장소 중 최종 방문지 픽(Pick)
   - 🗺️ 일자별(Day) 배분 및 시간대별 세부 동선(Step) 순서화
   - ⏱️ 현실적인 체류 시간(stayTimeMinutes) 배분
@@ -25,8 +25,8 @@
                  │
                  ▼ [순수 JSON 응답]
 [백엔드 (자가보정 및 안전망 검증)]
-  - JSON 문법 수리 및 환각 장소 검출 (불일치 시 자동 재요청)
-  - 최종 21:00 시각 클램핑 후 클라이언트에 응답
+  - JSON 문법 수리 및 환각 장소 검출 (최대 1회 재요청, 85초 데드라인)
+  - 최종 21:00 시각 클램핑 및 초과 시 Fallback 전환 후 응답
 ```
 
 ---
@@ -166,43 +166,30 @@ LLM은 어떠한 인사말이나 코드 블록(```json) 없이 **순수 JSON Obj
 
 ---
 
-## ⚙️ 5. Ollama 구동 및 커스텀 모델 설정 가이드
+## ⚙️ 5. Ollama 구동 및 커스텀 모델 설정 가이드 (`travel-llama3`)
 
-### 1) 추천 모델
-- **1순위**: `qwen2.5:7b` (또는 `14b`) - JSON 포맷 준수율 및 지시 수행력 최상위
-- **2순위**: `exaone3.5:7.8b` - LG AI 연구원 한국어 특화 모델, 문장 품질 우수
+### 1) 기본 적용 모델
+- **운영 기본 모델**: `travel-llama3` (`TP_AI/Modelfile` 기반 `llama3:latest` 커스텀 빌드)
+  - `num_ctx 8192`: 후보 장소 12~16곳 및 여행 조건 컨텍스트 수용
+  - 런타임 호출 시 `format: "json"` + `temperature: 0.2` 적용으로 JSON 구조 및 환각 억제
+- **대안/교체 가능 모델**: `qwen2.5:7b` 또는 `exaone3.5:7.8b` (`Modelfile`의 `FROM` 및 `LLM_MODEL_NAME` 변경으로 교체 가능)
 
-### 2) `Modelfile` 작성 (컨텍스트 확장 및 파라미터 고정)
-긴 후보 장소 목록을 처리하기 위해 `num_ctx`를 반드시 `8192` 이상으로 설정합니다.
-
-```dockerfile
-# Modelfile
-FROM qwen2.5:7b
-
-# 컨텍스트 창 8k로 확장 (장소 목록 잘림 방지)
-PARAMETER num_ctx 8192
-
-# 환각 방지 및 지시 엄수를 위한 낮은 온도
-PARAMETER temperature 0.2
-PARAMETER top_p 0.9
-
-# 시스템 기본 프롬프트
-SYSTEM """당신은 대한민국 최고의 전문 여행 플래너 AI입니다.
-주어진 후보 장소 목록 내에서만 엄격히 선택하여 오차 없는 유효한 JSON 형식으로 일정을 기획합니다."""
-```
-
+### 2) `Modelfile` 빌드 및 실행 (`TP_AI/Modelfile`)
 ```bash
-# 모델 빌드 및 실행
-ollama create travel-llm -f Modelfile
-ollama run travel-llm
+# 베이스 모델 풀 및 커스텀 모델 빌드
+ollama pull llama3:latest
+ollama create travel-llama3 -f TP_AI/Modelfile
+ollama run travel-llama3
 ```
 
 ### 3) 프로젝트 `.env` 바인딩
 ```bash
 LLM_PROVIDER=ollama
-LLM_MODEL_NAME=travel-llm
-OLLAMA_BASE_URL=http://localhost:11434  # 원격 서버일 경우 http://<IP>:<PORT>
-LLM_TIMEOUT_SECONDS=60.0               # 로컬 GPU 추론 대기 시간 설정
+LLM_MODEL_NAME=travel-llama3
+OLLAMA_BASE_URL=http://host.docker.internal:11434  # 도커 환경 기준 (로컬은 localhost:11434)
+LLM_TIMEOUT_SECONDS=55.0
+OLLAMA_MODEL=travel-llama3
+OLLAMA_TIMEOUT_SEC=60
 ```
 
 ---
@@ -212,11 +199,11 @@ LLM_TIMEOUT_SECONDS=60.0               # 로컬 GPU 추론 대기 시간 설정
 로컬 LLM이 혹시 실수를 하더라도 백엔드에서 아래와 같이 안전하게 보정합니다:
 
 1. **환각 검증 (`verify_candidates_integrity`)**:
-   - LLM이 임의로 지어낸 장소가 감지되면 즉시 실패 처리하고, *"후보군에 없는 장소를 제외하고 다시 작성하라"*는 오류 피드백을 담아 **최대 3회 자동 재요청(Self-Correction)**합니다.
+   - LLM이 임의로 지어낸 장소가 감지되면 즉시 실패 처리하고, *"후보군에 없는 장소를 제외하고 다시 작성하라"*는 오류 피드백을 담아 **최대 1회 자동 재요청(Self-Correction, 전체 데드라인 85초 이내)**합니다.
 2. **JSON 자동 수리 (`repair_json_syntax`)**:
    - 끝 쉼표(`,`) 누락이나 마크다운 백틱(```json)이 포함되어도 파이썬 정규식 파서가 자동으로 복구합니다.
 3. **시간 클램핑 (`clamp_schedule_time`)**:
    - 21:00 이후로 초과된 일정은 21:00 이전으로 자동 보정합니다.
 4. **최종 안전 Fallback (`build_fallback_schedule`)**:
-   - LLM 서버 다운 등 비상 상황 시에도 에러를 뿜지 않고 알고리즘이 생성한 정상 일정을 100% 반환합니다.
+   - 타임아웃(85초 초과) 또는 LLM 서버 장애 시에도 에러를 뿜지 않고 `RoutePlanner`가 `tour_places` 후보군으로 구성한 정상 일정을 100% 반환합니다.
 
