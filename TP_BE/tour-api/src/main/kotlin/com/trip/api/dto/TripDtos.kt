@@ -131,6 +131,8 @@ data class DailyScheduleResponse(
     val weatherCondition: WeatherCondition?,
     val temperature: Double?,
     val precipitationProbability: Int?,
+    /** AI 동선 설명 (이슈 #30). 편집으로 방문 순서가 바뀌었거나 AI가 주지 않았으면 null */
+    val routeDescription: String?,
     val places: List<SchedulePlaceResponse>,
 ) {
     companion object {
@@ -141,6 +143,7 @@ data class DailyScheduleResponse(
             weatherCondition = schedule.weatherCondition,
             temperature = schedule.temperature,
             precipitationProbability = schedule.precipitationProb,
+            routeDescription = schedule.routeDescription,
             places = schedule.places.map(SchedulePlaceResponse::of),
         )
     }

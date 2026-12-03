@@ -46,6 +46,8 @@ data class AiDailySchedule(
     val day: Int? = null,
     val date: String? = null,
     val weatherCondition: String? = null,
+    /** 그날 동선 설명 1~2문장 (이슈 #30). AI가 아직 안 보내면 null */
+    val routeDescription: String? = null,
     val places: List<AiSchedulePlace>? = null,
 )
 
