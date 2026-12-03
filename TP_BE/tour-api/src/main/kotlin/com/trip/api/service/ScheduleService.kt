@@ -24,20 +24,25 @@ class ScheduleService(
     /** PLAN-001: 방문 장소를 다시 쓰고, 바뀐 순서로 이동 정보를 다시 계산해서 그날 일정을 돌려준다 */
     suspend fun saveSchedule(request: ScheduleSaveRequest): ScheduleResponse = withContext(MDCContext()) {
         val stops = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request) }
-        refreshMoves(listOf(stops))
+        refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
         withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
     }
 
-    /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장한다 */
+    /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장한다. 여행은 이미 COMPLETED로 저장돼 있다. */
     suspend fun refreshTripMoves(tripId: Long) = withContext(MDCContext()) {
-        refreshMoves(withContext(Dispatchers.IO) { scheduleCommandService.findRouteStopsOfTrip(tripId) })
+        refreshMoves("tripId=$tripId") {
+            withContext(Dispatchers.IO) { scheduleCommandService.findRouteStopsOfTrip(tripId) }
+        }
     }
 
-    // 이동 정보는 보조 정보라 계산·저장에 실패해도 일정 저장은 성공으로 두고 경고만 남긴다 (화면은 그 영역을 숨긴다)
-    private suspend fun refreshMoves(targets: List<RouteStops>) {
-        val days = targets.filter { it.coordinates.size >= 2 }
-        if (days.isEmpty()) return
+    /**
+     * 이동 정보는 보조 정보라 읽기·계산·저장 어디서 실패해도 일정 저장은 성공으로 두고 경고만 남긴다 (화면은 그 영역을 숨긴다).
+     * 장소 목록 읽기(load)도 이 범위 안에서 한다.
+     */
+    private suspend fun refreshMoves(target: String, load: suspend () -> List<RouteStops>) {
         try {
+            val days = load().filter { it.coordinates.size >= 2 }
+            if (days.isEmpty()) return
             val moves =
                 coroutineScope {
                     days.map { stops -> async { ScheduleMoves(stops, calculateLegs(stops)) } }.awaitAll()
@@ -46,7 +51,7 @@ class ScheduleService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("구간 이동 정보 계산 실패, 비워 둠 | scheduleIds={}", days.map { it.scheduleId }, e)
+            log.warn("구간 이동 정보 계산 실패, 비워 둠 | {}", target, e)
         }
     }
 
