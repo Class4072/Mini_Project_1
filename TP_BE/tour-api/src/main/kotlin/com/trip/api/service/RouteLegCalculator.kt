@@ -1,8 +1,10 @@
 package com.trip.api.service
 
+import com.trip.api.client.CarRoute
 import com.trip.api.client.KakaoMobilityClient
 import com.trip.api.common.Coordinate
 import com.trip.api.common.Geo
+import com.trip.api.config.KakaoMobilityProperties
 import com.trip.core.domain.schedule.MoveSource
 import com.trip.core.domain.trip.Transport
 import kotlinx.coroutines.async
@@ -10,9 +12,15 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+import kotlin.time.toKotlinDuration
 
 /** 방문 장소 사이 이동 한 구간 */
 data class RouteLeg(val distanceMeters: Int, val durationMinutes: Int, val source: MoveSource)
@@ -23,18 +31,27 @@ data class RouteLeg(val distanceMeters: Int, val durationMinutes: Int, val sourc
  * 카카오모빌리티는 대중교통·도보 길찾기를 주지 않아서 대중교통·도보는 처음부터 추정한다.
  */
 @Component
-class RouteLegCalculator(private val kakaoMobilityClient: KakaoMobilityClient) {
+class RouteLegCalculator(
+    private val kakaoMobilityClient: KakaoMobilityClient,
+    private val properties: KakaoMobilityProperties,
+) {
     // 여행 하나에 구간이 수십 개라도 카카오에 한꺼번에 보내지 않는다 (서버 전체에서 동시에 이 개수까지)
     private val kakaoPermits = Semaphore(MAX_CONCURRENT_KAKAO_CALLS)
 
-    /** 방문 순서대로 놓인 좌표 n개 → 구간 n-1개 (i번째 구간 = i번째 장소에서 다음 장소까지) */
+    /**
+     * 방문 순서대로 놓인 좌표 n개 → 구간 n-1개 (i번째 구간 = i번째 장소에서 다음 장소까지).
+     * 카카오 호출은 동시 호출 자리를 기다리는 시간까지 합쳐 routeBudget 안에서만 하고, 넘으면 남은 구간은 추정한다.
+     * 카카오가 응답하지 않아도 구간 수와 상관없이 routeBudget 안팎에서 끝난다.
+     * (여행 생성처럼 여러 날을 동시에 계산하면 날마다 같은 때 시작하므로 전체도 routeBudget 안팎이다)
+     */
     suspend fun calculate(stops: List<Coordinate>, transport: Transport): List<RouteLeg> = coroutineScope {
-        stops.zipWithNext().map { (from, to) -> async { leg(from, to, transport) } }.awaitAll()
+        val deadline = TimeSource.Monotonic.markNow() + properties.routeBudget.toKotlinDuration()
+        stops.zipWithNext().map { (from, to) -> async { leg(from, to, transport, deadline) } }.awaitAll()
     }
 
-    private suspend fun leg(from: Coordinate, to: Coordinate, transport: Transport): RouteLeg {
+    private suspend fun leg(from: Coordinate, to: Coordinate, transport: Transport, deadline: TimeMark): RouteLeg {
         if (transport == Transport.CAR) {
-            kakaoPermits.withPermit { kakaoMobilityClient.findCarRoute(from, to) }?.let { route ->
+            kakaoRoute(from, to, deadline)?.let { route ->
                 return RouteLeg(route.distanceMeters, ceilMinutes(route.durationSeconds), MoveSource.KAKAO)
             }
         }
@@ -42,10 +59,25 @@ class RouteLegCalculator(private val kakaoMobilityClient: KakaoMobilityClient) {
         return RouteLeg(estimate.distanceMeters, ceilMinutes(estimate.durationSeconds), MoveSource.ESTIMATE)
     }
 
+    // 시간 상한이 지났거나 카카오가 실패하면 null. 예상 못 한 오류도 이 구간만 추정값으로 바꾸고 다른 구간은 그대로 계산한다.
+    private suspend fun kakaoRoute(from: Coordinate, to: Coordinate, deadline: TimeMark): CarRoute? {
+        val remaining = -deadline.elapsedNow()
+        if (!remaining.isPositive()) return null
+        return try {
+            withTimeoutOrNull(remaining) { kakaoPermits.withPermit { kakaoMobilityClient.findCarRoute(from, to) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("카카오 길찾기 처리 중 오류, 이 구간은 추정값으로 | error={}", e.toString())
+            null
+        }
+    }
+
     private fun ceilMinutes(seconds: Int): Int = ceil(seconds / 60.0).toInt()
 
     companion object {
         private const val MAX_CONCURRENT_KAKAO_CALLS = 4
+        private val log = LoggerFactory.getLogger(RouteLegCalculator::class.java)
     }
 }
 

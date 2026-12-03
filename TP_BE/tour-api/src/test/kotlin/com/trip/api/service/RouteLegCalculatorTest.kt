@@ -6,13 +6,16 @@ import com.trip.api.config.KakaoMobilityProperties
 import com.trip.core.domain.schedule.MoveSource
 import com.trip.core.domain.trip.Transport
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.web.reactive.function.client.WebClient
+import java.util.concurrent.TimeUnit
 
 class RouteLegCalculatorTest {
     private val server = MockWebServer()
@@ -28,11 +31,11 @@ class RouteLegCalculatorTest {
     @AfterEach
     fun tearDown() = server.shutdown()
 
-    private fun calculator(key: String = "test-key"): RouteLegCalculator {
+    private fun calculator(key: String = "test-key", budgetSeconds: Long = 10): RouteLegCalculator {
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val client =
-            KakaoMobilityClient(WebClient.builder().baseUrl(baseUrl).build(), KakaoMobilityProperties(baseUrl, key))
-        return RouteLegCalculator(client)
+        val properties = KakaoMobilityProperties(baseUrl, key, routeBudgetSeconds = budgetSeconds)
+        val client = KakaoMobilityClient(WebClient.builder().baseUrl(baseUrl).build(), properties)
+        return RouteLegCalculator(client, properties)
     }
 
     private fun kakaoRoute(distance: Int, duration: Int) = MockResponse()
@@ -66,6 +69,25 @@ class RouteLegCalculatorTest {
         server.enqueue(MockResponse().setResponseCode(500))
         val failed = runBlocking { calculator().calculate(listOf(a, b), Transport.CAR) }
         assertThat(failed.single()).isEqualTo(noKey.single())
+    }
+
+    @Test
+    fun `카카오가 응답하지 않아도 시간 상한 안에 끝나고 남은 구간은 추정값으로 채운다`() {
+        // 응답마다 3초씩 늦는 카카오. 상한(1초)이 없으면 구간 8개를 4개씩 두 번 보내 6초 넘게 걸린다
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    kakaoRoute(distance = 9_999, duration = 999).setHeadersDelay(3, TimeUnit.SECONDS)
+            }
+        val stops = (0..8).map { Coordinate(lat = 35.10 + it * 0.01, lng = 129.10) }
+
+        val startedAt = System.nanoTime()
+        val legs = runBlocking { calculator(budgetSeconds = 1).calculate(stops, Transport.CAR) }
+        val elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000
+
+        assertThat(legs).hasSize(8)
+        assertThat(legs.map { it.source }).containsOnly(MoveSource.ESTIMATE)
+        assertThat(elapsedMillis).isLessThan(2_500)
     }
 
     @Test

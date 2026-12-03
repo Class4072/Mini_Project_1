@@ -595,7 +595,8 @@ tour-api/
 | `AI_SERVICE_BASE_URL` | `http://localhost:8000` | AI 서비스 주소 |
 | `AI_SERVICE_TIMEOUT_SECONDS` | `100` | AI 응답을 기다리는 시간. FE 타임아웃(120초)보다 짧게 둠 |
 | `SHARE_BASE_URL` | `https://trp.com/s` | 공유 링크 앞부분 (`{SHARE_BASE_URL}/{token}`) |
-| `KAKAO_MOBILITY_REST_API_KEY` | (없음) | MAP-003 길찾기. 비우면 직선거리로 추정 |
+| `KAKAO_MOBILITY_REST_API_KEY` | (없음) | MAP-003 길찾기, 자동차 여행의 구간 이동 정보. 비우면 직선거리로 추정 |
+| `KAKAO_ROUTE_BUDGET_SECONDS` | `10` | 구간 이동 정보를 계산할 때 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). AI 타임아웃 + 이 값이 130초보다 작아야 함 |
 
 - 일정 생성 요청은 AI 응답을 기다리므로 `spring.mvc.async.request-timeout`을 130초로 둡니다 (AI 타임아웃보다 길게).
 - 맥미니 배포에서 쓰는 값은 [infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)를 봅니다.

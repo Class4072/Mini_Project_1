@@ -54,6 +54,9 @@ kakao:
   mobility:
     base-url: https://apis-navi.kakaomobility.com
     rest-api-key: ${KAKAO_MOBILITY_REST_API_KEY:}
+    # 구간 이동 정보 계산 한 번에 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 (decisions/0018)
+    # 일정 생성은 AI(최대 100초) 뒤에 이 시간이 더해지므로 요청 타임아웃(130초) 안에 들어오게 둔다
+    route-budget-seconds: ${KAKAO_ROUTE_BUDGET_SECONDS:10}
 
 logging:
   pattern:

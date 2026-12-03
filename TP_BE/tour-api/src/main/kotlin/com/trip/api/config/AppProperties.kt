@@ -14,6 +14,17 @@ data class AiServiceProperties(val baseUrl: String, val timeoutSeconds: Long) {
 @ConfigurationProperties("app.share")
 data class ShareProperties(val baseUrl: String)
 
-/** MAP-003 길찾기. REST API 키가 없으면 직선거리로 추정한다. */
+/**
+ * MAP-003 길찾기, 구간 이동 정보(decisions/0018). REST API 키가 없으면 직선거리로 추정한다.
+ * routeBudgetSeconds: 일정 하루치(또는 여행 생성 한 번) 이동 정보를 계산할 때 카카오 호출에 쓰는 시간 상한.
+ * 넘으면 남은 구간은 추정값으로 채운다 (카카오가 응답하지 않을 때 요청이 길어지지 않도록).
+ */
 @ConfigurationProperties("kakao.mobility")
-data class KakaoMobilityProperties(val baseUrl: String, val restApiKey: String = "")
+data class KakaoMobilityProperties(
+    val baseUrl: String,
+    val restApiKey: String = "",
+    val routeBudgetSeconds: Long = 10,
+) {
+    val routeBudget: Duration
+        get() = Duration.ofSeconds(routeBudgetSeconds)
+}
