@@ -10,7 +10,7 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 
 ---
 
-## 확정된 계약 (2026-11-30 기준)
+## 확정된 계약 (2026-12-03 기준)
 
 자세한 필드·규칙은 각 서비스 문서가 기준입니다. 여기에는 서비스 사이에서 꼭 맞아야 하는 부분만 요약합니다.
 
@@ -58,6 +58,18 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 - AI 응답을 기다리므로 최대 100초 걸립니다. FE 타임아웃은 120초입니다.
 - 실패: 400(요청 값), 502·504(AI). 실패한 여행은 `FAILED`로 남고, 다시 요청하면 새 여행이 만들어집니다.
 
+### 지역 코드 형식 (요청과 응답이 다름, 의도한 것)
+
+| 어디 | 형식 | 예 |
+| :--- | :--- | :--- |
+| 요청 `regionCodes` (TR-001), `regionCode` (MAP-001) | TourAPI 숫자 코드 또는 `region_code` 이름. 둘 다 받음 | `"39"`, `"38"`, `"PUSAN"` |
+| 응답 `regionCode`, `regions[].regionCode` (TR-001·002, 공유) | 항상 `region_code` 이름 | `"JEJU"`, `"PUSAN"`, `"JEONNAM_GWANGJU"` |
+| 응답 `regionName`, `regions[].regionName` | 화면에 보여 줄 지역 이름 | `"제주특별자치도"` |
+
+- 요청 코드 여러 개가 한 지역으로 합쳐질 수 있어서(전남광주 `["38", "5"]` → `JEONNAM_GWANGJU` 한 지역) 응답에는 DB의 지역 키(`region_code`)를 그대로 돌려줍니다.
+- 응답의 `regionCode`는 MAP-001(`/api/v1/map/places?regionCode=JEJU`)에 그대로 넣을 수 있습니다. 여러 지역은 `regionCode=PUSAN&regionCode=SEOUL` 또는 `regionCode=PUSAN,SEOUL`.
+- 숫자 코드가 필요하면 FE가 고른 값을 따로 들고 있어야 합니다. 응답에서 숫자 코드로 되돌리지는 않습니다.
+
 ### BE → AI 일정 생성 `POST /api/v1/ai/schedule`
 
 - 요청: FE가 보낸 일정 생성 필드를 **그대로** 넘기고, BE가 대표 지역의 `weather_forecast`에서 찾은 날씨만 `dailyWeathers`로 붙입니다.
@@ -77,3 +89,4 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | 2026-11-19 | BE가 부르는 AI API를 `/api/v1/ai/schedule`(PR #2)로 정함 | [decisions/0008](../decisions/0008-AI-일정-API-기준.md) |
 | 2026-11-24 | `regionCodes`가 서로 다른 지역도 최대 5개 받음 (전에는 한 지역만). 응답에 `regions` 추가 | PR #16, 이슈 #14, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
 | 2026-11-24 | FE 일정 생성 주소를 BE에 없던 임시 주소(`/api/v1/itinerary/itineraries/generate`)에서 `POST /api/v1/trips`로 바꾸고, 응답의 `data.tripId`를 씀 | PR #17 |
+| 2026-12-03 | MAP-001 `regionCode`를 최대 5개까지 받음 (반복 또는 쉼표). 응답 `regionCode`가 `region_code` 이름 형식인 것을 계약으로 확정 | 이슈 #29, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
