@@ -217,7 +217,7 @@ flowchart TD
 
 | 파라미터 | 필수 | 설명 |
 | :--- | :--- | :--- |
-| `regionCode` | O | TourAPI 지역코드(`6`) 또는 `region_code`. 시도를 고르면 하위 시군구 장소까지. 전남광주는 `38`·`5` 어느 쪽이든 전체가 나온다 |
+| `regionCode` | O | TourAPI 지역코드(`6`) 또는 `region_code`(`PUSAN`). 시도를 고르면 하위 시군구 장소까지. 전남광주는 `38`·`5` 어느 쪽이든 전체가 나온다. **여러 지역**은 최대 5개까지 반복(`regionCode=6&regionCode=1`)하거나 쉼표로 이어서(`regionCode=6,1`) 보내면 모든 지역의 장소를 합쳐서 준다. TR-002 응답의 `regions[].regionCode`(`region_code` 형식)를 그대로 넣어도 된다 |
 | `category` | | `TOUR_SPOT`, `CULTURE`, `FESTIVAL`, `LEISURE`, `ACCOMMODATION`, `SHOPPING`, `RESTAURANT`, `CAFE` |
 | `page`, `size` | | 0부터, 기본 100개 (최대 500) |
 
@@ -320,6 +320,7 @@ flowchart TD
 ```
 
 - `regions`: 고른 지역 전부, 고른 순서대로. `regionCode`·`regionName`은 그중 첫 지역(대표 지역)입니다.
+- 응답의 `regionCode`는 요청에 보낸 TourAPI 숫자 코드(`"39"`)가 아니라 **`region_code` 이름 형식**(`"JEJU"`, `"PUSAN"`, `"JEONNAM_GWANGJU"`)입니다. 요청 코드 여러 개가 한 지역으로 합쳐질 수 있어서(전남광주 `["38", "5"]` → `JEONNAM_GWANGJU`) DB의 지역 키를 그대로 돌려줍니다. 이 값은 MAP-001 `regionCode`에 그대로 넣을 수 있고, 화면에 보여 줄 이름은 `regionName`을 씁니다.
 - `status`: `GENERATING`(생성 중), `COMPLETED`, `FAILED`. 생성 중이거나 실패한 여행은 `dailySchedules`가 빈 배열입니다.
 - `title`·`weatherSummary`: AI가 지은 값입니다. `title`은 TR-003으로 바꿀 수 있습니다.
 - 여행의 `startTime`은 코드값(`EARLY`·`NORMAL`·`LATE`)이고, 장소의 `startTime`·`endTime`은 시각(`"10:00"`)입니다.

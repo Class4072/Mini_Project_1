@@ -65,6 +65,30 @@ class MapApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `MAP-001 지역 코드를 여러 개 보내면 모든 지역의 장소를 합쳐서 준다`() {
+        givenJeonnamGwangju()
+        fixtures.place("해운대 해수욕장", "HAEUNDAE")
+        fixtures.place("무등산", "GWANGSAN")
+        fixtures.place("경복궁", "SEOUL")
+
+        // 반복 파라미터, 쉼표 구분, region_code 섞어 쓰기 모두 받는다
+        perform(get("/api/v1/map/places").param("regionCode", "6").param("regionCode", "1"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data[*].name", containsInAnyOrder("해운대 해수욕장", "경복궁")))
+        perform(get("/api/v1/map/places").param("regionCode", "38, 5"))
+            .andExpect(jsonPath("$.data[*].name", containsInAnyOrder("무등산")))
+        perform(get("/api/v1/map/places").param("regionCode", "PUSAN,JEONNAM_GWANGJU,1"))
+            .andExpect(jsonPath("$.data.length()").value(3))
+
+        perform(get("/api/v1/map/places").param("regionCode", "6,999"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("REGION_NOT_FOUND"))
+        perform(get("/api/v1/map/places").param("regionCode", "1,2,3,4,5,6"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+    }
+
+    @Test
     fun `MAP-002 여행 일차별 동선 좌표를 방문 순서대로 준다`() {
         val first = fixtures.place("첫 장소", "HAEUNDAE", latitude = 35.10, longitude = 129.10)
         val second = fixtures.place("둘째 장소", "HAEUNDAE", latitude = 35.20, longitude = 129.20)

@@ -27,16 +27,22 @@ class MapService(
     private val scheduleRepository: ScheduleRepository,
     private val kakaoMobilityClient: KakaoMobilityClient,
 ) {
-    /** MAP-001 카카오맵 마커용 장소 목록. 시도를 고르면 하위 시군구까지 포함한다. */
+    /**
+     * MAP-001 카카오맵 마커용 장소 목록. 시도를 고르면 하위 시군구까지 포함한다.
+     * 지역을 여러 개 보내면 모두 합쳐서 준다 (전남광주 ["38", "5"], 부산+서울 ["6", "1"]).
+     * 캐시 키는 코드가 하나일 때 예전과 같다 ("6:null:0:100").
+     */
     @Cacheable(
         cacheNames = [CacheConfig.PLACE_MARKERS],
-        key = "#regionCode + ':' + #category + ':' + #page + ':' + #size",
+        key = "T(java.lang.String).join(',', #regionCodes) + ':' + #category + ':' + #page + ':' + #size",
     )
     @Transactional(readOnly = true)
-    fun getMarkers(regionCode: String, category: Category?, page: Int, size: Int): List<PlaceMarkerResponse> {
-        val regionCodes = regionResolver.withChildren(regionResolver.resolve(regionCode))
+    fun getMarkers(regionCodes: List<String>, category: Category?, page: Int, size: Int): List<PlaceMarkerResponse> {
+        val codes = regionCodes.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (codes.isEmpty()) throw BusinessException(ErrorCode.REGION_NOT_FOUND, "지역 코드를 입력해 주세요.")
+        val searchCodes = regionResolver.resolveAll(codes).flatMap(regionResolver::withChildren).distinct()
         return tourPlaceRepository
-            .findMarkers(regionCodes, category, page.toLong() * size, size.toLong())
+            .findMarkers(searchCodes, category, page.toLong() * size, size.toLong())
             .map(PlaceMarkerResponse::of)
     }
 
