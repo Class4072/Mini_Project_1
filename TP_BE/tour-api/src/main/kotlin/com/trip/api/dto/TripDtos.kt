@@ -161,6 +161,8 @@ data class SchedulePlaceResponse(
     val endTime: LocalTime?,
     val stayTimeMinutes: Int?,
     val reason: String?,
+    /** 사용자가 쓴 장소 메모 (이슈 #28). 공유 화면에서는 null */
+    val memo: String?,
 ) {
     companion object {
         fun of(schedulePlace: SchedulePlace): SchedulePlaceResponse {
@@ -179,6 +181,7 @@ data class SchedulePlaceResponse(
                 endTime = schedulePlace.endTime,
                 stayTimeMinutes = stayMinutes(schedulePlace.startTime, schedulePlace.endTime),
                 reason = schedulePlace.reason,
+                memo = schedulePlace.memo,
             )
         }
 

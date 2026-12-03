@@ -56,6 +56,7 @@ class ScheduleService(
                 item.startTime,
                 item.endTime,
                 item.reason?.trim()?.ifBlank { null },
+                item.memo?.trim()?.ifBlank { null },
             )
         }
         log.info("일정 수정 저장 | scheduleId={}, placesCount={}", scheduleId, items.size)
