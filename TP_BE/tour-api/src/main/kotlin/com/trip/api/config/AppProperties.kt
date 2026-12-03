@@ -28,3 +28,11 @@ data class KakaoMobilityProperties(
     val routeBudget: Duration
         get() = Duration.ofSeconds(routeBudgetSeconds)
 }
+
+/**
+ * 카카오맵 경로 조회: 대중교통·도보 (decisions/0018). 2026-07-21부터 카카오맵 REST API에 생겼다.
+ * 키를 따로 주지 않으면 카카오모빌리티와 같은 카카오 디벨로퍼스 앱의 REST API 키를 쓴다 (application.yml).
+ * 무료 쿼터는 대중교통·도보 각 하루 1,000건(첫 번째로 활성화한 앱). 비즈월렛을 연결하지 않으면 넘어도 요금 대신 오류가 온다.
+ */
+@ConfigurationProperties("kakao.map")
+data class KakaoMapProperties(val baseUrl: String, val restApiKey: String = "")

@@ -79,9 +79,9 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | `routeDescription` | `String?` | AI 동선 설명 1~2문장. PLAN-001로 장소·순서를 바꾸면 `null` | #30 |
 | `totalMoveMinutes`, `totalDistanceMeters` | `Int?` | 그날 `moveToNext` 합계. 장소 1곳 이하이거나 빈 구간이 있으면 `null` | #27 |
 | `places[].memo` | `String?` | 장소 메모. PLAN-001 `places[].memo`로 저장 (500자). 공유 조회에서는 `null` | #28 |
-| `places[].moveToNext` | `{ durationMinutes, distanceMeters, source } \| null` | 다음 장소까지 이동, 여행 `transport` 기준. 마지막 장소는 `null`. `source`: `KAKAO`(자동차 길찾기) / `ESTIMATE`(추정) | #27 |
+| `places[].moveToNext` | `{ durationMinutes, distanceMeters, source } \| null` | 다음 장소까지 이동, 여행 `transport` 기준. 마지막 장소는 `null`. `source`: `KAKAO`(카카오 길찾기: 자동차·대중교통·도보) / `ESTIMATE`(직선거리 추정) | #27 |
 
-이동 정보 계산 방식(이동수단별 카카오 길찾기·추정)과 저장 시점(생성·편집 때 계산해 저장): [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md)
+이동 정보 계산 방식(이동수단별 카카오 길찾기, 쓸 수 없으면 추정)과 저장 시점(생성·편집 때 계산해 저장): [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md)
 
 ### BE → AI 일정 생성 `POST /api/v1/ai/schedule`
 

@@ -217,7 +217,7 @@ data class SchedulePlaceResponse(
 
 /**
  * 다음 장소까지 이동 (decisions/0018). 여행의 이동수단 기준이다.
- * source: KAKAO(카카오 자동차 길찾기) / ESTIMATE(직선거리 기반 추정, 대중교통·도보는 항상 이것)
+ * source: KAKAO(카카오 길찾기: 자동차는 카카오모빌리티, 대중교통·도보는 카카오맵) / ESTIMATE(쓸 수 없을 때 직선거리 기반 추정)
  */
 data class MoveToNextResponse(val durationMinutes: Int, val distanceMeters: Int, val source: MoveSource) {
     companion object {

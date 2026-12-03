@@ -191,7 +191,7 @@ flowchart TD
 - `placeId`: 장소 ID. TR-002 응답이나 MAP-001·004·005 응답의 `placeId`
 - `startTime`·`endTime`·`reason`·`memo`는 생략할 수 있고, 하루 최대 20곳입니다. 빈 배열을 보내면 그날 일정을 비웁니다.
 - `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
-- 저장하면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 자동차 여행은 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다.
+- 저장하면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다 (최대 `KAKAO_ROUTE_BUDGET_SECONDS`, 기본 10초).
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
@@ -345,7 +345,7 @@ flowchart TD
 - `isIndoor`: 실내 장소 여부 (비 오는 날 표시 등).
 - `routeDescription`: AI가 쓴 그날 동선 설명 (1~2문장). AI가 주지 않았거나, PLAN-001로 방문 장소·순서를 바꿨으면 `null`입니다 (이슈 #30).
 - `memo`(장소): 사용자가 PLAN-001로 쓴 장소 메모. 여행 전체 메모는 위의 `memo`입니다. 공유 조회에서는 둘 다 `null`입니다 (이슈 #28).
-- `moveToNext`: 이 장소에서 다음 장소까지 이동. 여행의 `transport` 기준이고, 그날 마지막 장소는 `null`입니다. `source`가 `KAKAO`면 카카오 자동차 길찾기 값, `ESTIMATE`면 직선거리 기반 추정값입니다 (대중교통·도보는 항상 추정). 계산 방식: [decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md) (이슈 #27)
+- `moveToNext`: 이 장소에서 다음 장소까지 이동. 여행의 `transport` 기준이고, 그날 마지막 장소는 `null`입니다. `source`가 `KAKAO`면 카카오 길찾기 값(자동차는 카카오모빌리티, 대중교통·도보는 카카오맵 경로 조회), `ESTIMATE`면 키가 없거나 실패·무료 쿼터 초과로 직선거리 기반 추정한 값입니다. 계산 방식: [decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md) (이슈 #27)
 - `totalMoveMinutes`·`totalDistanceMeters`: 그날 `moveToNext`를 더한 값. 장소가 하나 이하이거나 계산되지 않은 구간이 있으면 `null`입니다. 2026-12-03(V5) 전에 만든 일정은 그 일차를 한 번 편집하기 전까지 이동 정보가 모두 `null`입니다.
 
 **`TripResponse`** (TR-003): `TripDetailResponse`에서 `dailySchedules`만 뺀 것입니다.
@@ -595,7 +595,8 @@ tour-api/
 | `AI_SERVICE_BASE_URL` | `http://localhost:8000` | AI 서비스 주소 |
 | `AI_SERVICE_TIMEOUT_SECONDS` | `100` | AI 응답을 기다리는 시간. FE 타임아웃(120초)보다 짧게 둠 |
 | `SHARE_BASE_URL` | `https://trp.com/s` | 공유 링크 앞부분 (`{SHARE_BASE_URL}/{token}`) |
-| `KAKAO_MOBILITY_REST_API_KEY` | (없음) | MAP-003 길찾기, 자동차 여행의 구간 이동 정보. 비우면 직선거리로 추정 |
+| `KAKAO_MOBILITY_REST_API_KEY` | (없음) | 카카오 디벨로퍼스 앱 REST API 키. MAP-003 길찾기와 구간 이동 정보(자동차). 비우면 직선거리로 추정 |
+| `KAKAO_MAP_REST_API_KEY` | `KAKAO_MOBILITY_REST_API_KEY`와 같음 | 구간 이동 정보(대중교통·도보, 카카오맵 경로 조회). 앱 설정에서 카카오맵 API를 켜야 함. 무료 각 하루 1,000건, 넘으면 그날은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 비즈월렛은 연결하지 않음 |
 | `KAKAO_ROUTE_BUDGET_SECONDS` | `10` | 구간 이동 정보를 계산할 때 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). AI 타임아웃 + 이 값이 130초보다 작아야 함 |
 
 - 일정 생성 요청은 AI 응답을 기다리므로 `spring.mvc.async.request-timeout`을 130초로 둡니다 (AI 타임아웃보다 길게).
