@@ -48,7 +48,7 @@ class ShareService(
         )
     }
 
-    /** 공유 링크로 여행 보기 (읽기 전용). 메모는 개인 기록이라 공유 화면에서 뺀다. */
+    /** 공유 링크로 여행 보기 (읽기 전용). 메모(여행 메모, 장소 메모)는 개인 기록이라 공유 화면에서 뺀다. */
     @Transactional(readOnly = true)
     fun getSharedTrip(token: String): TripDetailResponse {
         val share =
@@ -57,7 +57,11 @@ class ShareService(
         if (share.trip.deletedAt != null) throw BusinessException(ErrorCode.SHARE_NOT_FOUND)
         if (share.isExpired(Instant.now(clock))) throw BusinessException(ErrorCode.SHARE_EXPIRED)
         val detail = tripQueryService.getTripDetail(share.trip.id)
-        return detail.copy(trip = detail.trip.copy(memo = null))
+        return detail.copy(
+            trip = detail.trip.copy(memo = null),
+            dailySchedules =
+            detail.dailySchedules.map { day -> day.copy(places = day.places.map { it.copy(memo = null) }) },
+        )
     }
 
     // 32바이트 난수 → URL에 그대로 쓸 수 있는 43자

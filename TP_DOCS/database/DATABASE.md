@@ -386,11 +386,14 @@ CREATE TABLE schedule_places (
     start_time   TIME,
     end_time     TIME,
     reason       TEXT,                                      -- AI 추천 사유 · 날씨 팁 (화면 말풍선)
+    memo         TEXT,                                      -- V3: 사용자 장소 메모 (이슈 #28)
     UNIQUE (schedule_id, visit_order)
 );
 ```
 
 체류 시간(`stayTimeMinutes`)은 `end_time - start_time`으로 계산되므로 따로 저장하지 않습니다.
+
+- `memo`(V3): 사용자가 일정 편집(PLAN-001)으로 쓰는 장소 메모입니다. AI는 채우지 않습니다. 개인 기록이라 공유 화면에서는 뺍니다.
 
 ### 4.11 `trip_shares` — 공유 링크 (PLAN-002)
 

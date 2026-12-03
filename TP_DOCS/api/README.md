@@ -70,6 +70,14 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 - 응답의 `regionCode`는 MAP-001(`/api/v1/map/places?regionCode=JEJU`)에 그대로 넣을 수 있습니다. 여러 지역은 `regionCode=PUSAN&regionCode=SEOUL` 또는 `regionCode=PUSAN,SEOUL`.
 - 숫자 코드가 필요하면 FE가 고른 값을 따로 들고 있어야 합니다. 응답에서 숫자 코드로 되돌리지는 않습니다.
 
+### FE → BE 일정 조회에 추가된 필드 (2026-12-03)
+
+`GET /api/v1/trips/{id}`(그리고 PLAN-001 응답)의 `dailySchedules[]`에 아래가 추가됐습니다. 모두 비어 있을 수 있고(`null`), 비어 있으면 FE는 그 영역을 숨깁니다.
+
+| 필드 | 형식 | 설명 | 이슈 |
+| :--- | :--- | :--- | :--- |
+| `places[].memo` | `String?` | 장소 메모. PLAN-001 `places[].memo`로 저장 (500자). 공유 조회에서는 `null` | #28 |
+
 ### BE → AI 일정 생성 `POST /api/v1/ai/schedule`
 
 - 요청: FE가 보낸 일정 생성 필드를 **그대로** 넘기고, BE가 대표 지역의 `weather_forecast`에서 찾은 날씨만 `dailyWeathers`로 붙입니다.
@@ -90,3 +98,4 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | 2026-11-24 | `regionCodes`가 서로 다른 지역도 최대 5개 받음 (전에는 한 지역만). 응답에 `regions` 추가 | PR #16, 이슈 #14, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
 | 2026-11-24 | FE 일정 생성 주소를 BE에 없던 임시 주소(`/api/v1/itinerary/itineraries/generate`)에서 `POST /api/v1/trips`로 바꾸고, 응답의 `data.tripId`를 씀 | PR #17 |
 | 2026-12-03 | MAP-001 `regionCode`를 최대 5개까지 받음 (반복 또는 쉼표). 응답 `regionCode`가 `region_code` 이름 형식인 것을 계약으로 확정 | 이슈 #29, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
+| 2026-12-03 | TR-002·PLAN-001 응답에 `places[].memo`, PLAN-001 요청에 `places[].memo` 추가 (V3) | 이슈 #28 |

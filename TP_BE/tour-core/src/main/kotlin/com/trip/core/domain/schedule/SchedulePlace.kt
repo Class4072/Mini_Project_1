@@ -33,6 +33,9 @@ class SchedulePlace(
     val endTime: LocalTime?,
     @Column(name = "reason")
     val reason: String?,
+    /** 사용자가 쓴 장소 메모 (V3). AI는 채우지 않는다. */
+    @Column(name = "memo")
+    val memo: String? = null,
 ) {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

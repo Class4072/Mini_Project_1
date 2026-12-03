@@ -54,8 +54,14 @@ class ScheduleApiTest : IntegrationTestSupport() {
                 "places" to
                     listOf(
                         mapOf("placeId" to restaurant, "startTime" to "12:00", "endTime" to "13:00"),
-                        mapOf("placeId" to cafe, "startTime" to "13:10", "endTime" to "14:00", "reason" to "식후 커피"),
-                        mapOf("placeId" to aquarium),
+                        mapOf(
+                            "placeId" to cafe,
+                            "startTime" to "13:10",
+                            "endTime" to "14:00",
+                            "reason" to "식후 커피",
+                            "memo" to "  창가 자리 예약  ",
+                        ),
+                        mapOf("placeId" to aquarium, "memo" to " "),
                     ),
             )
 
@@ -65,15 +71,33 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.scheduleId").value(day1ScheduleId))
             .andExpect(jsonPath("$.data.places.length()").value(3))
             .andExpect(jsonPath("$.data.places[0].placeName").value("해운대 대구탕"))
+            .andExpect(jsonPath("$.data.places[0].memo").value(nullValue()))
             .andExpect(jsonPath("$.data.places[1].step").value(2))
             .andExpect(jsonPath("$.data.places[1].reason").value("식후 커피"))
+            .andExpect(jsonPath("$.data.places[1].memo").value("창가 자리 예약"))
             .andExpect(jsonPath("$.data.places[1].stayTimeMinutes").value(50))
             .andExpect(jsonPath("$.data.places[2].startTime").value(nullValue()))
+            .andExpect(jsonPath("$.data.places[2].memo").value(nullValue()))
 
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[0].placeName").value("해운대 대구탕"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].memo").value("창가 자리 예약"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[2].placeName").value("부산 아쿠아리움"))
             .andExpect(jsonPath("$.data.dailySchedules[1].places[0].placeName").value("해운대 해수욕장"))
+    }
+
+    @Test
+    fun `장소 메모는 500자까지 받는다`() {
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to beach, "memo" to "가".repeat(501))),
+                ),
+            ),
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.message", containsString("장소 메모")))
     }
 
     @Test
@@ -108,6 +132,14 @@ class ScheduleApiTest : IntegrationTestSupport() {
     @Test
     fun `공유 링크로 여행 전체를 읽기 전용으로 보고 메모는 빠진다`() {
         perform(put("/api/v1/trips/$tripId").jsonBody(mapOf("title" to "부산 여행", "memo" to "비밀 메모")))
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to aquarium, "memo" to "비밀 장소 메모")),
+                ),
+            ),
+        ).andExpect(status().isOk)
 
         val first = perform(post("/api/v1/schedules/share").jsonBody(mapOf("scheduleId" to day1ScheduleId)))
         first
@@ -125,6 +157,8 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.title").value("부산 여행"))
             .andExpect(jsonPath("$.data.memo").value(nullValue()))
             .andExpect(jsonPath("$.data.dailySchedules.length()").value(2))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].placeName").value("부산 아쿠아리움"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].memo").value(nullValue()))
 
         perform(get("/api/v1/shares/no-such-token")).andExpect(status().isNotFound)
         perform(delete("/api/v1/trips/$tripId"))

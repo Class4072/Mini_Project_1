@@ -58,8 +58,8 @@ class Schedule(
         get() = _places
 
     /** 방문 순서(visit_order)는 넣은 순서대로 1부터 매긴다 */
-    fun addPlace(place: TourPlace, startTime: LocalTime?, endTime: LocalTime?, reason: String?) {
-        _places.add(SchedulePlace(this, place, _places.size + 1, startTime, endTime, reason))
+    fun addPlace(place: TourPlace, startTime: LocalTime?, endTime: LocalTime?, reason: String?, memo: String? = null) {
+        _places.add(SchedulePlace(this, place, _places.size + 1, startTime, endTime, reason, memo))
     }
 
     fun clearPlaces() {
