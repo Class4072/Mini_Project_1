@@ -191,6 +191,7 @@ flowchart TD
 - `placeId`: 장소 ID. TR-002 응답이나 MAP-001·004·005 응답의 `placeId`
 - `startTime`·`endTime`·`reason`·`memo`는 생략할 수 있고, 하루 최대 20곳입니다. 빈 배열을 보내면 그날 일정을 비웁니다.
 - `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
+- 저장하면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 자동차 여행은 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다.
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
@@ -300,6 +301,8 @@ flowchart TD
       "temperature": 16.0,
       "precipitationProbability": 80,
       "routeDescription": "비 예보라 실내 박물관부터 보고, 가까운 남포동에서 점심을 먹는 순서예요.",
+      "totalMoveMinutes": 23,
+      "totalDistanceMeters": 4210,
       "places": [
         {
           "step": 1,
@@ -315,7 +318,16 @@ flowchart TD
           "endTime": "11:30",
           "stayTimeMinutes": 90,
           "reason": "비를 피해 둘러보기 좋은 실내 전시",
-          "memo": "입장권 온라인 예매"
+          "memo": "입장권 온라인 예매",
+          "moveToNext": { "durationMinutes": 23, "distanceMeters": 4210, "source": "ESTIMATE" }
+        },
+        {
+          "step": 2,
+          "placeId": 7,
+          "placeName": "남포동 돼지국밥",
+          "…": "…",
+          "memo": null,
+          "moveToNext": null
         }
       ]
     }
@@ -333,10 +345,12 @@ flowchart TD
 - `isIndoor`: 실내 장소 여부 (비 오는 날 표시 등).
 - `routeDescription`: AI가 쓴 그날 동선 설명 (1~2문장). AI가 주지 않았거나, PLAN-001로 방문 장소·순서를 바꿨으면 `null`입니다 (이슈 #30).
 - `memo`(장소): 사용자가 PLAN-001로 쓴 장소 메모. 여행 전체 메모는 위의 `memo`입니다. 공유 조회에서는 둘 다 `null`입니다 (이슈 #28).
+- `moveToNext`: 이 장소에서 다음 장소까지 이동. 여행의 `transport` 기준이고, 그날 마지막 장소는 `null`입니다. `source`가 `KAKAO`면 카카오 자동차 길찾기 값, `ESTIMATE`면 직선거리 기반 추정값입니다 (대중교통·도보는 항상 추정). 계산 방식: [decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md) (이슈 #27)
+- `totalMoveMinutes`·`totalDistanceMeters`: 그날 `moveToNext`를 더한 값. 장소가 하나 이하이거나 계산되지 않은 구간이 있으면 `null`입니다. 2026-12-03(V5) 전에 만든 일정은 그 일차를 한 번 편집하기 전까지 이동 정보가 모두 `null`입니다.
 
 **`TripResponse`** (TR-003): `TripDetailResponse`에서 `dailySchedules`만 뺀 것입니다.
 
-**`ScheduleResponse`** (PLAN-001): `tripId`에 `dailySchedules[]` 한 개와 같은 필드(`scheduleId`, `dayNumber`, `date`, 날씨, `routeDescription`, `places`)가 같은 단계로 붙습니다.
+**`ScheduleResponse`** (PLAN-001): `tripId`에 `dailySchedules[]` 한 개와 같은 필드(`scheduleId`, `dayNumber`, `date`, 날씨, `routeDescription`, 이동 합계, `places`)가 같은 단계로 붙습니다.
 
 **`PlaceSummaryResponse`** (MAP-004·005): `placeId`, `name`, `category`, `address`, `latitude`, `longitude`, `isIndoor`, `imageUrl`, `distanceMeters`.
 
@@ -468,11 +482,11 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |
-| 운영 적용 | V1: 2026-11-19, V2: 2026-11-29 (BE 재배포 때 자동 적용). V3·V4(장소 메모, 동선 설명)는 아직 적용 전 — 배포 때 `FLYWAY_ENABLED=true`와 `tp_owner` 비밀번호 필요 |
+| 운영 적용 | V1: 2026-11-19, V2: 2026-11-29 (BE 재배포 때 자동 적용). V3~V5(장소 메모, 동선 설명, 구간 이동)는 아직 적용 전 — 배포 때 `FLYWAY_ENABLED=true`와 `tp_owner` 비밀번호 필요 |
 
 규칙:
 

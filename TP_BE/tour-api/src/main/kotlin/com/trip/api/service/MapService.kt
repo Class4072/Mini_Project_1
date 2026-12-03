@@ -15,6 +15,7 @@ import com.trip.api.dto.RoutePolylineResponse
 import com.trip.core.domain.place.Category
 import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.schedule.ScheduleRepository
+import com.trip.core.domain.trip.Transport
 import org.springframework.cache.annotation.Cacheable
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -87,19 +88,18 @@ class MapService(
 
     /**
      * MAP-003 출발-도착 길찾기. 카카오모빌리티(자동차) 결과를 쓰고,
-     * 키가 없거나 실패하면 직선거리 × 우회 계수와 평균 속도로 추정한다.
+     * 키가 없거나 실패하면 직선거리 × 우회 계수와 평균 속도로 추정한다 (MoveEstimator).
      */
     suspend fun navigate(start: Coordinate, end: Coordinate): NavigationResponse {
         kakaoMobilityClient.findCarRoute(start, end)?.let { route ->
             return NavigationResponse(route.distanceMeters, route.durationSeconds, NavigationSource.KAKAO, route.path)
         }
-        val distance = (Geo.distanceMeters(start, end) * ROAD_DETOUR_FACTOR).roundToInt()
-        val duration = (distance / CAR_SPEED_METERS_PER_SECOND).roundToInt()
-        return NavigationResponse(distance, duration, NavigationSource.ESTIMATE, listOf(start, end))
-    }
-
-    companion object {
-        private const val ROAD_DETOUR_FACTOR = 1.3
-        private const val CAR_SPEED_METERS_PER_SECOND = 30_000.0 / 3_600 // 시내 평균 30km/h
+        val estimate = MoveEstimator.estimate(start, end, Transport.CAR)
+        return NavigationResponse(
+            estimate.distanceMeters,
+            estimate.durationSeconds,
+            NavigationSource.ESTIMATE,
+            listOf(start, end),
+        )
     }
 }

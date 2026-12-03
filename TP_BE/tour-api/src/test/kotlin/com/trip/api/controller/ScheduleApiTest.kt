@@ -33,10 +33,19 @@ class ScheduleApiTest : IntegrationTestSupport() {
     @BeforeEach
     fun setUp() {
         givenBusan()
-        aquarium = fixtures.place("부산 아쿠아리움", "HAEUNDAE", category = "CULTURE", indoor = true, address = "부산 해운대구")
-        restaurant = fixtures.place("해운대 대구탕", "HAEUNDAE", category = "RESTAURANT", indoor = true)
-        beach = fixtures.place("해운대 해수욕장", "HAEUNDAE")
-        cafe = fixtures.place("달맞이길 카페", "HAEUNDAE", category = "CAFE", indoor = true)
+        // 위도 0.009도 ≈ 1km 간격으로 둔다 (구간 이동 정보가 0이 아니도록)
+        aquarium =
+            fixtures.place(
+                "부산 아쿠아리움",
+                "HAEUNDAE",
+                category = "CULTURE",
+                indoor = true,
+                address = "부산 해운대구",
+                latitude = 35.150,
+            )
+        restaurant = fixtures.place("해운대 대구탕", "HAEUNDAE", category = "RESTAURANT", indoor = true, latitude = 35.159)
+        beach = fixtures.place("해운대 해수욕장", "HAEUNDAE", latitude = 35.168)
+        cafe = fixtures.place("달맞이길 카페", "HAEUNDAE", category = "CAFE", indoor = true, latitude = 35.177)
         val detail =
             createTrip(
                 AiDay(
@@ -110,6 +119,42 @@ class ScheduleApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `순서를 바꾸면 바뀐 순서로 구간 이동 정보와 일자별 합계를 다시 계산한다`() {
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].moveToNext.source").value("ESTIMATE"))
+
+        // 대구탕(35.159) → 카페(35.177) 약 2km, 카페 → 아쿠아리움(35.150) 약 3km
+        val saved =
+            perform(
+                post("/api/v1/schedules").jsonBody(
+                    mapOf(
+                        "scheduleId" to day1ScheduleId,
+                        "places" to
+                            listOf(
+                                mapOf("placeId" to restaurant),
+                                mapOf("placeId" to cafe),
+                                mapOf("placeId" to aquarium),
+                            ),
+                    ),
+                ),
+            ).andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
+                .andExpect(jsonPath("$.data.places[2].moveToNext").value(nullValue()))
+                .data()
+
+        val legs = (0..1).map { saved["places"][it]["moveToNext"] }
+        assertThat(legs[0]["distanceMeters"].asInt()).isBetween(2_580, 2_630) // 2,001m × 1.3
+        assertThat(legs[1]["distanceMeters"].asInt()).isBetween(3_880, 3_930) // 3,002m × 1.3
+        assertThat(saved["totalMoveMinutes"].asInt()).isEqualTo(legs.sumOf { it["durationMinutes"].asInt() })
+        assertThat(saved["totalDistanceMeters"].asInt()).isEqualTo(legs.sumOf { it["distanceMeters"].asInt() })
+
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(nullValue()))
+            .andExpect(jsonPath("$.data.dailySchedules[0].totalMoveMinutes").value(saved["totalMoveMinutes"].asInt()))
+    }
+
+    @Test
     fun `장소와 순서는 그대로 두고 시간·메모만 고치면 AI 동선 설명을 남긴다`() {
         perform(
             post("/api/v1/schedules").jsonBody(
@@ -129,6 +174,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
             ),
         ).andExpect(status().isOk)
             .andExpect(jsonPath("$.data.routeDescription").value(startsWith("비가 와서")))
+            .andExpect(jsonPath("$.data.places[0].moveToNext.distanceMeters").isNumber)
             .andExpect(jsonPath("$.data.places[0].memo").value("입장권 예매"))
     }
 

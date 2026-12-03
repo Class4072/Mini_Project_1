@@ -77,7 +77,11 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | 필드 | 형식 | 설명 | 이슈 |
 | :--- | :--- | :--- | :--- |
 | `routeDescription` | `String?` | AI 동선 설명 1~2문장. PLAN-001로 장소·순서를 바꾸면 `null` | #30 |
+| `totalMoveMinutes`, `totalDistanceMeters` | `Int?` | 그날 `moveToNext` 합계. 장소 1곳 이하이거나 빈 구간이 있으면 `null` | #27 |
 | `places[].memo` | `String?` | 장소 메모. PLAN-001 `places[].memo`로 저장 (500자). 공유 조회에서는 `null` | #28 |
+| `places[].moveToNext` | `{ durationMinutes, distanceMeters, source } \| null` | 다음 장소까지 이동, 여행 `transport` 기준. 마지막 장소는 `null`. `source`: `KAKAO`(자동차 길찾기) / `ESTIMATE`(추정) | #27 |
+
+이동 정보 계산 방식(이동수단별 카카오 길찾기·추정)과 저장 시점(생성·편집 때 계산해 저장): [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md)
 
 ### BE → AI 일정 생성 `POST /api/v1/ai/schedule`
 
@@ -102,3 +106,4 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | 2026-12-03 | MAP-001 `regionCode`를 최대 5개까지 받음 (반복 또는 쉼표). 응답 `regionCode`가 `region_code` 이름 형식인 것을 계약으로 확정 | 이슈 #29, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
 | 2026-12-03 | TR-002·PLAN-001 응답에 `places[].memo`, PLAN-001 요청에 `places[].memo` 추가 (V3) | 이슈 #28 |
 | 2026-12-03 | AI 응답 `dailySchedules[].routeDescription`을 저장해 TR-002 `dailySchedules[].routeDescription`으로 전달 (V4). AI 쪽 필드 추가는 AI 담당 | 이슈 #30 |
+| 2026-12-03 | TR-002·PLAN-001 응답에 `places[].moveToNext`, `totalMoveMinutes`, `totalDistanceMeters` 추가 (V5) | 이슈 #27, [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md) |
