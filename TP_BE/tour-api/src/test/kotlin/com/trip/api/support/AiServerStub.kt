@@ -59,6 +59,7 @@ object AiResponses {
                     mapOf(
                         "day" to index + 1,
                         "weatherCondition" to day.weather,
+                        "routeDescription" to day.routeDescription,
                         "places" to
                             day.stops.mapIndexed { step, stop ->
                                 mapOf(
@@ -81,7 +82,7 @@ object AiResponses {
     )
 }
 
-data class AiDay(val weather: String, val stops: List<AiStop>)
+data class AiDay(val weather: String, val stops: List<AiStop>, val routeDescription: String? = null)
 
 data class AiStop(
     val placeId: Any,

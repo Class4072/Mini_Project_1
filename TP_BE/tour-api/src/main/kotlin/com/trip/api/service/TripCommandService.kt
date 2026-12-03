@@ -120,6 +120,7 @@ class TripCommandService(
                     weatherCondition = forecast?.condition ?: WeatherCondition.fromCode(aiDay?.weatherCondition),
                     temperature = forecast?.temperature,
                     precipitationProb = forecast?.precipitationProbability,
+                    routeDescription = aiDay?.routeDescription?.trim()?.ifBlank { null },
                 )
             aiDay
                 ?.places

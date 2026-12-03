@@ -44,10 +44,16 @@ class Schedule(
     val temperature: Double?,
     @Column(name = "precipitation_prob")
     val precipitationProb: Int?,
+    routeDescription: String? = null,
 ) {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long = 0L
+        protected set
+
+    /** AI가 쓴 그날 동선 설명 (V4). 방문 장소나 순서가 바뀌면 맞지 않으므로 비운다. */
+    @Column(name = "route_description")
+    var routeDescription: String? = routeDescription
         protected set
 
     @OneToMany(mappedBy = "schedule", cascade = [CascadeType.ALL], orphanRemoval = true)
@@ -64,5 +70,9 @@ class Schedule(
 
     fun clearPlaces() {
         _places.clear()
+    }
+
+    fun clearRouteDescription() {
+        routeDescription = null
     }
 }

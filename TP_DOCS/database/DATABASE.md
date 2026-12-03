@@ -369,11 +369,14 @@ CREATE TABLE schedules (
     weather_condition  VARCHAR(10) CHECK (weather_condition IN ('SUNNY', 'CLOUDY', 'RAIN', 'SNOW')),
     temperature        DOUBLE PRECISION,                    -- 일자 탭 표시용 (예: "비 16℃")
     precipitation_prob INTEGER,
+    route_description  TEXT,                                -- V4: AI 동선 설명 (이슈 #30)
     UNIQUE (trip_id, day_number)
 );
 ```
 
 날씨는 **일정을 생성한 시점의 값을 복사해 둡니다.** 예보는 계속 바뀌므로, AI가 어떤 날씨를 보고 일정을 짰는지 남기기 위해서입니다.
+
+`route_description`(V4)은 AI가 쓴 그날 동선 설명(1~2문장)입니다. 일정 편집(PLAN-001)으로 방문 장소나 순서가 바뀌면 설명이 맞지 않으므로 백엔드가 `NULL`로 비웁니다.
 
 ### 4.10 `schedule_places` — 방문 장소 (BACKEND.md SCHEDULE_PLACE)
 

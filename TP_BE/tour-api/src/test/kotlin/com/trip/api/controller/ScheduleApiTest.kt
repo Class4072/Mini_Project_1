@@ -39,7 +39,11 @@ class ScheduleApiTest : IntegrationTestSupport() {
         cafe = fixtures.place("달맞이길 카페", "HAEUNDAE", category = "CAFE", indoor = true)
         val detail =
             createTrip(
-                AiDay("RAIN", listOf(AiStop(aquarium, "10:30", "12:30"), AiStop(restaurant, "12:45", "13:45"))),
+                AiDay(
+                    "RAIN",
+                    listOf(AiStop(aquarium, "10:30", "12:30"), AiStop(restaurant, "12:45", "13:45")),
+                    routeDescription = "비가 와서 실내 아쿠아리움부터 보고 근처에서 점심을 먹어요.",
+                ),
                 AiDay("SUNNY", listOf(AiStop(beach))),
             )
         tripId = detail["tripId"].asLong()
@@ -84,6 +88,48 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.dailySchedules[0].places[1].memo").value("창가 자리 예약"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[2].placeName").value("부산 아쿠아리움"))
             .andExpect(jsonPath("$.data.dailySchedules[1].places[0].placeName").value("해운대 해수욕장"))
+    }
+
+    @Test
+    fun `순서를 바꾸면 AI 동선 설명을 비운다`() {
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
+
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium)),
+                ),
+            ),
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
+
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(nullValue()))
+    }
+
+    @Test
+    fun `장소와 순서는 그대로 두고 시간·메모만 고치면 AI 동선 설명을 남긴다`() {
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to
+                        listOf(
+                            mapOf(
+                                "placeId" to aquarium,
+                                "startTime" to "11:00",
+                                "endTime" to "12:00",
+                                "memo" to "입장권 예매",
+                            ),
+                            mapOf("placeId" to restaurant),
+                        ),
+                ),
+            ),
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.routeDescription").value(startsWith("비가 와서")))
+            .andExpect(jsonPath("$.data.places[0].memo").value("입장권 예매"))
     }
 
     @Test

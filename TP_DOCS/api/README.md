@@ -76,6 +76,7 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 
 | 필드 | 형식 | 설명 | 이슈 |
 | :--- | :--- | :--- | :--- |
+| `routeDescription` | `String?` | AI 동선 설명 1~2문장. PLAN-001로 장소·순서를 바꾸면 `null` | #30 |
 | `places[].memo` | `String?` | 장소 메모. PLAN-001 `places[].memo`로 저장 (500자). 공유 조회에서는 `null` | #28 |
 
 ### BE → AI 일정 생성 `POST /api/v1/ai/schedule`
@@ -87,7 +88,8 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
   ]
   ```
   예보가 있는 날짜만 담습니다. 예보가 없는 날은 AI가 계절로 추론합니다.
-- 응답: `tripName`, `weatherSummary`, `dailySchedules[]`(`day`, `date`, `weatherCondition`, `places[]`). 장소는 `placeId`, `placeName`, `startTime`, `endTime`, `reason`입니다.
+- 응답: `tripName`, `weatherSummary`, `dailySchedules[]`(`day`, `date`, `weatherCondition`, `routeDescription`, `places[]`). 장소는 `placeId`, `placeName`, `startTime`, `endTime`, `reason`입니다.
+- `routeDescription`(이슈 #30): 그날 동선 설명 1~2문장, 한국어, 날씨와 방문 순서의 이유 포함. BE는 받으면 저장하고, 없거나 빈 문자열이면 `null`로 둡니다. AI 쪽 추가(`TP_AI/API_SPEC.md`, 응답 스키마·프롬프트)는 AI 담당이 반영합니다.
 - `placeId`는 `tour_places.id`와 맞아야 저장됩니다. 맞는 장소가 하나도 없으면 BE는 `AI_INVALID_RESPONSE`(502)를 돌려줍니다.
 
 ## 계약이 바뀐 기록
@@ -99,3 +101,4 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | 2026-11-24 | FE 일정 생성 주소를 BE에 없던 임시 주소(`/api/v1/itinerary/itineraries/generate`)에서 `POST /api/v1/trips`로 바꾸고, 응답의 `data.tripId`를 씀 | PR #17 |
 | 2026-12-03 | MAP-001 `regionCode`를 최대 5개까지 받음 (반복 또는 쉼표). 응답 `regionCode`가 `region_code` 이름 형식인 것을 계약으로 확정 | 이슈 #29, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
 | 2026-12-03 | TR-002·PLAN-001 응답에 `places[].memo`, PLAN-001 요청에 `places[].memo` 추가 (V3) | 이슈 #28 |
+| 2026-12-03 | AI 응답 `dailySchedules[].routeDescription`을 저장해 TR-002 `dailySchedules[].routeDescription`으로 전달 (V4). AI 쪽 필드 추가는 AI 담당 | 이슈 #30 |
