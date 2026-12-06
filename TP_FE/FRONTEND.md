@@ -91,17 +91,22 @@ TP_FE/
 
 ### 5.2 일정 편집 (순서 변경·삭제·저장)
 
-- 장소마다 `uid`(`scheduleId-step`)를 `toTripView` 에서 붙인다. 선택·지도 마커 콜백·드래그 항목은 모두 uid 기준이고, 화면 번호(`step`)는 지금 순서로 다시 매긴다. mapProvider 는 그대로 step 으로 마커를 다루고 `ItineraryMap` 이 uid ↔ step 을 바꾼다. 저장하면 응답 기준으로 uid 가 새로 매겨지므로 선택은 같은 자리의 새 uid 로 옮긴다.
-- 상태: `features/itinerary/itineraryDraft.js`(순수 함수·reducer) + `useItineraryDraft.js`. `{ baseDays, draft }` 로 마지막으로 받은 일정(조회·저장 응답)과 일차별 순서(`{ [일차 index]: uid[] }`)를 따로 둔다. 순서 변경(`movePlace`)·삭제(`removePlace`)는 draft 만 바꾸고, 원래와 같아지면 그 일차 키를 지워 `dirty` 가 풀린다. 다른 일차로 가도 draft 는 남는다. 되돌리기는 baseDays(마지막 저장 상태)로 돌아간다.
+- 장소마다 `uid`(`scheduleId-placeId`, 같은 일차에 같은 장소가 또 나오면 등장 순서대로 `-2`·`-3`)를 `toTripView` 에서 붙인다. 저장해도 같은 장소는 같은 uid 라 선택이 그대로 유지된다. 선택·지도 마커 콜백·드래그 항목은 모두 uid 기준이고, 화면 번호(`step`)는 지금 순서로 다시 매긴다. mapProvider 는 그대로 step 으로 마커를 다루고 `ItineraryMap` 이 uid ↔ step 을 바꾼다.
+- 상태: `features/itinerary/itineraryDraft.js`(순수 함수·reducer) + `useItineraryDraft.js`. `{ initialDays, baseDays, draft }` 로 처음 받은 일정, 마지막으로 받은 일정(조회·저장 응답), 일차별 순서(`{ [일차 index]: uid[] }`)를 따로 둔다. 순서 변경(`movePlace`)·삭제(`removePlace`)는 draft 만 바꾸고, 원래와 같아지면 그 일차 키를 지워 `dirty` 가 풀린다. 다른 일차로 가도 draft 는 남는다. 되돌리기는 baseDays(마지막 저장 상태)로 돌아간다.
 - 바뀐 일차(`dirty`: 순서 변경 또는 삭제) 표시 규칙 — 미리보기 API(#41) 전까지:
   - 카드 사이 이동 정보, 일자 이동 시간·거리, 지도 구간 칩 → 숨김
   - 방문 시각 → "시간 미정"
   - AI 동선 설명 → 숨기고 "순서가 바뀌어 저장 후 다시 계산돼요"
   - 타임라인 제목 옆 "순서 변경됨 · 저장 전", 앞뒤 순서가 바뀐 카드 "순서 변경 · 기존 N번째"(삭제로 번호만 당겨진 카드는 아님), 일차 탭 점(+ `변경됨`), 동선 카드 아래 "동선이 바뀌었어요" 패널
+- **처음 일정으로 되돌리기**: 동선 카드 아래 텍스트 버튼. 그 일차 화면 일정(저장분 + draft)이 처음 일정과 장소 구성·순서가 다를 때만 보이고, 저장 중에는 비활성
+  - "처음" = 이 화면에서 일정을 처음 받은 시점 (`initialDays`, 저장해도 바뀌지 않음). **새로고침하거나 다른 일정으로 갔다 오면 그 시점이 새 "처음"**이다 (서버에 처음 일정을 따로 두지 않음)
+  - 누르면 처음 일정 순서의 draft 가 된다 (저장 안 함 → dirty, 비교 패널 표시). 지웠던 장소도 돌아온다
+  - draft 가 처음 일정과 장소·순서가 완전히 같으면(`restoresInitial`) 처음 방문 시각을 보여 주고 저장 때 `startTime`·`endTime` 도 그 값으로 보낸다. 이동 정보·AI 동선 설명은 다른 dirty 일차처럼 숨긴다. 거기서 다시 바꾸면 "시간 미정"·시각 안 보냄
+  - 카드 배지 "기존 N번째" 는 계속 마지막 저장 순서 기준 (처음 일정에서 되살린 장소에는 배지 없음)
 - 삭제: 장소 팝업 [일정에서 삭제] (확인 창 없음, 저장 전까지 되돌리기로 복구). 선택돼 있던 장소를 지우면 다음 장소(없으면 이전 장소)를 고른다. [다른 장소로 바꾸기]는 자리만 (#39).
 - 저장(PLAN-001 `POST /api/v1/schedules`, `scheduleApi.saveSchedule`, mock 은 `scheduleApi.mock.js`):
   - 헤더 [저장]: 바뀐 일차를 하나씩 순서대로 저장. 비교 패널 [이대로 적용]: 지금 일차만 저장
-  - 요청 본문(`toScheduleSaveRequest`): PLAN-001 은 통째로 바꾸므로 `placeId`·`reason`·`memo` 를 원래 응답 값 그대로 보낸다 (빼면 지워짐). **바뀐 일차는 `startTime`·`endTime` 을 보내지 않는다** (예전 순서 기준 시각이라 비워서 저장)
+  - 요청 본문(`toScheduleSaveRequest`): PLAN-001 은 통째로 바꾸므로 `placeId`·`reason`·`memo` 를 원래 응답 값 그대로 보낸다 (빼면 지워짐). **바뀐 일차는 `startTime`·`endTime` 을 보내지 않는다** (예전 순서 기준 시각이라 비워서 저장). 단, 처음 일정 그대로 되돌린 일차는 처음 시각을 보낸다
   - 성공: 응답을 `toDayView`(toTripView 와 같은 규칙)로 바꿔 그 일차를 교체하고 그 일차 draft 를 비운다. 이동 정보·AI 동선 설명은 응답에 있으면 보이고 없으면 숨김 (결정 0015). "저장했어요" 를 몇 초 보인다 (aria-live)
   - 저장 중: 버튼 "저장 중…" 비활성, 드래그·삭제·패널 버튼 막음
   - 실패: 그 일차 draft 를 남기고 문구를 보인다 (BE `ApiResponse.message` 가 있으면 그 문구). 여러 일차 중 일부만 실패하면 성공한 일차는 반영
