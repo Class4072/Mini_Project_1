@@ -228,6 +228,7 @@ class AIDailySchedule(BaseModel):
     day: int = Field(..., description="여행 일차 (Day 1, Day 2...)")
     date: str = Field(..., description="해당 일자 (YYYY-MM-DD)")
     weatherCondition: str = Field(..., description="해당 일자의 날씨 상태")
+    routeDescription: Optional[str] = Field(None, description="해당 일차 동선 요약 설명 (1~2문장, 날씨·방문 순서 이유 포함)")
     mapViewport: Optional[MapViewport] = Field(None, description="해당 일차의 카카오맵 중심 좌표 및 뷰포트 영역")
     totalDayDistanceKm: Optional[float] = Field(None, description="해당 일차 총 이동 거리 (km)")
     totalDayTravelMinutes: Optional[int] = Field(None, description="해당 일차 총 이동 시간 (분)")
