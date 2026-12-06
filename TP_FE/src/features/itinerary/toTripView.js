@@ -46,11 +46,13 @@ function toMove(raw) {
   };
 }
 
-function toPlace(raw, isLast) {
+// uid: 편집(순서 변경)해도 바뀌지 않는 장소 식별자. 선택·지도 마커·드래그 항목의 key 로 쓴다.
+function toPlace(raw, isLast, scheduleId) {
   const startTime = formatTime(raw.startTime);
   const endTime = formatTime(raw.endTime);
   const stayTimeMinutes = finiteOrNull(raw.stayTimeMinutes);
   return {
+    uid: `${scheduleId}-${raw.step}`,
     step: raw.step,
     placeId: raw.placeId,
     placeName: raw.placeName,
@@ -93,7 +95,9 @@ function toDay(raw) {
     temperature: finiteOrNull(raw.temperature),
     precipitationProbability: finiteOrNull(raw.precipitationProbability),
     weatherLabel: toWeatherLabel(raw.weatherCondition, raw.temperature),
-    places: sorted.map((place, index) => toPlace(place, index === sorted.length - 1)),
+    places: sorted.map((place, index) =>
+      toPlace(place, index === sorted.length - 1, raw.scheduleId ?? raw.dayNumber),
+    ),
     totalMoveMinutes,
     totalDistanceMeters,
     totalMoveLabel: formatDuration(totalMoveMinutes),

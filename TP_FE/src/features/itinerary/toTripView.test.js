@@ -67,6 +67,16 @@ describe("toTripView", () => {
     expect(view.days[1].places[0].moveToNext).not.toBeNull();
   });
 
+  it("장소마다 편집해도 바뀌지 않는 uid(`scheduleId-원래 step`)를 붙인다", () => {
+    const view = toTripView(MOCK_TRIP);
+    const day = view.days[0];
+    expect(day.places.map((p) => p.uid)).toEqual(
+      day.places.map((p) => `${day.scheduleId}-${p.step}`),
+    );
+    const all = view.days.flatMap((d) => d.places.map((p) => p.uid));
+    expect(new Set(all).size).toBe(all.length); // 일차가 달라도 겹치지 않는다
+  });
+
   it("일차·장소 표시값을 만든다", () => {
     const day = toTripView(MOCK_TRIP).days[1];
     expect(day).toMatchObject({
