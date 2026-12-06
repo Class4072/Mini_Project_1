@@ -150,6 +150,7 @@ rm ~/Library/LaunchAgents/dev.ricebug.tp-autodeploy.plist
 ### 남은 일
 
 - **Uptime Kuma 알림:** Push 모니터는 주기 신호를 기대하므로, 켤 때는 매 실행 정상 시 `up`·배포 실패 시 `down` 을 보내도록 바꾸고 Kuma 간격을 10분 이상으로 잡습니다. 지금 구현은 배포 이벤트 때만 보내서 그대로 켜면 배포가 없는 동안 down 으로 보입니다.
+- **로그 파일 정리:** `~/Library/Logs/tp-autodeploy.log` 에 배포마다 `deploy-macmini.sh` 의 build 출력이 쌓이므로, newsyslog 등으로 크기·보관 기간을 정해 정리합니다.
 
 ## 주의
 

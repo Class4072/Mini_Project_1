@@ -114,27 +114,32 @@ full_sha() { git rev-parse --verify -q "$1^{commit}" || true; }
 
 compose_ps() { docker compose ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.Image}}' 2>/dev/null || true; }
 
-running_tag() { # running_tag 서비스 → 그 컨테이너 이미지의 태그
-  compose_ps | awk -F'|' -v s="$1" '$1 == s { n = split($4, a, ":"); print a[n] }'
+# 같은 서비스 컨테이너가 여러 개일 수 있다 (docker compose run 으로 남은 것 등). running 인 것만 본다.
+running_rows() { # running_rows 서비스 [ps출력] → 그 서비스의 running 컨테이너 줄
+  printf '%s\n' "${2:-$(compose_ps)}" | awk -F'|' -v s="$1" '$1 == s && $2 == "running"'
+}
+
+running_tag() { # running_tag 서비스 → running 컨테이너 이미지의 태그 (여러 개면 첫 번째)
+  running_rows "$1" | awk -F'|' 'NR == 1 { n = split($4, a, ":"); print a[n] }'
 }
 
 HEALTH_DETAIL=""
 check_health_once() { # check_health_once 기대태그 → 0 이면 통과, 아니면 HEALTH_DETAIL 에 이유
-  local tag="$1" ps svc line code body
+  local tag="$1" ps svc code body
   ps="$(compose_ps)"
+  # 서비스마다 running 컨테이너가 하나 이상 있으면 통과
   for svc in $ALL_SERVICES; do
-    line="$(printf '%s\n' "$ps" | awk -F'|' -v s="$svc" '$1 == s')"
-    if [[ "$(printf '%s' "$line" | cut -d'|' -f2)" != running ]]; then
+    if [[ -z "$(running_rows "$svc" "$ps")" ]]; then
       HEALTH_DETAIL="$svc 가 running 아님"
       return 1
     fi
   done
-  if [[ "$(printf '%s\n' "$ps" | awk -F'|' '$1 == "ai" { print $3 }')" != healthy ]]; then
+  if ! running_rows ai "$ps" | awk -F'|' '$3 == "healthy" { ok = 1 } END { exit !ok }'; then
     HEALTH_DETAIL="ai 가 healthy 아님"
     return 1
   fi
   for svc in $APP_SERVICES; do
-    if [[ "$(printf '%s\n' "$ps" | awk -F'|' -v s="$svc" '$1 == s { print $4 }')" != "tp-$svc:$tag" ]]; then
+    if ! running_rows "$svc" "$ps" | awk -F'|' -v want="tp-$svc:$tag" '$4 == want { ok = 1 } END { exit !ok }'; then
       HEALTH_DETAIL="$svc 이미지가 tp-$svc:$tag 아님"
       return 1
     fi
@@ -144,7 +149,7 @@ check_health_once() { # check_health_once 기대태그 → 0 이면 통과, 아�
   code="$(curl -s -m 15 -o /dev/null -w '%{http_code}' 'http://localhost/api/v1/map/places?regionCode=32' || true)"
   [[ "$code" == 200 ]] || { HEALTH_DETAIL="BE map/places → $code"; return 1; }
   body="$(curl -s -m 10 http://localhost:8000/health || true)"
-  [[ "$body" == *'"status":"ok"'* ]] || { HEALTH_DETAIL="AI /health status 가 ok 아님"; return 1; }
+  [[ "$body" =~ \"status\"[[:space:]]*:[[:space:]]*\"ok\" ]] || { HEALTH_DETAIL="AI /health status 가 ok 아님"; return 1; }
   HEALTH_DETAIL="통과"
   return 0
 }
