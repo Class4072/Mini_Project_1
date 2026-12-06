@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  TP 개발 서버 자동 배포 (scripts/autodeploy-macmini.sh) 를 5분마다 실행하는 launchd 템플릿.
+  __HOME__ / __REPO_DIR__ 를 실제 경로로 바꿔서 ~/Library/LaunchAgents/ 에 둔다.
+  설치·해제 방법: TP_DOCS/infra/macmini-deploy.md "자동 배포"
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.ricebug.tp-autodeploy</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__REPO_DIR__/scripts/autodeploy-macmini.sh</string>
+  </array>
+
+  <key>StartInterval</key>
+  <integer>300</integer>
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+    <key>REPO_DIR</key>
+    <string>__REPO_DIR__</string>
+    <!-- 처음에는 1 로 두고 로그를 확인한 뒤 0 으로 바꾼다 -->
+    <key>DRY_RUN</key>
+    <string>1</string>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/tp-autodeploy.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/tp-autodeploy.log</string>
+</dict>
+</plist>
