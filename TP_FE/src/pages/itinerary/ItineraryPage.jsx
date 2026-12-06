@@ -4,11 +4,13 @@ import Button from "../../components/Button/Button";
 import ErrorBoundary, { ErrorFallback } from "../../components/ErrorBoundary/ErrorBoundary";
 import { TRIP_STATUS } from "../../features/itinerary/itineraryLabels";
 import { getRegionView } from "../../features/itinerary/regionView";
+import { useItineraryDraft } from "../../features/itinerary/useItineraryDraft";
 import { useTrip } from "../../features/itinerary/useTrip";
 import ItineraryHeader from "./components/ItineraryHeader";
 import ItineraryMap from "./components/ItineraryMap";
 import MapControls from "./components/MapControls";
 import PlacePopup from "./components/PlacePopup";
+import RouteChangeNotice from "./components/RouteChangeNotice";
 import RouteSummaryCard from "./components/RouteSummaryCard";
 import StatusScreen from "./components/StatusScreen";
 import { useViewportSizeKey, useViewportWidth } from "../../hooks/useViewportWidth";
@@ -36,6 +38,11 @@ function toStops(day) {
 
 // 일정이 정상(COMPLETED)일 때의 화면: 지도 전체 + 플로팅 패널 (디자인 2차 수정안 편집 화면 B안)
 function ItineraryView({ trip }) {
+  // 순서 편집: 화면 안에서만 바뀐다 (저장 PLAN-001 은 다음 단계). days 는 편집이 반영된 화면용 일정.
+  const { days, movePlace, revertDay } = useItineraryDraft(trip.days);
+  const viewTrip = useMemo(() => ({ ...trip, days }), [trip, days]);
+  // [이대로 적용] 으로 접은 일차. 다시 순서를 바꾸면 패널이 다시 보인다.
+  const [noticeClosed, setNoticeClosed] = useState({});
   const [dayIndex, setDayIndex] = useState(0);
   // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.
   const [selectedUid, setSelectedUid] = useState(() => firstUid(trip.days[0]));
@@ -53,7 +60,7 @@ function ItineraryView({ trip }) {
     popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
-  const day = trip.days[dayIndex] ?? EMPTY_DAY;
+  const day = days[dayIndex] ?? EMPTY_DAY;
   const selectedPlace = day.places.find((place) => place.uid === selectedUid) ?? null;
   const showPopup = popupOpen && selectedPlace !== null;
   const anyOpen = infoOpen || showPopup;
@@ -76,6 +83,15 @@ function ItineraryView({ trip }) {
     setPopupMode("open");
     setPanRequest((prev) => ({ uid, id: (prev?.id ?? 0) + 1 }));
   }, []);
+
+  const handleMovePlace = useCallback(
+    (fromIndex, toIndex) => {
+      movePlace(dayIndex, fromIndex, toIndex);
+      setNoticeClosed((prev) => ({ ...prev, [dayIndex]: false }));
+    },
+    [dayIndex, movePlace],
+  );
+  const showNotice = day.dirty === true && !noticeClosed[dayIndex];
 
   const handleToggleAll = () => {
     setInfoOpen(!anyOpen);
@@ -109,14 +125,22 @@ function ItineraryView({ trip }) {
       </ErrorBoundary>
 
       <ItineraryHeader
-        trip={trip}
+        trip={viewTrip}
         selectedDayIndex={dayIndex}
         onSelectDay={handleSelectDay}
         compact={viewportWidth < COMPACT_HEADER_WIDTH}
       />
 
       <div className={styles.leftPanels} data-map-inset="left">
-        <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
+        <div className={styles.routeColumn}>
+          <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
+          {showNotice && (
+            <RouteChangeNotice
+              onRevert={() => revertDay(dayIndex)}
+              onApply={() => setNoticeClosed((prev) => ({ ...prev, [dayIndex]: true }))}
+            />
+          )}
+        </div>
         {showPopup && (
           <PlacePopup place={selectedPlace} onCollapse={() => setPopupMode("closed")} />
         )}
@@ -134,6 +158,7 @@ function ItineraryView({ trip }) {
         transport={trip.transport}
         selectedUid={selectedUid}
         onSelect={handleSelectPlace}
+        onMove={handleMovePlace}
       />
     </main>
   );

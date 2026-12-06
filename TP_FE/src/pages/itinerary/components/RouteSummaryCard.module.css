@@ -51,6 +51,15 @@
   outline-offset: 2px;
 }
 
+.staleNote {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-sub);
+  color: var(--color-ink-soft);
+  font-size: 13px;
+}
+
 .description {
   display: flex;
   flex-direction: column;

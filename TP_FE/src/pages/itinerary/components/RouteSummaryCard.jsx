@@ -6,6 +6,7 @@ import styles from "./RouteSummaryCard.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 왼쪽 위 동선 설명 카드. 이동 시간·거리·AI 설명은 BE 가정 필드라 값이 있을 때만 보여준다.
+// 순서를 바꾼 일차(day.dirty)는 이 값들이 비어 있고, 대신 "저장 후 다시 계산" 한 줄을 보인다.
 export default function RouteSummaryCard({ day, open, onToggle }) {
   const placeCountLabel = `${day.places.length}곳`;
   const summary = [placeCountLabel, day.totalMoveLabel, day.totalDistanceLabel]
@@ -60,6 +61,7 @@ export default function RouteSummaryCard({ day, open, onToggle }) {
         </button>
       </div>
 
+      {day.dirty && <p className={styles.staleNote}>순서가 바뀌어 저장 후 다시 계산돼요</p>}
       {day.routeDescription && (
         <div className={styles.description}>
           <span className={styles.descriptionLabel}>
