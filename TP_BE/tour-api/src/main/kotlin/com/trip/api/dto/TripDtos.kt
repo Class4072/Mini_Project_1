@@ -133,6 +133,8 @@ data class DailyScheduleResponse(
     val precipitationProbability: Int?,
     /** AI 동선 설명 (이슈 #30). 편집으로 방문 순서가 바뀌었거나 AI가 주지 않았으면 null */
     val routeDescription: String?,
+    val totalMoveMinutes: Int? = null,
+    val totalDistanceMeters: Int? = null,
     val places: List<SchedulePlaceResponse>,
 ) {
     companion object {
@@ -148,6 +150,13 @@ data class DailyScheduleResponse(
         )
     }
 }
+
+data class MoveToNextResponse(
+    val durationMinutes: Int,
+    val distanceMeters: Int,
+    val source: NavigationSource,
+    val backtrack: Boolean = false,
+)
 
 data class SchedulePlaceResponse(
     val step: Int,
@@ -166,6 +175,7 @@ data class SchedulePlaceResponse(
     val reason: String?,
     /** 사용자가 쓴 장소 메모 (이슈 #28). 공유 화면에서는 null */
     val memo: String?,
+    val moveToNext: MoveToNextResponse? = null,
 ) {
     companion object {
         fun of(schedulePlace: SchedulePlace): SchedulePlaceResponse {

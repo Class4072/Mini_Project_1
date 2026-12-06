@@ -244,4 +244,64 @@ class ScheduleApiTest : IntegrationTestSupport() {
         assertThat(text).contains("부산 아쿠아리움", "해운대 해수욕장", "1일차")
         reader.close()
     }
+
+    @Test
+    fun `일정 편집 미리보기는 저장하지 않고 이동 정보와 방문 시각을 다시 계산한다`() {
+        val placeA = fixtures.place("광안리", "HAEUNDAE", latitude = 35.1532, longitude = 129.1186)
+        val placeB = fixtures.place("해운대", "HAEUNDAE", latitude = 35.1587, longitude = 129.1604)
+
+        val request =
+            mapOf(
+                "scheduleId" to day1ScheduleId,
+                "places" to
+                    listOf(
+                        mapOf("placeId" to placeA, "startTime" to "10:00", "endTime" to "11:00"),
+                        mapOf("placeId" to placeB),
+                    ),
+            )
+
+        perform(post("/api/v1/schedules/preview").jsonBody(request))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.tripId").value(tripId))
+            .andExpect(jsonPath("$.data.scheduleId").value(day1ScheduleId))
+            .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
+            .andExpect(jsonPath("$.data.totalMoveMinutes").isNumber)
+            .andExpect(jsonPath("$.data.totalDistanceMeters").isNumber)
+            .andExpect(jsonPath("$.data.places.length()").value(2))
+            .andExpect(jsonPath("$.data.places[0].startTime").value("10:00"))
+            .andExpect(jsonPath("$.data.places[0].endTime").value("11:00"))
+            .andExpect(jsonPath("$.data.places[0].moveToNext.source").value("ESTIMATE"))
+            .andExpect(jsonPath("$.data.places[0].moveToNext.backtrack").value(false))
+            .andExpect(jsonPath("$.data.places[1].stayTimeMinutes").value(60))
+            .andExpect(jsonPath("$.data.places[1].moveToNext").value(nullValue()))
+
+        // DB에는 반영되지 않아 기존 일정(아쿠아리움 -> 대구탕)이 그대로 남아야 한다
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].placeName").value("부산 아쿠아리움"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].placeName").value("해운대 대구탕"))
+    }
+
+    @Test
+    fun `일정 편집 미리보기에서 되돌아가는 구간이면 backtrack을 true로 표시한다`() {
+        val west = fixtures.place("서쪽 지점", "HAEUNDAE", latitude = 35.1500, longitude = 129.1000)
+        val east = fixtures.place("동쪽 지점", "HAEUNDAE", latitude = 35.1500, longitude = 129.1600)
+        val backWest = fixtures.place("다시 서쪽 지점", "HAEUNDAE", latitude = 35.1500, longitude = 129.1100)
+
+        val request =
+            mapOf(
+                "scheduleId" to day1ScheduleId,
+                "places" to
+                    listOf(
+                        mapOf("placeId" to west),
+                        mapOf("placeId" to east),
+                        mapOf("placeId" to backWest),
+                    ),
+            )
+
+        perform(post("/api/v1/schedules/preview").jsonBody(request))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[0].moveToNext.backtrack").value(false))
+            .andExpect(jsonPath("$.data.places[1].moveToNext.backtrack").value(true))
+            .andExpect(jsonPath("$.data.places[2].moveToNext").value(nullValue()))
+    }
 }
