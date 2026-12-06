@@ -47,7 +47,7 @@ flowchart TD
 |:---:|---|---|---|
 | `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (`tour_db` 조회 ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
 | `POST` | `/api/v1/ai/reschedule` | 기상 악화(우천/폭설) 대응 실시간 대체 일정 재추천 | `AIRescheduleResponse` |
-| `POST` | `/api/v1/travel/recommend` | *(Deprecated — `aidb` 레거시, 제거 예정)* 기존 추천 API | `TravelRecommendResponse` |
+| `POST` | `/api/v1/ai/reasons` | 인원·동행·이동수단 변경 시 기존 순서 유지 + 추천 이유/동선 설명 재생성 | `AIRewriteReasonsResponse` |
 | `GET` | `/health` | 서버 상태, DB 연결, 임베딩 모델 및 LLM 제공자 진단 | `dict` |
 
 ---
@@ -376,6 +376,52 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
       "distanceFromPrevKm": 4.80,
       "estimatedTravelMinutes": 18,
       "reason": "갑작스러운 RAIN 날씨에 안전하고 쾌적하게 머무를 수 있는 실내 명소로 선정되었습니다."
+    }
+  ]
+}
+```
+
+---
+
+## 7. 여행 정보 편집 시 추천 이유 재생성 (`reasons`) 명세 (이슈 #43)
+
+### 7.1. 엔드포인트: `POST /api/v1/ai/reasons`
+여행지·일자는 그대로 두고 **인원(`travelerCount`, `adultCount`, `childCount`)·동행(`companionType`)·이동수단(`transport`)**만 변경했을 때, 기존 장소와 순서는 유지하고 `reason`과 `routeDescription`만 새로 작성합니다.
+
+### 7.2. 요청 JSON (`AIRewriteReasonsRequest`)
+```json
+{
+  "companionType": "FAMILY_WITH_KIDS",
+  "travelerCount": 4,
+  "adultCount": 2,
+  "childCount": 2,
+  "transport": "CAR",
+  "themes": ["NATURE", "FOOD"],
+  "dailySchedules": [
+    {
+      "day": 1,
+      "date": "2026-12-05",
+      "weatherCondition": "SUNNY",
+      "places": [
+        { "step": 1, "placeId": 1024, "placeName": "부산 아쿠아리움", "category": "CULTURE" },
+        { "step": 2, "placeId": 2048, "placeName": "해운대 기와집 대구탕", "category": "RESTAURANT" }
+      ]
+    }
+  ]
+}
+```
+
+### 7.3. 응답 JSON (`AIRewriteReasonsResponse`)
+```json
+{
+  "dailySchedules": [
+    {
+      "day": 1,
+      "routeDescription": "자가용 이동으로 아이들과 편하게 둘러볼 수 있도록 아쿠아리움부터 인접 식당 순으로 이어집니다.",
+      "places": [
+        { "step": 1, "placeId": 1024, "reason": "주차가 편리해 아이 동반 자차 여행 첫 코스로 방문하기 좋습니다." },
+        { "step": 2, "placeId": 2048, "reason": "아쿠아리움과 가까워 아이와 함께 부담 없이 식사하기 좋은 한식당입니다." }
+      ]
     }
   ]
 }
