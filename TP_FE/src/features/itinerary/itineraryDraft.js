@@ -1,16 +1,20 @@
 /*
- * 일정 편집 상태 (순서 변경·삭제). 저장(PLAN-001) 전까지는 화면 안에서만 바뀐다.
+ * 일정 편집 상태 (순서 변경·삭제·처음 일정으로 되돌리기). 저장(PLAN-001) 전까지는 화면 안에서만 바뀐다.
  *
- * state: { baseDays, draft }
- *   - baseDays: 마지막으로 받은(조회·저장 응답) 일정. 되돌리기는 여기로 돌아간다
- *   - draft: { [일차 index]: uid[] } — 순서를 바꾸거나 장소를 뺀 일차만 키가 있다.
- *     원래 순서·구성과 같아지면 키를 지운다 (dirty 해제)
- * applyDraft 로 화면용 일정을 새로 만든다. baseDays 객체는 바꾸지 않는다.
+ * state: { initialDays, baseDays, draft }
+ *   - initialDays: 이 화면에서 일정을 처음 받았을 때의 일정. 저장해도 바뀌지 않는다
+ *     (새로고침·다른 일정으로 이동하면 그 시점이 새 "처음")
+ *   - baseDays: 마지막으로 받은(조회·저장 응답) 일정. [기존 순서로 되돌리기]는 여기로 돌아간다
+ *   - draft: { [일차 index]: uid[] } — baseDays 와 순서·구성이 다른 일차만 키가 있다.
+ *     baseDays 와 같아지면 키를 지운다 (dirty 해제). uid 는 baseDays·initialDays 어느 쪽 장소든 가리킬 수 있다
+ *     (uid = scheduleId-placeId 라 저장해도 같은 장소는 같은 uid)
+ * applyDraft 로 화면용 일정을 새로 만든다. 상태의 일정 객체는 바꾸지 않는다.
  *
  * 바뀐 일차(dirty)의 표시 규칙 — 미리보기 API(이슈 #41) 전까지:
- *   - 이동 정보(moveToNext·일자 합계·지도 구간 칩)는 숨긴다 (예전 순서 기준 값이라 틀림)
- *   - 방문 시각은 "시간 미정" (timePending). 저장할 때도 시각은 보내지 않는다
+ *   - 이동 정보(moveToNext·일자 합계·지도 구간 칩)는 숨긴다 (저장된 순서 기준 값이 아니라서)
  *   - AI 동선 설명(routeDescription)은 숨긴다 (화면은 대신 "저장 후 다시 계산" 안내)
+ *   - 방문 시각: 처음 일정과 장소·순서가 완전히 같으면(restoresInitial) 처음 시각을 보여 주고 저장 때도 보낸다.
+ *     그 밖에는 "시간 미정"(timePending)이고 저장할 때 시각을 보내지 않는다
  */
 
 export const EMPTY_DRAFT = Object.freeze({});
@@ -53,6 +57,18 @@ export function movePlace(draft, days, dayIndex, fromIndex, toIndex) {
   return withOrder(draft, days, dayIndex, arrayMove(current, fromIndex, toIndex));
 }
 
+// dayIndex 일차를 처음 일정의 순서·구성으로 (지웠던 장소도 돌아온다). 저장은 하지 않는다.
+export function restoreInitialDay(draft, days, initialDays, dayIndex) {
+  if (!days[dayIndex] || !initialDays[dayIndex]) return draft;
+  return withOrder(draft, days, dayIndex, originalOrder(initialDays[dayIndex]));
+}
+
+// 그 일차의 화면 순서(uid[])가 처음 일정과 다른가 ([처음 일정으로 되돌리기] 표시 조건)
+export function differsFromInitial(viewDay, initialDay) {
+  if (!initialDay) return false;
+  return !sameOrder(originalOrder(viewDay), originalOrder(initialDay));
+}
+
 // dayIndex 일차에서 uid 장소를 뺀다. 없는 장소면 그대로 돌려준다.
 export function removePlace(draft, days, dayIndex, uid) {
   const day = days[dayIndex];
@@ -75,14 +91,16 @@ export function isDayDirty(draft, dayIndex) {
   return Boolean(draft[dayIndex]);
 }
 
-// 원본 일차 + 순서(uid[] 또는 없음) → 화면용 일차.
-// 모든 장소에 originalStep·orderChanged·timePending, 일차에 dirty 를 붙인다.
-// orderChanged 는 남은 장소끼리의 앞뒤 순서가 바뀐 경우만 (삭제로 번호만 당겨진 장소는 아님).
-export function applyDraftToDay(day, order) {
+// 저장된 일차(day) + 순서(uid[] 또는 없음) + 처음 일차 → 화면용 일차.
+// 모든 장소에 originalStep·orderChanged·timePending, 일차에 dirty·restoresInitial 을 붙인다.
+// - originalStep·orderChanged 는 마지막 저장 순서 기준. orderChanged 는 저장된 장소끼리 앞뒤가 바뀐 경우만
+//   (삭제로 번호만 당겨진 장소·처음 일정에서 되살린 장소는 아님. 되살린 장소는 originalStep null)
+export function applyDraftToDay(day, order, initialDay) {
   if (!order) {
     return {
       ...day,
       dirty: false,
+      restoresInitial: false,
       places: day.places.map((place) => ({
         ...place,
         originalStep: place.step,
@@ -92,27 +110,37 @@ export function applyDraftToDay(day, order) {
     };
   }
 
-  const byUid = new Map(day.places.map((place) => [place.uid, place]));
-  const kept = order.filter((uid) => byUid.has(uid));
-  const keptInOriginalOrder = originalOrder(day).filter((uid) => kept.includes(uid));
+  const savedByUid = new Map(day.places.map((place) => [place.uid, place]));
+  const initialByUid = new Map((initialDay?.places ?? []).map((place) => [place.uid, place]));
+  const restoresInitial = initialDay !== undefined && sameOrder(order, originalOrder(initialDay));
+  // 처음 일정 그대로면 처음 장소 값(시각 포함)을, 아니면 저장된 값을 쓴다
+  const sourceOf = (uid) =>
+    restoresInitial ? initialByUid.get(uid) : (savedByUid.get(uid) ?? initialByUid.get(uid));
+  const kept = order.filter((uid) => sourceOf(uid));
+  const savedKept = kept.filter((uid) => savedByUid.has(uid));
+  const savedInSavedOrder = originalOrder(day).filter((uid) => savedKept.includes(uid));
+  const changed = new Set(savedKept.filter((uid, i) => savedInSavedOrder[i] !== uid));
+
   const places = kept.map((uid, index) => {
-    const place = byUid.get(uid);
+    const place = sourceOf(uid);
+    const saved = savedByUid.get(uid);
+    const timing = restoresInitial
+      ? { timePending: false }
+      : { startTime: null, endTime: null, timeRangeLabel: TIME_PENDING_LABEL, timePending: true };
     return {
       ...place,
       step: index + 1,
-      originalStep: place.step,
-      orderChanged: keptInOriginalOrder[index] !== uid,
+      originalStep: saved ? saved.step : null,
+      orderChanged: changed.has(uid),
       moveToNext: null,
-      startTime: null,
-      endTime: null,
-      timeRangeLabel: TIME_PENDING_LABEL,
-      timePending: true,
+      ...timing,
     };
   });
 
   return {
     ...day,
     dirty: true,
+    restoresInitial,
     places,
     totalMoveMinutes: null,
     totalDistanceMeters: null,
@@ -122,22 +150,23 @@ export function applyDraftToDay(day, order) {
   };
 }
 
-export function applyDraft(days, draft) {
-  return days.map((day, index) => applyDraftToDay(day, draft[index]));
+export function applyDraft(days, draft, initialDays = []) {
+  return days.map((day, index) => applyDraftToDay(day, draft[index], initialDays[index]));
 }
 
 /*
  * PLAN-001 요청 본문. PLAN-001 은 그 일차 방문 장소를 통째로 바꾸므로 reason·memo 를 빼면 지워진다.
  * → 화면용 일차(applyDraftToDay 결과)의 장소에서 placeId·reason·memo 를 그대로 보낸다
  *   (toTripView 가 응답 값을 앞뒤 공백만 정리해 담은 원래 값. 표시용 라벨 아님).
- * 바뀐 일차(dirty)는 시각을 보내지 않는다 (예전 순서 기준 시각이라 틀림). 안 바뀐 일차는 시각도 그대로.
+ * 바뀐 일차(dirty)는 시각을 보내지 않는다 (예전 순서 기준 시각이라 틀림).
+ * 안 바뀐 일차와 처음 일정 그대로 되돌린 일차(restoresInitial)는 시각도 그대로 보낸다.
  */
 export function toScheduleSaveRequest(viewDay) {
   return {
     scheduleId: viewDay.scheduleId,
     places: viewDay.places.map((place) => {
       const item = { placeId: place.placeId, reason: place.reason, memo: place.memo };
-      if (!viewDay.dirty) {
+      if (!viewDay.dirty || viewDay.restoresInitial) {
         item.startTime = place.startTime;
         item.endTime = place.endTime;
       }
@@ -149,16 +178,17 @@ export function toScheduleSaveRequest(viewDay) {
 // ---- 상태 전이 (useItineraryDraft 의 reducer) ----
 
 export function createEditState(days) {
-  return { baseDays: days, draft: EMPTY_DRAFT };
+  return { initialDays: days, baseDays: days, draft: EMPTY_DRAFT };
 }
 
 // action:
 //   { type: "move", dayIndex, fromIndex, toIndex }
 //   { type: "remove", dayIndex, uid }
-//   { type: "revert", dayIndex }
+//   { type: "revert", dayIndex }          — 마지막 저장 상태로
+//   { type: "restoreInitial", dayIndex }  — 처음 일정으로 (draft, 저장 안 함)
 //   { type: "saved", dayIndex, day }  — 저장 응답(화면용 일차)으로 그 일차를 바꾸고 draft 를 비운다
 export function editReducer(state, action) {
-  const { baseDays, draft } = state;
+  const { initialDays, baseDays, draft } = state;
   let nextDraft = draft;
   switch (action.type) {
     case "move":
@@ -170,13 +200,16 @@ export function editReducer(state, action) {
     case "revert":
       nextDraft = revertDay(draft, action.dayIndex);
       break;
+    case "restoreInitial":
+      nextDraft = restoreInitialDay(draft, baseDays, initialDays, action.dayIndex);
+      break;
     case "saved": {
       if (!baseDays[action.dayIndex]) return state;
       const days = baseDays.map((day, index) => (index === action.dayIndex ? action.day : day));
-      return { baseDays: days, draft: revertDay(draft, action.dayIndex) };
+      return { initialDays, baseDays: days, draft: revertDay(draft, action.dayIndex) };
     }
     default:
       return state;
   }
-  return nextDraft === draft ? state : { baseDays, draft: nextDraft };
+  return nextDraft === draft ? state : { initialDays, baseDays, draft: nextDraft };
 }

@@ -42,9 +42,16 @@ function toStops(day) {
 // 일정이 정상(COMPLETED)일 때의 화면: 지도 전체 + 플로팅 패널 (디자인 2차 수정안 편집 화면 B안)
 function ItineraryView({ trip }) {
   // 편집(순서 변경·삭제): 저장 전까지 화면 안에서만 바뀐다. days 는 편집이 반영된 화면용 일정.
-  const { days, hasChanges, movePlace, removePlace, revertDay, applySaved } = useItineraryDraft(
-    trip.days,
-  );
+  const {
+    days,
+    hasChanges,
+    changedFromInitial,
+    movePlace,
+    removePlace,
+    revertDay,
+    restoreInitial,
+    applySaved,
+  } = useItineraryDraft(trip.days);
   const viewTrip = useMemo(() => ({ ...trip, days }), [trip, days]);
   const [dayIndex, setDayIndex] = useState(0);
   // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.
@@ -63,12 +70,7 @@ function ItineraryView({ trip }) {
     popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
-  // 저장하면 응답 기준으로 uid 가 새로 매겨진다(scheduleId-새 step). 선택한 장소를 같은 자리의 새 uid 로 옮긴다.
-  const handleDaySaved = useCallback((index, before, saved) => {
-    const nextUid = new Map(before.places.map((place, i) => [place.uid, saved.places[i]?.uid]));
-    setSelectedUid((prev) => nextUid.get(prev) ?? prev);
-  }, []);
-  const saveState = useScheduleSave({ days, applySaved, onDaySaved: handleDaySaved });
+  const saveState = useScheduleSave({ days, applySaved });
   const { saving } = saveState;
   useBeforeUnload(hasChanges);
 
@@ -164,7 +166,14 @@ function ItineraryView({ trip }) {
 
       <div className={styles.leftPanels} data-map-inset="left">
         <div className={styles.routeColumn}>
-          <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
+          <RouteSummaryCard
+            day={day}
+            open={infoOpen}
+            onToggle={() => setInfoOpen((v) => !v)}
+            canRestoreInitial={changedFromInitial[dayIndex] === true}
+            restoreDisabled={saving}
+            onRestoreInitial={() => restoreInitial(dayIndex)}
+          />
           {day.dirty && (
             <RouteChangeNotice
               saving={saving}

@@ -44,7 +44,7 @@ async function renderReady(raw = MOCK_TRIP) {
   await waitFor(() => expect(handle().setRoute).toHaveBeenCalled());
 }
 
-// 1일차: 101-1 용두암, 101-2 동문재래시장, 101-3 함덕해수욕장, 101-4 서우봉 카페거리
+// 1일차 uid(scheduleId-placeId): 101-1001 용두암, 101-1002 동문재래시장, 101-1003 함덕해수욕장, 101-1004 서우봉 카페거리
 function drag(activeUid, overUid) {
   act(() => mockDndProps.onDragStart({ active: { id: activeUid } }));
   act(() =>
@@ -89,7 +89,7 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
   it("순서를 바꾸면 번호를 새로 매기고 배지·이동 정보 숨김·시간 미정·비교 패널을 보인다", async () => {
     await renderReady();
     const fits = handle().fitRoute.mock.calls.length;
-    drag("101-1", "101-3");
+    drag("101-1001", "101-1003");
 
     expect(cardNames()).toEqual([
       "1번 동문재래시장",
@@ -133,7 +133,7 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
     fireEvent.click(screen.getByRole("button", { name: "2번 동문재래시장" }));
     const pans = handle().panIntoView.mock.calls.length;
 
-    drag("101-2", "101-1");
+    drag("101-1002", "101-1001");
 
     expect(screen.getByRole("button", { name: "1번 동문재래시장" })).toHaveAttribute(
       "aria-pressed",
@@ -148,7 +148,7 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
 
   it("[기존 순서로 되돌리기] 를 누르면 원래 순서·이동 정보로 돌아간다", async () => {
     await renderReady();
-    drag("101-1", "101-4");
+    drag("101-1001", "101-1004");
     fireEvent.click(screen.getByRole("button", { name: "기존 순서로 되돌리기" }));
 
     expect(cardNames()).toEqual([
@@ -166,9 +166,9 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
 
   it("직접 원래 순서로 옮겨 놓아도 변경 표시가 풀린다", async () => {
     await renderReady();
-    drag("101-1", "101-2");
+    drag("101-1001", "101-1002");
     expect(screen.getByText(DIRTY_BADGE)).toBeInTheDocument();
-    drag("101-1", "101-2"); // 지금 2번째인 용두암을 다시 1번째 자리(동문재래시장)로
+    drag("101-1001", "101-1002"); // 지금 2번째인 용두암을 다시 1번째 자리(동문재래시장)로
     expect(screen.queryByText(DIRTY_BADGE)).not.toBeInTheDocument();
     expect(screen.getByText(HINT)).toBeInTheDocument();
     expect(moveInfos()).toHaveLength(3);
@@ -176,7 +176,7 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
 
   it("일차별로 따로 기억한다: 다른 일차로 갔다 와도 바꾼 순서가 남는다", async () => {
     await renderReady();
-    drag("101-1", "101-2");
+    drag("101-1001", "101-1002");
     fireEvent.click(screen.getByRole("tab", { name: "2일차 · 10.11" }));
     expect(screen.queryByText(DIRTY_BADGE)).not.toBeInTheDocument();
     expect(notice()).not.toBeInTheDocument();
@@ -189,13 +189,13 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
 
   it("드래그 중에는 카드 사이 이동 정보를 숨기고, 취소하거나 제자리에 놓으면 그대로", async () => {
     await renderReady();
-    act(() => mockDndProps.onDragStart({ active: { id: "101-2" } }));
+    act(() => mockDndProps.onDragStart({ active: { id: "101-1002" } }));
     expect(moveInfos()).toHaveLength(0);
-    act(() => mockDndProps.onDragCancel({ active: { id: "101-2" } }));
+    act(() => mockDndProps.onDragCancel({ active: { id: "101-1002" } }));
     expect(moveInfos()).toHaveLength(3);
 
-    drag("101-2", null); // 목록 밖에 놓음
-    drag("101-2", "101-2"); // 제자리
+    drag("101-1002", null); // 목록 밖에 놓음
+    drag("101-1002", "101-1002"); // 제자리
     expect(screen.queryByText(DIRTY_BADGE)).not.toBeInTheDocument();
     expect(moveInfos()).toHaveLength(3);
   });
@@ -204,10 +204,10 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
     await renderReady();
     const { announcements, screenReaderInstructions } = mockDndProps.accessibility;
     expect(screenReaderInstructions.draggable).toMatch(/스페이스바나 엔터/);
-    expect(announcements.onDragStart({ active: { id: "101-1" } })).toBe(
+    expect(announcements.onDragStart({ active: { id: "101-1001" } })).toBe(
       "용두암을(를) 집었어요. 지금 1번째예요.",
     );
-    expect(announcements.onDragEnd({ active: { id: "101-1" }, over: { id: "101-3" } })).toBe(
+    expect(announcements.onDragEnd({ active: { id: "101-1001" }, over: { id: "101-1003" } })).toBe(
       "용두암을(를) 3번째에 놓았어요.",
     );
   });
@@ -299,15 +299,15 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
     it("바뀐 일차가 없으면 [저장] 비활성, 있으면 활성", async () => {
       await renderReady();
       expect(saveButton()).toBeDisabled();
-      drag("101-1", "101-2");
+      drag("101-1001", "101-1002");
       expect(saveButton()).toBeEnabled();
-      drag("101-1", "101-2"); // 원래 순서로
+      drag("101-1001", "101-1002"); // 원래 순서로
       expect(saveButton()).toBeDisabled();
     });
 
     it("[저장] 은 바뀐 일차를 순서대로 저장하고, 시각은 빼고 reason·memo 는 원래 값으로 보낸다", async () => {
       await renderReady();
-      drag("101-1", "101-2");
+      drag("101-1001", "101-1002");
       fireEvent.click(screen.getByRole("tab", { name: "3일차 · 10.12" }));
       selectCard("1번 " + MOCK_TRIP.dailySchedules[2].places[0].placeName);
       removeSelected();
@@ -339,9 +339,9 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
 
     it("[이대로 적용] 은 지금 일차만 저장하고, 이후 되돌리기는 저장된 순서로 돌아간다", async () => {
       await renderReady();
-      drag("101-1", "101-2"); // 동문재래시장, 용두암, 함덕, 서우봉
+      drag("101-1001", "101-1002"); // 동문재래시장, 용두암, 함덕, 서우봉
       fireEvent.click(screen.getByRole("tab", { name: "2일차 · 10.11" }));
-      drag(`102-1`, `102-2`);
+      drag(`102-2001`, `102-2002`);
       fireEvent.click(screen.getByRole("tab", { name: "1일차 · 10.10, 변경됨" }));
 
       fireEvent.click(screen.getByRole("button", { name: "이대로 적용" }));
@@ -351,8 +351,8 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       expect(screen.getByRole("tab", { name: /^2일차 · 10.11, 변경됨$/ })).toBeInTheDocument();
       expect(cardNames()[0]).toBe("1번 동문재래시장");
 
-      // 저장 뒤 uid 는 새로 매겨진다(101-1 = 동문재래시장)
-      drag("101-1", "101-4");
+      // 저장 뒤에도 같은 장소는 같은 uid (동문재래시장 = 101-1002)
+      drag("101-1002", "101-1004");
       fireEvent.click(screen.getByRole("button", { name: "기존 순서로 되돌리기" }));
       expect(cardNames()).toEqual([
         "1번 동문재래시장",
@@ -362,10 +362,10 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       ]);
     });
 
-    it("저장 뒤에도 선택한 장소가 그대로 선택돼 있다 (uid 가 새로 매겨져도)", async () => {
+    it("저장 뒤에도 선택한 장소가 그대로 선택돼 있다 (uid 가 저장 전후 같음)", async () => {
       await renderReady();
       selectCard("3번 함덕해수욕장");
-      drag("101-3", "101-1");
+      drag("101-1003", "101-1001");
       fireEvent.click(saveButton());
       await screen.findByText("저장했어요");
       expect(screen.getByRole("button", { name: "1번 함덕해수욕장" })).toHaveAttribute(
@@ -378,7 +378,7 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       const pending = deferred();
       saveSchedule.mockReturnValue(pending.promise);
       await renderReady();
-      drag("101-1", "101-2");
+      drag("101-1001", "101-1002");
       fireEvent.click(saveButton());
 
       expect(saveButton()).toHaveTextContent("저장 중…");
@@ -398,9 +398,9 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
         return savedDayFor(request);
       });
       await renderReady();
-      drag("101-1", "101-2");
+      drag("101-1001", "101-1002");
       fireEvent.click(screen.getByRole("tab", { name: "2일차 · 10.11" }));
-      drag("102-1", "102-2");
+      drag("102-2001", "102-2002");
 
       fireEvent.click(saveButton());
       expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -420,7 +420,7 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       await renderReady();
       jest.useFakeTimers();
       try {
-        drag("101-1", "101-2");
+        drag("101-1001", "101-1002");
         fireEvent.click(saveButton());
         await act(async () => {}); // 저장 Promise 처리
         expect(screen.getByText("저장했어요").closest("[aria-live]")).toHaveAttribute(
@@ -443,7 +443,7 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       const registered = () => add.mock.calls.filter(([type]) => type === "beforeunload");
       expect(registered()).toHaveLength(0);
 
-      drag("101-1", "101-2");
+      drag("101-1001", "101-1002");
       expect(registered()).toHaveLength(1);
       const handler = registered()[0][1];
       const event = new Event("beforeunload", { cancelable: true });
@@ -457,5 +457,113 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       add.mockRestore();
       remove.mockRestore();
     }
+  });
+});
+
+describe("ItineraryPage 처음 일정으로 되돌리기", () => {
+  const restoreButton = () => screen.queryByRole("button", { name: "처음 일정으로 되돌리기" });
+  const cardTimes = () =>
+    screen
+      .getAllByRole("button", { name: /^\d번 / })
+      .map((b) => b.querySelector("span > span:nth-child(2)")?.textContent ?? null);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockDndProps = null;
+    loadMapSdk.mockResolvedValue();
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+    saveSchedule.mockImplementation(async (request) => savedDayFor(request));
+  });
+
+  it("처음 일정과 다를 때만 보인다 (저장 전 draft 도 포함)", async () => {
+    await renderReady();
+    expect(restoreButton()).not.toBeInTheDocument();
+    drag("101-1001", "101-1002");
+    expect(restoreButton()).toBeInTheDocument();
+    drag("101-1001", "101-1002"); // 원래 순서로
+    expect(restoreButton()).not.toBeInTheDocument();
+  });
+
+  it("a → b 저장 → 되돌리기 → a 순서·처음 시각, [이대로 적용] 하면 처음 시각을 보낸다", async () => {
+    await renderReady();
+    drag("101-1001", "101-1003"); // b: 동문, 함덕, 용두암, 서우봉
+    fireEvent.click(saveButton());
+    await screen.findByText("저장했어요");
+    expect(screen.queryByText(DIRTY_BADGE)).not.toBeInTheDocument();
+    expect(restoreButton()).toBeInTheDocument();
+
+    fireEvent.click(restoreButton());
+    expect(cardNames()).toEqual([
+      "1번 용두암",
+      "2번 동문재래시장",
+      "3번 함덕해수욕장",
+      "4번 서우봉 카페거리",
+    ]);
+    expect(cardTimes()).toEqual(["10:00", "11:00", "13:00", "15:20"]);
+    expect(screen.getByText(DIRTY_BADGE)).toBeInTheDocument();
+    expect(notice()).toBeInTheDocument();
+    expect(moveInfos()).toHaveLength(0);
+    expect(restoreButton()).not.toBeInTheDocument();
+    // "기존" 은 마지막 저장 순서(b) 기준
+    expect(screen.getByText("순서 변경 · 기존 3번째")).toBeInTheDocument();
+
+    saveSchedule.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "이대로 적용" }));
+    await waitFor(() => expect(notice()).not.toBeInTheDocument());
+    expect(
+      saveSchedule.mock.calls[0][0].places.map((p) => [p.placeId, p.startTime, p.endTime]),
+    ).toEqual([
+      [1001, "10:00", "10:40"],
+      [1002, "11:00", "12:30"],
+      [1003, "13:00", "15:00"],
+      [1004, "15:20", "16:30"],
+    ]);
+    expect(cardTimes()).toEqual(["10:00", "11:00", "13:00", "15:20"]);
+  });
+
+  it("다시 순서를 바꾸면 '시간 미정' 으로 돌아간다", async () => {
+    await renderReady();
+    drag("101-1001", "101-1003");
+    fireEvent.click(saveButton());
+    await screen.findByText("저장했어요");
+    fireEvent.click(restoreButton());
+    drag("101-1004", "101-1003");
+    expect(within(timeline()).getAllByText("시간 미정")).toHaveLength(4);
+  });
+
+  it("지우고 저장한 장소도 되돌아오고, 선택은 그대로", async () => {
+    await renderReady();
+    selectCard("2번 동문재래시장");
+    removeSelected(); // 함덕해수욕장이 선택된다
+    fireEvent.click(saveButton());
+    await screen.findByText("저장했어요");
+    expect(cardNames()).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "2번 함덕해수욕장" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(restoreButton());
+    expect(cardNames()).toEqual([
+      "1번 용두암",
+      "2번 동문재래시장",
+      "3번 함덕해수욕장",
+      "4번 서우봉 카페거리",
+    ]);
+    expect(screen.getByRole("button", { name: "3번 함덕해수욕장" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("저장 중에는 비활성", async () => {
+    const pending = deferred();
+    saveSchedule.mockReturnValue(pending.promise);
+    await renderReady();
+    drag("101-1001", "101-1002");
+    fireEvent.click(saveButton());
+    expect(restoreButton()).toBeDisabled();
+    await act(async () => pending.resolve(savedDayFor(saveSchedule.mock.calls[0][0])));
+    expect(restoreButton()).toBeEnabled();
   });
 });

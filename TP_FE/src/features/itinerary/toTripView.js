@@ -46,13 +46,24 @@ function toMove(raw) {
   };
 }
 
-// uid: 편집(순서 변경)해도 바뀌지 않는 장소 식별자. 선택·지도 마커·드래그 항목의 key 로 쓴다.
-function toPlace(raw, isLast, scheduleId) {
+// uid: 편집·저장해도 바뀌지 않는 장소 식별자 `${scheduleId}-${placeId}`. 선택·지도 마커·드래그 항목의 key.
+// 같은 일차에 같은 장소가 또 나오면 등장 순서대로 `-2`, `-3` 을 붙인다.
+export function toPlaceUids(scheduleId, places) {
+  const seen = new Map();
+  return places.map((place) => {
+    const count = (seen.get(place.placeId) ?? 0) + 1;
+    seen.set(place.placeId, count);
+    const base = `${scheduleId}-${place.placeId}`;
+    return count === 1 ? base : `${base}-${count}`;
+  });
+}
+
+function toPlace(raw, isLast, uid) {
   const startTime = formatTime(raw.startTime);
   const endTime = formatTime(raw.endTime);
   const stayTimeMinutes = finiteOrNull(raw.stayTimeMinutes);
   return {
-    uid: `${scheduleId}-${raw.step}`,
+    uid,
     step: raw.step,
     placeId: raw.placeId,
     placeName: raw.placeName,
@@ -84,6 +95,7 @@ function toWeatherLabel(condition, temperature) {
 // 일차 하나(DailyScheduleResponse, PLAN-001 응답 ScheduleResponse 도 같은 모양) → 화면용 일차
 export function toDayView(raw) {
   const sorted = [...(raw.places ?? [])].sort((a, b) => a.step - b.step);
+  const uids = toPlaceUids(raw.scheduleId ?? raw.dayNumber, sorted);
   const totalMoveMinutes = finiteOrNull(raw.totalMoveMinutes); // 가정 필드
   const totalDistanceMeters = finiteOrNull(raw.totalDistanceMeters); // 가정 필드
   return {
@@ -96,9 +108,7 @@ export function toDayView(raw) {
     temperature: finiteOrNull(raw.temperature),
     precipitationProbability: finiteOrNull(raw.precipitationProbability),
     weatherLabel: toWeatherLabel(raw.weatherCondition, raw.temperature),
-    places: sorted.map((place, index) =>
-      toPlace(place, index === sorted.length - 1, raw.scheduleId ?? raw.dayNumber),
-    ),
+    places: sorted.map((place, index) => toPlace(place, index === sorted.length - 1, uids[index])),
     totalMoveMinutes,
     totalDistanceMeters,
     totalMoveLabel: formatDuration(totalMoveMinutes),

@@ -1,5 +1,5 @@
 import { MOCK_TRIP } from "./tripApi.mock";
-import { toTripView } from "./toTripView";
+import { toPlaceUids, toTripView } from "./toTripView";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -67,14 +67,24 @@ describe("toTripView", () => {
     expect(view.days[1].places[0].moveToNext).not.toBeNull();
   });
 
-  it("장소마다 편집해도 바뀌지 않는 uid(`scheduleId-원래 step`)를 붙인다", () => {
+  it("장소마다 저장해도 바뀌지 않는 uid(`scheduleId-placeId`)를 붙인다", () => {
     const view = toTripView(MOCK_TRIP);
     const day = view.days[0];
     expect(day.places.map((p) => p.uid)).toEqual(
-      day.places.map((p) => `${day.scheduleId}-${p.step}`),
+      day.places.map((p) => `${day.scheduleId}-${p.placeId}`),
     );
     const all = view.days.flatMap((d) => d.places.map((p) => p.uid));
     expect(new Set(all).size).toBe(all.length); // 일차가 달라도 겹치지 않는다
+  });
+
+  it("같은 일차에 같은 장소가 또 나오면 등장 순서대로 -2, -3 을 붙인다", () => {
+    expect(
+      toPlaceUids(7, [{ placeId: 1 }, { placeId: 2 }, { placeId: 1 }, { placeId: 1 }]),
+    ).toEqual(["7-1", "7-2", "7-1-2", "7-1-3"]);
+    const raw = clone(MOCK_TRIP);
+    const [first, second] = raw.dailySchedules[0].places;
+    raw.dailySchedules[0].places = [first, { ...second, placeId: first.placeId }];
+    expect(toTripView(raw).days[0].places.map((p) => p.uid)).toEqual(["101-1001", "101-1001-2"]);
   });
 
   it("일차·장소 표시값을 만든다", () => {

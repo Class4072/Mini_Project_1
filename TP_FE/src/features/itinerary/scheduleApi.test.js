@@ -33,8 +33,8 @@ describe("saveSchedule", () => {
       expect(SCHEDULE_PATH).toBe("/api/v1/schedules");
       expect(day.scheduleId).toBe(101);
       expect(day.places.map((p) => [p.uid, p.placeName])).toEqual([
-        ["101-1", "동문재래시장"],
-        ["101-2", "용두암"],
+        ["101-1002", "동문재래시장"],
+        ["101-1001", "용두암"],
       ]);
       expect(day.places[0].moveToNext).toBeNull();
       expect(day.routeDescription).toBeNull();

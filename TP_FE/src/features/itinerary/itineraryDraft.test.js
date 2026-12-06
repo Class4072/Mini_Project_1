@@ -7,7 +7,9 @@ import {
   EMPTY_DRAFT,
   isDayDirty,
   movePlace,
+  differsFromInitial,
   removePlace,
+  restoreInitialDay,
   revertDay,
   TIME_PENDING_LABEL,
   toScheduleSaveRequest,
@@ -266,5 +268,75 @@ describe("editReducer", () => {
     const state = createEditState(days);
     expect(editReducer(state, { type: "saved", dayIndex: 7, day: savedDay1 })).toBe(state);
     expect(editReducer(state, { type: "unknown" })).toBe(state);
+  });
+});
+
+describe("처음 일정으로 되돌리기", () => {
+  // 처음: 1-1, 1-2, 1-3 (시각 있음) → 저장된 일정: 1-3, 1-1 (1-2 삭제, 시각 없음)
+  const initialDays = days;
+  const savedDay = {
+    ...days[0],
+    places: [
+      { ...days[0].places[2], step: 1, startTime: null, endTime: null, timeRangeLabel: null },
+      { ...days[0].places[0], step: 2, startTime: null, endTime: null, timeRangeLabel: null },
+    ],
+    routeDescription: null,
+  };
+  const baseDays = [savedDay, days[1]];
+
+  it("differsFromInitial: 화면 순서·구성이 처음과 다른가", () => {
+    expect(differsFromInitial(applyDraftToDay(days[0], undefined), initialDays[0])).toBe(false);
+    expect(differsFromInitial(applyDraftToDay(savedDay, undefined), initialDays[0])).toBe(true);
+    expect(differsFromInitial(applyDraftToDay(days[0], ["1-2", "1-1", "1-3"]), days[0])).toBe(true);
+    expect(differsFromInitial(applyDraftToDay(days[0], undefined), undefined)).toBe(false);
+  });
+
+  it("restoreInitialDay: 처음 순서의 draft (지운 장소 포함), 저장된 일정이 이미 처음과 같으면 draft 없음", () => {
+    expect(restoreInitialDay(EMPTY_DRAFT, baseDays, initialDays, 0)).toEqual({
+      0: ["1-1", "1-2", "1-3"],
+    });
+    const moved = movePlace(EMPTY_DRAFT, days, 0, 0, 1);
+    expect(restoreInitialDay(moved, days, initialDays, 0)).toEqual({});
+    expect(restoreInitialDay(EMPTY_DRAFT, baseDays, initialDays, 9)).toBe(EMPTY_DRAFT);
+  });
+
+  it("처음과 완전히 같으면 처음 시각을 보이고, 이동 정보·AI 설명은 숨긴다", () => {
+    const view = applyDraftToDay(savedDay, ["1-1", "1-2", "1-3"], initialDays[0]);
+    expect(view).toMatchObject({ dirty: true, restoresInitial: true, routeDescription: null });
+    expect(uids(view)).toEqual(["1-1", "1-2", "1-3"]);
+    expect(view.places.map((p) => p.startTime)).toEqual(["11:00", "12:00", "13:00"]);
+    expect(view.places.every((p) => !p.timePending && p.moveToNext === null)).toBe(true);
+    // "기존" 은 마지막 저장 순서 기준. 되살린 장소(1-2)는 저장된 순서가 없다
+    expect(view.places.map((p) => p.originalStep)).toEqual([2, null, 1]);
+    expect(view.places.map((p) => p.orderChanged)).toEqual([true, false, true]);
+  });
+
+  it("거기서 다시 바꾸면 기존 규칙 (시간 미정)", () => {
+    const view = applyDraftToDay(savedDay, ["1-2", "1-1", "1-3"], initialDays[0]);
+    expect(view.restoresInitial).toBe(false);
+    expect(view.places.every((p) => p.timePending && p.startTime === null)).toBe(true);
+    expect(view.places[0].placeName).toBe("장소2"); // 저장본에 없는 장소는 처음 일정 값으로
+  });
+
+  it("저장 요청: 처음 일정 그대로면 원래 시각을 보내고, 아니면 시각을 뺀다", () => {
+    const restored = applyDraftToDay(savedDay, ["1-1", "1-2", "1-3"], initialDays[0]);
+    expect(toScheduleSaveRequest(restored).places.map((p) => [p.startTime, p.endTime])).toEqual([
+      ["11:00", "11:30"],
+      ["12:00", "12:30"],
+      ["13:00", "13:30"],
+    ]);
+    const changed = applyDraftToDay(savedDay, ["1-2", "1-1", "1-3"], initialDays[0]);
+    expect(toScheduleSaveRequest(changed).places.every((p) => !("startTime" in p))).toBe(true);
+  });
+
+  it("editReducer: restoreInitial 은 draft 만, saved 뒤에도 initialDays 는 그대로", () => {
+    let state = createEditState(days);
+    state = editReducer(state, { type: "saved", dayIndex: 0, day: savedDay });
+    expect(state.initialDays).toBe(days);
+    state = editReducer(state, { type: "restoreInitial", dayIndex: 0 });
+    expect(state.draft).toEqual({ 0: ["1-1", "1-2", "1-3"] });
+    expect(state.baseDays[0]).toBe(savedDay);
+    const view = applyDraft(state.baseDays, state.draft, state.initialDays);
+    expect(view[0].restoresInitial).toBe(true);
   });
 });
