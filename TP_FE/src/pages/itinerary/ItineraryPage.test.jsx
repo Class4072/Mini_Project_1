@@ -92,6 +92,7 @@ describe("ItineraryPage", () => {
       "서우봉 카페거리",
     ]);
     expect(route.stops[0]).toEqual({
+      uid: "101-1",
       step: 1,
       name: "용두암",
       lat: 33.5165,

@@ -24,7 +24,7 @@ const TimelineCard = memo(function TimelineCard({ place, selected, onSelect }) {
       className={[styles.card, selected && styles.cardSelected].filter(Boolean).join(" ")}
       aria-pressed={selected}
       aria-label={`${place.step}번 ${place.placeName}`}
-      onClick={() => onSelect(place.step)}
+      onClick={() => onSelect(place.uid)}
     >
       <span className={styles.cardHead}>
         <span className={styles.number} aria-hidden="true">
@@ -54,7 +54,7 @@ function MoveInfo({ move, transport }) {
 }
 
 // 하단 가로 타임라인. 카드 사이 이동 정보는 BE 가정 필드(moveToNext)가 있을 때만 그린다.
-export default function Timeline({ day, transport, selectedStep, onSelect }) {
+export default function Timeline({ day, transport, selectedUid, onSelect }) {
   return (
     <section
       className={styles.timeline}
@@ -67,11 +67,11 @@ export default function Timeline({ day, transport, selectedStep, onSelect }) {
       ) : (
         <ol className={styles.list}>
           {day.places.map((place) => (
-            <Fragment key={place.step}>
+            <Fragment key={place.uid}>
               <li className={styles.item}>
                 <TimelineCard
                   place={place}
-                  selected={place.step === selectedStep}
+                  selected={place.uid === selectedUid}
                   onSelect={onSelect}
                 />
               </li>

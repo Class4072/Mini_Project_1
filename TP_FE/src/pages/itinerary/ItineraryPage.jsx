@@ -18,13 +18,14 @@ import styles from "./ItineraryPage.module.css";
 
 const EMPTY_DAY = { dayNumber: 1, places: [] };
 
-function firstStep(day) {
-  return day?.places[0]?.step ?? null;
+function firstUid(day) {
+  return day?.places[0]?.uid ?? null;
 }
 
 function toStops(day) {
   return day.places.map((place) => ({
-    step: place.step,
+    uid: place.uid,
+    step: place.step, // 마커 번호: 순서를 바꾸면 새 순서
     name: place.placeName,
     lat: place.latitude,
     lng: place.longitude,
@@ -36,7 +37,8 @@ function toStops(day) {
 // 일정이 정상(COMPLETED)일 때의 화면: 지도 전체 + 플로팅 패널 (디자인 2차 수정안 편집 화면 B안)
 function ItineraryView({ trip }) {
   const [dayIndex, setDayIndex] = useState(0);
-  const [selectedStep, setSelectedStep] = useState(() => firstStep(trip.days[0]));
+  // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.
+  const [selectedUid, setSelectedUid] = useState(() => firstUid(trip.days[0]));
   const [infoOpen, setInfoOpen] = useState(true);
   // 장소 팝업: 'auto' 면 창 폭에 따라 정한다(좁으면 접힌 상태 = 마커 옆 펼치기 버튼).
   // 사용자가 직접 열고 접으면 'open' / 'closed'. 일차를 바꾸면 다시 'auto'.
@@ -52,7 +54,7 @@ function ItineraryView({ trip }) {
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
   const day = trip.days[dayIndex] ?? EMPTY_DAY;
-  const selectedPlace = day.places.find((place) => place.step === selectedStep) ?? null;
+  const selectedPlace = day.places.find((place) => place.uid === selectedUid) ?? null;
   const showPopup = popupOpen && selectedPlace !== null;
   const anyOpen = infoOpen || showPopup;
 
@@ -62,17 +64,17 @@ function ItineraryView({ trip }) {
   const handleSelectDay = useCallback(
     (index) => {
       setDayIndex(index);
-      setSelectedStep(firstStep(trip.days[index]));
+      setSelectedUid(firstUid(trip.days[index]));
       setPopupMode("auto");
     },
     [trip.days],
   );
 
   // 타임라인 카드와 지도 마커가 같은 선택 상태를 쓴다.
-  const handleSelectPlace = useCallback((step) => {
-    setSelectedStep(step);
+  const handleSelectPlace = useCallback((uid) => {
+    setSelectedUid(uid);
     setPopupMode("open");
-    setPanRequest((prev) => ({ step, id: (prev?.id ?? 0) + 1 }));
+    setPanRequest((prev) => ({ uid, id: (prev?.id ?? 0) + 1 }));
   }, []);
 
   const handleToggleAll = () => {
@@ -93,8 +95,8 @@ function ItineraryView({ trip }) {
       >
         <ItineraryMap
           stops={stops}
-          selectedStep={selectedStep}
-          expandableStep={selectedPlace && !showPopup ? selectedStep : null}
+          selectedUid={selectedUid}
+          expandableUid={selectedPlace && !showPopup ? selectedUid : null}
           emptyView={emptyView}
           viewKey={dayIndex}
           layoutKey={viewportSizeKey}
@@ -130,7 +132,7 @@ function ItineraryView({ trip }) {
       <Timeline
         day={day}
         transport={trip.transport}
-        selectedStep={selectedStep}
+        selectedUid={selectedUid}
         onSelect={handleSelectPlace}
       />
     </main>
