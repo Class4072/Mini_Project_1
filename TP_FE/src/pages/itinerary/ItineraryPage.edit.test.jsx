@@ -1,7 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { saveSchedule } from "../../features/itinerary/scheduleApi";
-import { buildSaveScheduleMockResponse } from "../../features/itinerary/scheduleApi.mock";
+import {
+  buildSaveScheduleMockResponse,
+  resetSaveScheduleMock,
+} from "../../features/itinerary/scheduleApi.mock";
 import { getTrip } from "../../features/itinerary/tripApi";
 import { MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
 import { toDayView, toTripView } from "../../features/itinerary/toTripView";
@@ -238,6 +241,7 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
     loadMapSdk.mockResolvedValue();
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     saveSchedule.mockImplementation(async (request) => savedDayFor(request));
+    resetSaveScheduleMock();
   });
 
   it("손잡이를 마우스로 누르면 포커스를 옮기지 않는다 (키보드 포커스만 테두리)", async () => {
@@ -330,11 +334,12 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
         MOCK_TRIP.dailySchedules[2].places.length - 1,
       );
 
-      // 반영: 변경 표시가 모두 풀리고, 응답에 없는 이동 정보·AI 설명은 숨김
+      // 반영: 변경 표시가 모두 풀리고, 응답의 이동 정보(추정값)는 보이고 AI 설명은 순서가 바뀌어 없음
       expect(saveButton()).toBeDisabled();
       expect(screen.queryByText(DIRTY_BADGE)).not.toBeInTheDocument();
       expect(screen.getByRole("tab", { name: "1일차 · 10.10" })).toBeInTheDocument();
-      expect(moveInfos()).toHaveLength(0);
+      expect(moveInfos()).toHaveLength(MOCK_TRIP.dailySchedules[2].places.length - 2);
+      expect(screen.queryByText("AI 동선 설명")).not.toBeInTheDocument();
     });
 
     it("[이대로 적용] 은 지금 일차만 저장하고, 이후 되돌리기는 저장된 순서로 돌아간다", async () => {
@@ -392,6 +397,7 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
     });
 
     it("일부 일차만 실패하면 성공한 일차는 반영, 실패한 일차는 변경을 남기고 BE 문구를 보여준다", async () => {
+      jest.spyOn(console, "error").mockImplementation(() => {}); // 실패 로그는 의도한 것
       saveSchedule.mockImplementation(async (request) => {
         if (request.scheduleId === 102)
           throw new Error("하루 방문 장소는 최대 20곳까지 저장할 수 있습니다.");
@@ -473,6 +479,7 @@ describe("ItineraryPage 처음 일정으로 되돌리기", () => {
     loadMapSdk.mockResolvedValue();
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     saveSchedule.mockImplementation(async (request) => savedDayFor(request));
+    resetSaveScheduleMock();
   });
 
   it("처음 일정과 다를 때만 보인다 (저장 전 draft 도 포함)", async () => {
@@ -501,8 +508,19 @@ describe("ItineraryPage 처음 일정으로 되돌리기", () => {
     ]);
     expect(cardTimes()).toEqual(["10:00", "11:00", "13:00", "15:20"]);
     expect(screen.getByText(DIRTY_BADGE)).toBeInTheDocument();
-    expect(notice()).toBeInTheDocument();
-    expect(moveInfos()).toHaveLength(0);
+    expect(notice()).toHaveTextContent("처음 일정으로 돌아왔어요. 저장하면 확정돼요");
+    // 처음 일정과 같은 순서라 처음 이동 정보·합계·AI 설명·구간 칩을 그대로 보인다
+    expect(moveInfos().map((m) => m.getAttribute("aria-label"))).toEqual([
+      "다음 장소까지 이동 8분 2.3km",
+      "다음 장소까지 이동 28분 17.8km",
+      "다음 장소까지 이동 16분 11.1km",
+    ]);
+    const summary = within(screen.getByRole("region", { name: "동선 설명" }));
+    expect(summary.getByText("AI 동선 설명")).toBeInTheDocument();
+    expect(summary.getByText("이동 시간")).toBeInTheDocument();
+    expect(summary.queryByText("순서가 바뀌어 저장 후 다시 계산돼요")).not.toBeInTheDocument();
+    expect(lastRoute().stops.map((s) => s.nextMoveLabel)).toEqual(["8분", "28분", "16분", null]);
+    expect(screen.getByRole("region", { name: "용두암 장소 정보" })).toHaveTextContent("체류 40분");
     expect(restoreButton()).not.toBeInTheDocument();
     // "기존" 은 마지막 저장 순서(b) 기준
     expect(screen.getByText("순서 변경 · 기존 3번째")).toBeInTheDocument();
@@ -529,6 +547,9 @@ describe("ItineraryPage 처음 일정으로 되돌리기", () => {
     fireEvent.click(restoreButton());
     drag("101-1004", "101-1003");
     expect(within(timeline()).getAllByText("시간 미정")).toHaveLength(4);
+    expect(moveInfos()).toHaveLength(0);
+    expect(notice()).toHaveTextContent("저장하면 이동 시간과 거리를 다시 계산해요");
+    expect(screen.getByText("순서가 바뀌어 저장 후 다시 계산돼요")).toBeInTheDocument();
   });
 
   it("지우고 저장한 장소도 되돌아오고, 선택은 그대로", async () => {

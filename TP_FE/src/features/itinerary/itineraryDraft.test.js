@@ -300,21 +300,31 @@ describe("처음 일정으로 되돌리기", () => {
     expect(restoreInitialDay(EMPTY_DRAFT, baseDays, initialDays, 9)).toBe(EMPTY_DRAFT);
   });
 
-  it("처음과 완전히 같으면 처음 시각을 보이고, 이동 정보·AI 설명은 숨긴다", () => {
+  it("처음과 완전히 같으면 처음 값(시각·이동 정보·일자 합계·AI 설명)을 그대로 보인다", () => {
     const view = applyDraftToDay(savedDay, ["1-1", "1-2", "1-3"], initialDays[0]);
-    expect(view).toMatchObject({ dirty: true, restoresInitial: true, routeDescription: null });
+    expect(view).toMatchObject({
+      dirty: true,
+      restoresInitial: true,
+      routeDescription: "AI 설명",
+      totalMoveMinutes: 30,
+      totalMoveLabel: "30분",
+      totalDistanceLabel: "12km",
+    });
     expect(uids(view)).toEqual(["1-1", "1-2", "1-3"]);
     expect(view.places.map((p) => p.startTime)).toEqual(["11:00", "12:00", "13:00"]);
-    expect(view.places.every((p) => !p.timePending && p.moveToNext === null)).toBe(true);
+    expect(view.places.every((p) => !p.timePending)).toBe(true);
+    expect(view.places[0].moveToNext).toEqual(days[0].places[0].moveToNext);
     // "기존" 은 마지막 저장 순서 기준. 되살린 장소(1-2)는 저장된 순서가 없다
     expect(view.places.map((p) => p.originalStep)).toEqual([2, null, 1]);
     expect(view.places.map((p) => p.orderChanged)).toEqual([true, false, true]);
   });
 
-  it("거기서 다시 바꾸면 기존 규칙 (시간 미정)", () => {
+  it("거기서 다시 바꾸면 기존 규칙 (시간 미정, 이동 정보·합계·AI 설명 숨김)", () => {
     const view = applyDraftToDay(savedDay, ["1-2", "1-1", "1-3"], initialDays[0]);
     expect(view.restoresInitial).toBe(false);
     expect(view.places.every((p) => p.timePending && p.startTime === null)).toBe(true);
+    expect(view.places.every((p) => p.moveToNext === null)).toBe(true);
+    expect(view).toMatchObject({ routeDescription: null, totalMoveLabel: null });
     expect(view.places[0].placeName).toBe("장소2"); // 저장본에 없는 장소는 처음 일정 값으로
   });
 

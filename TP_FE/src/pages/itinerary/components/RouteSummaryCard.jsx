@@ -70,7 +70,9 @@ export default function RouteSummaryCard({
         </button>
       </div>
 
-      {day.dirty && <p className={styles.staleNote}>순서가 바뀌어 저장 후 다시 계산돼요</p>}
+      {day.dirty && !day.restoresInitial && (
+        <p className={styles.staleNote}>순서가 바뀌어 저장 후 다시 계산돼요</p>
+      )}
       {day.routeDescription && (
         <div className={styles.description}>
           <span className={styles.descriptionLabel}>

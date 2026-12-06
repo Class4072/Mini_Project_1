@@ -177,6 +177,7 @@ function ItineraryView({ trip }) {
           {day.dirty && (
             <RouteChangeNotice
               saving={saving}
+              restoresInitial={day.restoresInitial === true}
               onRevert={() => revertDay(dayIndex)}
               onApply={() => saveState.save([dayIndex])}
             />

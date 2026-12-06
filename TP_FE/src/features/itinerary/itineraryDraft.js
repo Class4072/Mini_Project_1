@@ -13,8 +13,9 @@
  * 바뀐 일차(dirty)의 표시 규칙 — 미리보기 API(이슈 #41) 전까지:
  *   - 이동 정보(moveToNext·일자 합계·지도 구간 칩)는 숨긴다 (저장된 순서 기준 값이 아니라서)
  *   - AI 동선 설명(routeDescription)은 숨긴다 (화면은 대신 "저장 후 다시 계산" 안내)
- *   - 방문 시각: 처음 일정과 장소·순서가 완전히 같으면(restoresInitial) 처음 시각을 보여 주고 저장 때도 보낸다.
- *     그 밖에는 "시간 미정"(timePending)이고 저장할 때 시각을 보내지 않는다
+ *   - 방문 시각: "시간 미정"(timePending)이고 저장할 때 시각을 보내지 않는다
+ *   - 예외: 처음 일정과 장소·순서가 완전히 같으면(restoresInitial) 순서가 같으니 처음 값이 정확하다 →
+ *     처음 일정의 시각·체류 시간·이동 정보·일자 합계·AI 동선 설명을 그대로 보이고, 저장 때 시각도 보낸다
  */
 
 export const EMPTY_DRAFT = Object.freeze({});
@@ -124,18 +125,38 @@ export function applyDraftToDay(day, order, initialDay) {
   const places = kept.map((uid, index) => {
     const place = sourceOf(uid);
     const saved = savedByUid.get(uid);
+    // 처음 일정 그대로면 처음 값(시각·체류·이동 정보)이 그 순서에 정확히 맞으므로 그대로 둔다
     const timing = restoresInitial
       ? { timePending: false }
-      : { startTime: null, endTime: null, timeRangeLabel: TIME_PENDING_LABEL, timePending: true };
+      : {
+          startTime: null,
+          endTime: null,
+          timeRangeLabel: TIME_PENDING_LABEL,
+          timePending: true,
+          moveToNext: null,
+        };
     return {
       ...place,
       step: index + 1,
       originalStep: saved ? saved.step : null,
       orderChanged: changed.has(uid),
-      moveToNext: null,
       ...timing,
     };
   });
+
+  if (restoresInitial) {
+    return {
+      ...day,
+      dirty: true,
+      restoresInitial,
+      places,
+      totalMoveMinutes: initialDay.totalMoveMinutes,
+      totalDistanceMeters: initialDay.totalDistanceMeters,
+      totalMoveLabel: initialDay.totalMoveLabel,
+      totalDistanceLabel: initialDay.totalDistanceLabel,
+      routeDescription: initialDay.routeDescription,
+    };
+  }
 
   return {
     ...day,
