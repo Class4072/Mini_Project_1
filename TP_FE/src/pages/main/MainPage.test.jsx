@@ -1,12 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { createMap, loadMapSdk } from "../../features/map/mapProvider";
+import { getTrip } from "../../features/itinerary/tripApi";
+import { TripNotFoundError } from "../../features/itinerary/tripErrors";
 import { generateItinerary } from "../../features/trip-request/tripRequestApi";
 import ItineraryPage from "../itinerary/ItineraryPage";
 import MainPage from "./MainPage";
 
 jest.mock("../../features/map/mapProvider");
 jest.mock("../../features/trip-request/tripRequestApi");
+jest.mock("../../features/itinerary/tripApi");
 
 // 기본은 SDK 로딩·일정 생성이 끝나지 않은 상태로 둔다. (끝난 뒤 동작은 해당 테스트에서 따로 검사)
 beforeEach(() => {
@@ -316,13 +319,15 @@ describe("MainPage 나머지 질문", () => {
 
     it("성공하면 일정 화면으로 이동하고, 처음으로를 누르면 첫 화면으로 돌아간다", async () => {
       generateItinerary.mockResolvedValue({ itineraryId: "mock-1" });
+      // 이동한 일정 화면이 그 id 로 조회하는지만 본다. (화면 자체는 ItineraryPage.test 에서 검사)
+      getTrip.mockRejectedValue(new TripNotFoundError());
       goToOptionalStep();
       press("일정 만들기");
 
       expect(
-        await screen.findByRole("heading", { name: "일정 화면은 준비 중이에요" }),
+        await screen.findByRole("heading", { name: "일정을 찾을 수 없어요" }),
       ).toBeInTheDocument();
-      expect(screen.getByText("일정 ID: mock-1")).toBeInTheDocument();
+      expect(getTrip).toHaveBeenCalledWith("mock-1");
 
       press("처음으로");
       expect(heading(/어디로 떠날까요\?/)).toBeInTheDocument();

@@ -47,6 +47,11 @@ class ScheduleService(
             throw BusinessException(ErrorCode.PLACE_NOT_FOUND, "존재하지 않는 장소가 포함되어 있습니다: ${missing.sorted()}")
         }
 
+        // 방문 장소나 순서가 바뀌면 AI 동선 설명은 맞지 않으므로 비운다 (시간·이유·메모만 바뀌면 둔다)
+        val orderBefore = schedule.places.map { it.place.id }
+        val orderAfter = items.map { requireNotNull(it.placeId) }
+        if (orderBefore != orderAfter) schedule.clearRouteDescription()
+
         schedule.clearPlaces()
         // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
         scheduleRepository.flush()
@@ -56,6 +61,7 @@ class ScheduleService(
                 item.startTime,
                 item.endTime,
                 item.reason?.trim()?.ifBlank { null },
+                item.memo?.trim()?.ifBlank { null },
             )
         }
         log.info("일정 수정 저장 | scheduleId={}, placesCount={}", scheduleId, items.size)

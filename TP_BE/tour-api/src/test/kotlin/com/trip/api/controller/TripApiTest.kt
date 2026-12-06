@@ -80,6 +80,29 @@ class TripApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `AI 동선 설명을 일자별로 저장하고 빈 설명은 저장하지 않는다`() {
+        val beach = fixtures.place("해운대 해수욕장", "HAEUNDAE")
+        val market = fixtures.place("자갈치 시장", "PUSAN", category = "SHOPPING")
+        val description = "바다를 먼저 보고 시장에서 저녁을 먹어요."
+        AiServerStub.respondJson(
+            AiResponses.schedule(
+                AiDay("SUNNY", listOf(AiStop(beach), AiStop(market)), routeDescription = "  $description  "),
+                AiDay("RAIN", listOf(AiStop(market)), routeDescription = " "),
+            ),
+        )
+
+        val created =
+            perform(post("/api/v1/trips").jsonBody(tripRequest()))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(description))
+                .andExpect(jsonPath("$.data.dailySchedules[1].routeDescription").value(nullValue()))
+                .data()
+
+        perform(get("/api/v1/trips/${created["tripId"].asLong()}"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(description))
+    }
+
+    @Test
     fun `AI가 오류를 돌려주면 502로 응답하고 여행은 FAILED로 남는다`() {
         AiServerStub.respond(MockResponse().setResponseCode(500).setBody("""{"detail":"LLM 오류"}"""))
 

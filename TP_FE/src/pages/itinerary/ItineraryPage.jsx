@@ -1,19 +1,217 @@
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Button from "../../components/Button/Button";
+import ErrorBoundary, { ErrorFallback } from "../../components/ErrorBoundary/ErrorBoundary";
+import { TRIP_STATUS } from "../../features/itinerary/itineraryLabels";
+import { getRegionView } from "../../features/itinerary/regionView";
+import { useTrip } from "../../features/itinerary/useTrip";
+import ItineraryHeader from "./components/ItineraryHeader";
+import ItineraryMap from "./components/ItineraryMap";
+import MapControls from "./components/MapControls";
+import PlacePopup from "./components/PlacePopup";
+import RouteSummaryCard from "./components/RouteSummaryCard";
+import StatusScreen from "./components/StatusScreen";
+import { useViewportSizeKey, useViewportWidth } from "../../hooks/useViewportWidth";
+import { COMPACT_HEADER_WIDTH, measureMapInsets, shouldStartPopupCollapsed } from "./mapInsets";
+import Timeline from "./components/Timeline";
 import styles from "./ItineraryPage.module.css";
 
-// 일정 결과 자리. 일정 편집 화면은 다음 작업에서 만든다.
-export default function ItineraryPage() {
-  const { itineraryId } = useParams();
-  const navigate = useNavigate();
+const EMPTY_DAY = { dayNumber: 1, places: [] };
+
+function firstStep(day) {
+  return day?.places[0]?.step ?? null;
+}
+
+function toStops(day) {
+  return day.places.map((place) => ({
+    step: place.step,
+    name: place.placeName,
+    lat: place.latitude,
+    lng: place.longitude,
+    timeLabel: place.timeRangeLabel,
+    nextMoveLabel: place.moveToNext?.durationLabel ?? null, // BE 가정 필드. 없으면 칩을 그리지 않는다
+  }));
+}
+
+// 일정이 정상(COMPLETED)일 때의 화면: 지도 전체 + 플로팅 패널 (디자인 2차 수정안 편집 화면 B안)
+function ItineraryView({ trip }) {
+  const [dayIndex, setDayIndex] = useState(0);
+  const [selectedStep, setSelectedStep] = useState(() => firstStep(trip.days[0]));
+  const [infoOpen, setInfoOpen] = useState(true);
+  // 장소 팝업: 'auto' 면 창 폭에 따라 정한다(좁으면 접힌 상태 = 마커 옆 펼치기 버튼).
+  // 사용자가 직접 열고 접으면 'open' / 'closed'. 일차를 바꾸면 다시 'auto'.
+  const [popupMode, setPopupMode] = useState("auto");
+  const [mapType, setMapType] = useState("roadmap");
+  const screenRef = useRef(null);
+  const viewportWidth = useViewportWidth();
+  const viewportSizeKey = useViewportSizeKey();
+  // 사용자가 카드·마커·펼치기 버튼으로 장소를 고른 요청. 같은 장소를 다시 골라도 새 요청이다.
+  const [panRequest, setPanRequest] = useState(null);
+  const popupOpen =
+    popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
+  const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
+
+  const day = trip.days[dayIndex] ?? EMPTY_DAY;
+  const selectedPlace = day.places.find((place) => place.step === selectedStep) ?? null;
+  const showPopup = popupOpen && selectedPlace !== null;
+  const anyOpen = infoOpen || showPopup;
+
+  const stops = useMemo(() => toStops(day), [day]);
+  const emptyView = useMemo(() => getRegionView(trip), [trip]);
+
+  const handleSelectDay = useCallback(
+    (index) => {
+      setDayIndex(index);
+      setSelectedStep(firstStep(trip.days[index]));
+      setPopupMode("auto");
+    },
+    [trip.days],
+  );
+
+  // 타임라인 카드와 지도 마커가 같은 선택 상태를 쓴다.
+  const handleSelectPlace = useCallback((step) => {
+    setSelectedStep(step);
+    setPopupMode("open");
+    setPanRequest((prev) => ({ step, id: (prev?.id ?? 0) + 1 }));
+  }, []);
+
+  const handleToggleAll = () => {
+    setInfoOpen(!anyOpen);
+    setPopupMode(anyOpen ? "closed" : "open");
+  };
 
   return (
-    <main className={styles.page}>
-      <h1 className={styles.title}>일정 화면은 준비 중이에요</h1>
-      <p className={styles.id}>일정 ID: {itineraryId}</p>
-      <Button variant="secondary" className={styles.homeButton} onClick={() => navigate("/")}>
-        처음으로
-      </Button>
+    <main ref={screenRef} className={styles.screen}>
+      <ErrorBoundary
+        fallback={(reset) => (
+          <ErrorFallback
+            message="지도를 표시하지 못했어요"
+            onRetry={reset}
+            className={styles.mapFallback}
+          />
+        )}
+      >
+        <ItineraryMap
+          stops={stops}
+          selectedStep={selectedStep}
+          expandableStep={selectedPlace && !showPopup ? selectedStep : null}
+          emptyView={emptyView}
+          viewKey={dayIndex}
+          layoutKey={viewportSizeKey}
+          panRequest={panRequest}
+          getInsets={getInsets}
+          mapType={mapType}
+          onMarkerClick={handleSelectPlace}
+          onExpand={handleSelectPlace}
+        />
+      </ErrorBoundary>
+
+      <ItineraryHeader
+        trip={trip}
+        selectedDayIndex={dayIndex}
+        onSelectDay={handleSelectDay}
+        compact={viewportWidth < COMPACT_HEADER_WIDTH}
+      />
+
+      <div className={styles.leftPanels} data-map-inset="left">
+        <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
+        {showPopup && (
+          <PlacePopup place={selectedPlace} onCollapse={() => setPopupMode("closed")} />
+        )}
+      </div>
+
+      <MapControls
+        mapType={mapType}
+        onChangeMapType={setMapType}
+        anyOpen={anyOpen}
+        onToggleAll={handleToggleAll}
+      />
+
+      <Timeline
+        day={day}
+        transport={trip.transport}
+        selectedStep={selectedStep}
+        onSelect={handleSelectPlace}
+      />
     </main>
+  );
+}
+
+const NOT_COMPLETED_COPY = {
+  [TRIP_STATUS.GENERATING]: {
+    title: "아직 일정을 만들고 있어요",
+    description: "잠시 후 다시 열어 주세요.",
+  },
+  [TRIP_STATUS.FAILED]: {
+    title: "일정을 만들지 못했어요",
+    description: "처음 화면에서 조건을 골라 다시 만들어 주세요.",
+  },
+};
+const UNKNOWN_STATUS_COPY = {
+  title: "일정을 보여줄 수 없어요",
+  description: "처음 화면에서 다시 만들어 주세요.",
+};
+
+function ItineraryContent() {
+  const { itineraryId } = useParams();
+  const navigate = useNavigate();
+  const { status, trip, retry } = useTrip(itineraryId);
+  const goHome = () => navigate("/");
+  const homeButton = (
+    <Button variant="secondary" onClick={goHome}>
+      처음으로
+    </Button>
+  );
+
+  if (status === "loading") return <StatusScreen title="일정을 불러오는 중이에요" busy />;
+  if (status === "notFound") {
+    return (
+      <StatusScreen
+        title="일정을 찾을 수 없어요"
+        description="주소가 잘못되었거나 삭제된 일정이에요."
+      >
+        {homeButton}
+      </StatusScreen>
+    );
+  }
+  if (status === "error") {
+    return (
+      <StatusScreen
+        title="일정을 불러오지 못했어요"
+        description="네트워크 상태를 확인하고 다시 시도해 주세요."
+      >
+        <Button onClick={retry}>다시 시도</Button>
+        {homeButton}
+      </StatusScreen>
+    );
+  }
+  if (!trip.isCompleted) {
+    const copy = NOT_COMPLETED_COPY[trip.status] ?? UNKNOWN_STATUS_COPY;
+    return (
+      <StatusScreen title={copy.title} description={copy.description}>
+        {homeButton}
+      </StatusScreen>
+    );
+  }
+  // 다른 일정으로 이동하면 선택·접힘 상태를 새로 시작한다.
+  return <ItineraryView key={trip.tripId} trip={trip} />;
+}
+
+// 앱 헤더·푸터 없이 지도 전체를 쓰는 화면이라 AppLayout 밖에 두고 자체 Error Boundary 를 둔다.
+export default function ItineraryPage() {
+  const { itineraryId } = useParams();
+  return (
+    <ErrorBoundary
+      resetKeys={[itineraryId]}
+      fallback={(reset) => (
+        <ErrorFallback
+          message="일정 화면을 표시하지 못했어요"
+          onRetry={reset}
+          className={styles.pageFallback}
+        />
+      )}
+    >
+      <ItineraryContent />
+    </ErrorBoundary>
   );
 }

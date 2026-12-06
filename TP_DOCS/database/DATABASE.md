@@ -369,11 +369,14 @@ CREATE TABLE schedules (
     weather_condition  VARCHAR(10) CHECK (weather_condition IN ('SUNNY', 'CLOUDY', 'RAIN', 'SNOW')),
     temperature        DOUBLE PRECISION,                    -- 일자 탭 표시용 (예: "비 16℃")
     precipitation_prob INTEGER,
+    route_description  TEXT,                                -- V4: AI 동선 설명 (이슈 #30)
     UNIQUE (trip_id, day_number)
 );
 ```
 
 날씨는 **일정을 생성한 시점의 값을 복사해 둡니다.** 예보는 계속 바뀌므로, AI가 어떤 날씨를 보고 일정을 짰는지 남기기 위해서입니다.
+
+`route_description`(V4)은 AI가 쓴 그날 동선 설명(1~2문장)입니다. 일정 편집(PLAN-001)으로 방문 장소나 순서가 바뀌면 설명이 맞지 않으므로 백엔드가 `NULL`로 비웁니다.
 
 ### 4.10 `schedule_places` — 방문 장소 (BACKEND.md SCHEDULE_PLACE)
 
@@ -386,11 +389,14 @@ CREATE TABLE schedule_places (
     start_time   TIME,
     end_time     TIME,
     reason       TEXT,                                      -- AI 추천 사유 · 날씨 팁 (화면 말풍선)
+    memo         TEXT,                                      -- V3: 사용자 장소 메모 (이슈 #28)
     UNIQUE (schedule_id, visit_order)
 );
 ```
 
 체류 시간(`stayTimeMinutes`)은 `end_time - start_time`으로 계산되므로 따로 저장하지 않습니다.
+
+- `memo`(V3): 사용자가 일정 편집(PLAN-001)으로 쓰는 장소 메모입니다. AI는 채우지 않습니다. 개인 기록이라 공유 화면에서는 뺍니다.
 
 ### 4.11 `trip_shares` — 공유 링크 (PLAN-002)
 

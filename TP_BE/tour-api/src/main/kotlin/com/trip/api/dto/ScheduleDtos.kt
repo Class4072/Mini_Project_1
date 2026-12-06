@@ -23,6 +23,9 @@ data class SchedulePlaceRequest(
     val endTime: LocalTime? = null,
     @field:Size(max = 500, message = "추천 이유는 500자 이하로 입력해 주세요.")
     val reason: String? = null,
+    // 장소를 통째로 다시 쓰므로, 메모를 빼고 보내면 그 장소의 메모는 지워진다 (reason과 같음)
+    @field:Size(max = 500, message = "장소 메모는 500자 이하로 입력해 주세요.")
+    val memo: String? = null,
 )
 
 data class ScheduleResponse(

@@ -39,7 +39,11 @@ class ScheduleApiTest : IntegrationTestSupport() {
         cafe = fixtures.place("달맞이길 카페", "HAEUNDAE", category = "CAFE", indoor = true)
         val detail =
             createTrip(
-                AiDay("RAIN", listOf(AiStop(aquarium, "10:30", "12:30"), AiStop(restaurant, "12:45", "13:45"))),
+                AiDay(
+                    "RAIN",
+                    listOf(AiStop(aquarium, "10:30", "12:30"), AiStop(restaurant, "12:45", "13:45")),
+                    routeDescription = "비가 와서 실내 아쿠아리움부터 보고 근처에서 점심을 먹어요.",
+                ),
                 AiDay("SUNNY", listOf(AiStop(beach))),
             )
         tripId = detail["tripId"].asLong()
@@ -54,8 +58,14 @@ class ScheduleApiTest : IntegrationTestSupport() {
                 "places" to
                     listOf(
                         mapOf("placeId" to restaurant, "startTime" to "12:00", "endTime" to "13:00"),
-                        mapOf("placeId" to cafe, "startTime" to "13:10", "endTime" to "14:00", "reason" to "식후 커피"),
-                        mapOf("placeId" to aquarium),
+                        mapOf(
+                            "placeId" to cafe,
+                            "startTime" to "13:10",
+                            "endTime" to "14:00",
+                            "reason" to "식후 커피",
+                            "memo" to "  창가 자리 예약  ",
+                        ),
+                        mapOf("placeId" to aquarium, "memo" to " "),
                     ),
             )
 
@@ -65,15 +75,75 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.scheduleId").value(day1ScheduleId))
             .andExpect(jsonPath("$.data.places.length()").value(3))
             .andExpect(jsonPath("$.data.places[0].placeName").value("해운대 대구탕"))
+            .andExpect(jsonPath("$.data.places[0].memo").value(nullValue()))
             .andExpect(jsonPath("$.data.places[1].step").value(2))
             .andExpect(jsonPath("$.data.places[1].reason").value("식후 커피"))
+            .andExpect(jsonPath("$.data.places[1].memo").value("창가 자리 예약"))
             .andExpect(jsonPath("$.data.places[1].stayTimeMinutes").value(50))
             .andExpect(jsonPath("$.data.places[2].startTime").value(nullValue()))
+            .andExpect(jsonPath("$.data.places[2].memo").value(nullValue()))
 
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[0].placeName").value("해운대 대구탕"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].memo").value("창가 자리 예약"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[2].placeName").value("부산 아쿠아리움"))
             .andExpect(jsonPath("$.data.dailySchedules[1].places[0].placeName").value("해운대 해수욕장"))
+    }
+
+    @Test
+    fun `순서를 바꾸면 AI 동선 설명을 비운다`() {
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
+
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium)),
+                ),
+            ),
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
+
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(nullValue()))
+    }
+
+    @Test
+    fun `장소와 순서는 그대로 두고 시간·메모만 고치면 AI 동선 설명을 남긴다`() {
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to
+                        listOf(
+                            mapOf(
+                                "placeId" to aquarium,
+                                "startTime" to "11:00",
+                                "endTime" to "12:00",
+                                "memo" to "입장권 예매",
+                            ),
+                            mapOf("placeId" to restaurant),
+                        ),
+                ),
+            ),
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.routeDescription").value(startsWith("비가 와서")))
+            .andExpect(jsonPath("$.data.places[0].memo").value("입장권 예매"))
+    }
+
+    @Test
+    fun `장소 메모는 500자까지 받는다`() {
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to beach, "memo" to "가".repeat(501))),
+                ),
+            ),
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.message", containsString("장소 메모")))
     }
 
     @Test
@@ -108,6 +178,14 @@ class ScheduleApiTest : IntegrationTestSupport() {
     @Test
     fun `공유 링크로 여행 전체를 읽기 전용으로 보고 메모는 빠진다`() {
         perform(put("/api/v1/trips/$tripId").jsonBody(mapOf("title" to "부산 여행", "memo" to "비밀 메모")))
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to aquarium, "memo" to "비밀 장소 메모")),
+                ),
+            ),
+        ).andExpect(status().isOk)
 
         val first = perform(post("/api/v1/schedules/share").jsonBody(mapOf("scheduleId" to day1ScheduleId)))
         first
@@ -125,6 +203,8 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.title").value("부산 여행"))
             .andExpect(jsonPath("$.data.memo").value(nullValue()))
             .andExpect(jsonPath("$.data.dailySchedules.length()").value(2))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].placeName").value("부산 아쿠아리움"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].memo").value(nullValue()))
 
         perform(get("/api/v1/shares/no-such-token")).andExpect(status().isNotFound)
         perform(delete("/api/v1/trips/$tripId"))

@@ -181,7 +181,7 @@ flowchart TD
   "scheduleId": 101,
   "places": [
     { "placeId": 2, "startTime": "12:00", "endTime": "13:00" },
-    { "placeId": 4, "startTime": "13:10", "endTime": "14:00", "reason": "식후 커피" },
+    { "placeId": 4, "startTime": "13:10", "endTime": "14:00", "reason": "식후 커피", "memo": "창가 자리 예약" },
     { "placeId": 1 }
   ]
 }
@@ -189,9 +189,11 @@ flowchart TD
 
 - `scheduleId`: `TripDetailResponse.dailySchedules[].scheduleId`
 - `placeId`: 장소 ID. TR-002 응답이나 MAP-001·004·005 응답의 `placeId`
-- `startTime`·`endTime`·`reason`은 생략할 수 있고, 하루 최대 20곳입니다. 빈 배열을 보내면 그날 일정을 비웁니다.
+- `startTime`·`endTime`·`reason`·`memo`는 생략할 수 있고, 하루 최대 20곳입니다. 빈 배열을 보내면 그날 일정을 비웁니다.
+- `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
+- 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
 
-응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞), 404 `SCHEDULE_NOT_FOUND`.
+응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
 
 #### PLAN-002 `POST /api/v1/schedules/share` — 공유 링크 만들기
 
@@ -201,7 +203,7 @@ flowchart TD
 
 #### 공유 조회 `GET /api/v1/shares/{token}`
 
-공유 링크를 연 사람의 화면(`/s/{token}`)이 쓰는 데이터입니다. 응답 `data`: [`TripDetailResponse`](#36-응답-객체) (읽기 전용, `memo`는 항상 `null`). 오류: 404 `SHARE_NOT_FOUND`, 410 `SHARE_EXPIRED`.
+공유 링크를 연 사람의 화면(`/s/{token}`)이 쓰는 데이터입니다. 응답 `data`: [`TripDetailResponse`](#36-응답-객체) (읽기 전용, 여행 `memo`와 장소별 `memo`는 항상 `null`). 오류: 404 `SHARE_NOT_FOUND`, 410 `SHARE_EXPIRED`.
 
 #### PLAN-003·004 `GET /api/v1/schedules/{scheduleId}/export/excel`, `/export/pdf` — 파일 다운로드
 
@@ -217,7 +219,7 @@ flowchart TD
 
 | 파라미터 | 필수 | 설명 |
 | :--- | :--- | :--- |
-| `regionCode` | O | TourAPI 지역코드(`6`) 또는 `region_code`. 시도를 고르면 하위 시군구 장소까지. 전남광주는 `38`·`5` 어느 쪽이든 전체가 나온다 |
+| `regionCode` | O | TourAPI 지역코드(`6`) 또는 `region_code`(`PUSAN`). 시도를 고르면 하위 시군구 장소까지. 전남광주는 `38`·`5` 어느 쪽이든 전체가 나온다. **여러 지역**은 최대 5개까지 반복(`regionCode=6&regionCode=1`)하거나 쉼표로 이어서(`regionCode=6,1`) 보내면 모든 지역의 장소를 합쳐서 준다. TR-002 응답의 `regions[].regionCode`(`region_code` 형식)를 그대로 넣어도 된다 |
 | `category` | | `TOUR_SPOT`, `CULTURE`, `FESTIVAL`, `LEISURE`, `ACCOMMODATION`, `SHOPPING`, `RESTAURANT`, `CAFE` |
 | `page`, `size` | | 0부터, 기본 100개 (최대 500) |
 
@@ -297,6 +299,7 @@ flowchart TD
       "weatherCondition": "RAIN",
       "temperature": 16.0,
       "precipitationProbability": 80,
+      "routeDescription": "비 예보라 실내 박물관부터 보고, 가까운 남포동에서 점심을 먹는 순서예요.",
       "places": [
         {
           "step": 1,
@@ -311,7 +314,8 @@ flowchart TD
           "startTime": "10:00",
           "endTime": "11:30",
           "stayTimeMinutes": 90,
-          "reason": "비를 피해 둘러보기 좋은 실내 전시"
+          "reason": "비를 피해 둘러보기 좋은 실내 전시",
+          "memo": "입장권 온라인 예매"
         }
       ]
     }
@@ -320,16 +324,19 @@ flowchart TD
 ```
 
 - `regions`: 고른 지역 전부, 고른 순서대로. `regionCode`·`regionName`은 그중 첫 지역(대표 지역)입니다.
+- 응답의 `regionCode`는 요청에 보낸 TourAPI 숫자 코드(`"39"`)가 아니라 **`region_code` 이름 형식**(`"JEJU"`, `"PUSAN"`, `"JEONNAM_GWANGJU"`)입니다. 요청 코드 여러 개가 한 지역으로 합쳐질 수 있어서(전남광주 `["38", "5"]` → `JEONNAM_GWANGJU`) DB의 지역 키를 그대로 돌려줍니다. 이 값은 MAP-001 `regionCode`에 그대로 넣을 수 있고, 화면에 보여 줄 이름은 `regionName`을 씁니다.
 - `status`: `GENERATING`(생성 중), `COMPLETED`, `FAILED`. 생성 중이거나 실패한 여행은 `dailySchedules`가 빈 배열입니다.
 - `title`·`weatherSummary`: AI가 지은 값입니다. `title`은 TR-003으로 바꿀 수 있습니다.
 - 여행의 `startTime`은 코드값(`EARLY`·`NORMAL`·`LATE`)이고, 장소의 `startTime`·`endTime`은 시각(`"10:00"`)입니다.
 - `weatherCondition`: `SUNNY`, `CLOUDY`, `RAIN`, `SNOW` 또는 `null`. 예보가 있던 날은 `temperature`(℃)와 `precipitationProbability`(%)도 채워지고, 예보가 없던 날은 AI가 가정한 날씨만 있습니다.
 - `stayTimeMinutes`: `endTime - startTime`(분). 시각이 없으면 `null`입니다.
 - `isIndoor`: 실내 장소 여부 (비 오는 날 표시 등).
+- `routeDescription`: AI가 쓴 그날 동선 설명 (1~2문장). AI가 주지 않았거나, PLAN-001로 방문 장소·순서를 바꿨으면 `null`입니다 (이슈 #30).
+- `memo`(장소): 사용자가 PLAN-001로 쓴 장소 메모. 여행 전체 메모는 위의 `memo`입니다. 공유 조회에서는 둘 다 `null`입니다 (이슈 #28).
 
 **`TripResponse`** (TR-003): `TripDetailResponse`에서 `dailySchedules`만 뺀 것입니다.
 
-**`ScheduleResponse`** (PLAN-001): `tripId`에 `dailySchedules[]` 한 개와 같은 필드(`scheduleId`, `dayNumber`, `date`, 날씨, `places`)가 같은 단계로 붙습니다.
+**`ScheduleResponse`** (PLAN-001): `tripId`에 `dailySchedules[]` 한 개와 같은 필드(`scheduleId`, `dayNumber`, `date`, 날씨, `routeDescription`, `places`)가 같은 단계로 붙습니다.
 
 **`PlaceSummaryResponse`** (MAP-004·005): `placeId`, `name`, `category`, `address`, `latitude`, `longitude`, `isIndoor`, `imageUrl`, `distanceMeters`.
 
@@ -461,11 +468,11 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |
-| 운영 적용 | V1: 2026-11-19, V2: 2026-11-29 (BE 재배포 때 자동 적용) |
+| 운영 적용 | V1: 2026-11-19, V2: 2026-11-29 (BE 재배포 때 자동 적용). V3·V4(장소 메모, 동선 설명)는 아직 적용 전 — 배포 때 `FLYWAY_ENABLED=true`와 `tp_owner` 비밀번호 필요 |
 
 규칙:
 

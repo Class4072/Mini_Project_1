@@ -2,6 +2,7 @@ import { useState } from "react";
 import ChevronLeftIcon from "../icons/ChevronLeftIcon";
 import ChevronRightIcon from "../icons/ChevronRightIcon";
 import styles from "./DateRangeCalendar.module.css";
+import { preventMouseFocus } from "../../utils/preventMouseFocus";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -42,6 +43,7 @@ export default function DateRangeCalendar({ startDate, endDate, minDate, onChang
       <div className={styles.header}>
         <button
           type="button"
+          onMouseDown={preventMouseFocus}
           className={styles.navButton}
           aria-label="이전 달"
           disabled={isPrevDisabled}
@@ -54,6 +56,7 @@ export default function DateRangeCalendar({ startDate, endDate, minDate, onChang
         </span>
         <button
           type="button"
+          onMouseDown={preventMouseFocus}
           className={styles.navButton}
           aria-label="다음 달"
           onClick={() => setView(addMonths(view, 1))}
@@ -88,6 +91,7 @@ export default function DateRangeCalendar({ startDate, endDate, minDate, onChang
             <button
               key={date}
               type="button"
+              onMouseDown={preventMouseFocus}
               className={className}
               aria-label={`${view.year}년 ${view.month}월 ${day}일 ${WEEKDAYS[weekday]}요일`}
               aria-pressed={isSelected}

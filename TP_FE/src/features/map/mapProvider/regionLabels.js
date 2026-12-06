@@ -1,3 +1,4 @@
+import { blurAfterMouseClick } from "./blurAfterMouseClick";
 import styles from "./RegionLabel.module.css";
 
 function createLabelElement(label, onClick) {
@@ -15,7 +16,10 @@ function createLabelElement(label, onClick) {
   name.textContent = label.name;
   button.append(dot, name);
 
-  const handleClick = () => onClick?.(label.code);
+  const handleClick = (event) => {
+    onClick?.(label.code);
+    blurAfterMouseClick(event);
+  };
   button.addEventListener("click", handleClick);
   return { button, removeListener: () => button.removeEventListener("click", handleClick) };
 }

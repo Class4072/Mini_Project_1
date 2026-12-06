@@ -13,6 +13,7 @@ import jakarta.validation.constraints.DecimalMin
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
@@ -23,10 +24,13 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/api/v1/map")
 class MapController(private val mapService: MapService) {
-    /** MAP-001 카카오맵 마커용 장소 목록. regionCode는 region_code 또는 TourAPI 지역코드 */
+    /**
+     * MAP-001 카카오맵 마커용 장소 목록. regionCode는 region_code 또는 TourAPI 지역코드이고,
+     * 여러 지역은 반복(regionCode=38&regionCode=5)이나 쉼표(regionCode=38,5)로 최대 5개까지 보낸다.
+     */
     @GetMapping("/places")
     fun getPlaces(
-        @RequestParam @NotBlank @Size(max = 20) regionCode: String,
+        @RequestParam @NotEmpty @Size(max = MAX_REGION_CODES) regionCode: List<String>,
         @RequestParam(required = false) category: Category?,
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "100") @Min(1) @Max(500) size: Int,
@@ -68,4 +72,9 @@ class MapController(private val mapService: MapService) {
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "20") @Min(1) @Max(100) size: Int,
     ): ApiResponse<List<PlaceSummaryResponse>> = ApiResponse.success(mapService.search(keyword, page, size))
+
+    companion object {
+        /** 일정 생성 요청(TR-001)의 regionCodes 상한과 같다 */
+        private const val MAX_REGION_CODES = 5
+    }
 }
