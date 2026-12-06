@@ -81,7 +81,8 @@ function toWeatherLabel(condition, temperature) {
   return [label, temp === null ? null : `${Math.round(temp)}°`].filter(Boolean).join(" ");
 }
 
-function toDay(raw) {
+// 일차 하나(DailyScheduleResponse, PLAN-001 응답 ScheduleResponse 도 같은 모양) → 화면용 일차
+export function toDayView(raw) {
   const sorted = [...(raw.places ?? [])].sort((a, b) => a.step - b.step);
   const totalMoveMinutes = finiteOrNull(raw.totalMoveMinutes); // 가정 필드
   const totalDistanceMeters = finiteOrNull(raw.totalDistanceMeters); // 가정 필드
@@ -122,7 +123,9 @@ function toDateRangeLabel(startDate, endDate) {
 }
 
 export function toTripView(raw) {
-  const days = [...(raw.dailySchedules ?? [])].sort((a, b) => a.dayNumber - b.dayNumber).map(toDay);
+  const days = [...(raw.dailySchedules ?? [])]
+    .sort((a, b) => a.dayNumber - b.dayNumber)
+    .map(toDayView);
   return {
     tripId: raw.tripId,
     status: raw.status,
