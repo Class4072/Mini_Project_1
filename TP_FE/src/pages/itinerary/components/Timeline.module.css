@@ -147,9 +147,14 @@
   touch-action: none; /* 터치로 끌 때 스크롤 대신 드래그 */
 }
 
-.handle:hover {
+.handle:hover:not(:disabled) {
   background-color: var(--color-surface-sub);
   color: var(--color-ink);
+}
+
+.handle:disabled {
+  color: var(--color-line-strong);
+  cursor: not-allowed;
 }
 
 .itemDragging .handle {

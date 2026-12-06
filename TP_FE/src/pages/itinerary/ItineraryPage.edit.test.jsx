@@ -1,13 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { saveSchedule } from "../../features/itinerary/scheduleApi";
+import { buildSaveScheduleMockResponse } from "../../features/itinerary/scheduleApi.mock";
 import { getTrip } from "../../features/itinerary/tripApi";
 import { MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
-import { toTripView } from "../../features/itinerary/toTripView";
+import { toDayView, toTripView } from "../../features/itinerary/toTripView";
 import { createMap, loadMapSdk } from "../../features/map/mapProvider";
 import ItineraryPage from "./ItineraryPage";
 
 jest.mock("../../features/map/mapProvider");
 jest.mock("../../features/itinerary/tripApi");
+jest.mock("../../features/itinerary/scheduleApi");
 
 // dnd-kit 의 실제 드래그(포인터 좌표 계산)는 jsdom 에서 재현하기 어려워서,
 // DndContext 는 그대로 쓰되 받은 props(onDragStart/End/Cancel)를 꺼내 직접 호출한다.
@@ -111,7 +114,7 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
     expect(summary.queryByText("AI 동선 설명")).not.toBeInTheDocument();
     expect(summary.queryByText("이동 시간")).not.toBeInTheDocument();
     expect(notice()).toHaveTextContent("저장하면 이동 시간과 거리를 다시 계산해요");
-    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
 
     // 지도: 새 순서·번호로 다시 그리고 구간 칩 없음. 범위는 다시 맞추지 않는다 (결정 0017)
     const route = lastRoute();
@@ -171,18 +174,6 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
     expect(moveInfos()).toHaveLength(3);
   });
 
-  it("[이대로 적용] 은 패널만 접고 순서는 유지, 다시 옮기면 패널이 다시 보인다", async () => {
-    await renderReady();
-    drag("101-1", "101-2");
-    fireEvent.click(screen.getByRole("button", { name: "이대로 적용" }));
-    expect(notice()).not.toBeInTheDocument();
-    expect(cardNames()[0]).toBe("1번 동문재래시장");
-    expect(screen.getByText(DIRTY_BADGE)).toBeInTheDocument();
-
-    drag("101-4", "101-3");
-    expect(notice()).toBeInTheDocument();
-  });
-
   it("일차별로 따로 기억한다: 다른 일차로 갔다 와도 바꾼 순서가 남는다", async () => {
     await renderReady();
     drag("101-1", "101-2");
@@ -219,5 +210,252 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
     expect(announcements.onDragEnd({ active: { id: "101-1" }, over: { id: "101-3" } })).toBe(
       "용두암을(를) 3번째에 놓았어요.",
     );
+  });
+});
+
+// ---- 2단계: 삭제·저장·나갈 때 경고 ----
+
+// 저장 mock: 보낸 순서대로 장소를 돌려주는 응답(scheduleApi.mock 과 같은 규칙)을 화면용 일차로
+const savedDayFor = (request) => toDayView(buildSaveScheduleMockResponse(request));
+const deferred = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+// 헤더 [저장] (저장 중에는 비교 패널 버튼도 "저장 중…" 이라 DOM 순서상 첫 번째인 헤더 것을 쓴다)
+const saveButton = () => screen.getAllByRole("button", { name: /^저장( 중…)?$/ })[0];
+const selectCard = (name) => fireEvent.click(screen.getByRole("button", { name }));
+const removeSelected = () => fireEvent.click(screen.getByRole("button", { name: "일정에서 삭제" }));
+
+describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockDndProps = null;
+    loadMapSdk.mockResolvedValue();
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+    saveSchedule.mockImplementation(async (request) => savedDayFor(request));
+  });
+
+  it("손잡이를 마우스로 누르면 포커스를 옮기지 않는다 (키보드 포커스만 테두리)", async () => {
+    await renderReady();
+    const [grip] = screen.getAllByRole("button", { name: "순서 변경" });
+    expect(fireEvent.mouseDown(grip)).toBe(false);
+    act(() => grip.focus());
+    expect(grip).toHaveFocus();
+  });
+
+  describe("삭제", () => {
+    it("팝업에 [다른 장소로 바꾸기](비활성)·[일정에서 삭제]가 있다", async () => {
+      await renderReady();
+      expect(screen.getByRole("button", { name: "다른 장소로 바꾸기" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "일정에서 삭제" })).toBeEnabled();
+    });
+
+    it("선택한 장소를 지우면 다음 장소가, 마지막이면 이전 장소가 선택된다", async () => {
+      await renderReady();
+      selectCard("2번 동문재래시장");
+      removeSelected();
+      expect(cardNames()).toEqual(["1번 용두암", "2번 함덕해수욕장", "3번 서우봉 카페거리"]);
+      expect(screen.getByRole("button", { name: "2번 함덕해수욕장" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      selectCard("3번 서우봉 카페거리");
+      removeSelected();
+      expect(screen.getByRole("button", { name: "2번 함덕해수욕장" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    });
+
+    it("삭제만 한 일차도 변경으로 보고(이동 정보 숨김·시간 미정·패널), 번호만 당겨진 카드엔 배지가 없다", async () => {
+      await renderReady();
+      selectCard("1번 용두암");
+      removeSelected();
+      expect(screen.getByText(DIRTY_BADGE)).toBeInTheDocument();
+      expect(moveInfos()).toHaveLength(0);
+      expect(within(timeline()).getAllByText("시간 미정")).toHaveLength(3);
+      expect(screen.queryByText(/^순서 변경 · 기존/)).not.toBeInTheDocument();
+      expect(notice()).toHaveTextContent("저장하면 이동 시간과 거리를 다시 계산해요");
+    });
+
+    it("마지막 장소까지 지우면 '이 날은 일정이 없어요', 되돌리면 복구된다", async () => {
+      await renderReady();
+      for (let i = 0; i < 4; i += 1) removeSelected();
+      expect(screen.getByText("이 날은 일정이 없어요")).toBeInTheDocument();
+      expect(handle().clearRoute).toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "기존 순서로 되돌리기" }));
+      expect(cardNames()).toHaveLength(4);
+    });
+  });
+
+  describe("저장", () => {
+    it("바뀐 일차가 없으면 [저장] 비활성, 있으면 활성", async () => {
+      await renderReady();
+      expect(saveButton()).toBeDisabled();
+      drag("101-1", "101-2");
+      expect(saveButton()).toBeEnabled();
+      drag("101-1", "101-2"); // 원래 순서로
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it("[저장] 은 바뀐 일차를 순서대로 저장하고, 시각은 빼고 reason·memo 는 원래 값으로 보낸다", async () => {
+      await renderReady();
+      drag("101-1", "101-2");
+      fireEvent.click(screen.getByRole("tab", { name: "3일차 · 10.12" }));
+      selectCard("1번 " + MOCK_TRIP.dailySchedules[2].places[0].placeName);
+      removeSelected();
+
+      fireEvent.click(saveButton());
+      await screen.findByText("저장했어요");
+
+      expect(saveSchedule.mock.calls.map(([req]) => req.scheduleId)).toEqual([101, 103]);
+      const [first] = saveSchedule.mock.calls[0];
+      const original = MOCK_TRIP.dailySchedules[0].places;
+      expect(first.places).toEqual([
+        { placeId: 1002, reason: original[1].reason, memo: original[1].memo },
+        { placeId: 1001, reason: original[0].reason, memo: original[0].memo },
+        { placeId: 1003, reason: original[2].reason, memo: original[2].memo },
+        { placeId: 1004, reason: original[3].reason, memo: original[3].memo },
+      ]);
+      expect(first.places[1].memo).toBeNull();
+      expect(first.places[0].memo).toBe("메모 · 고기국수 줄 서는 곳");
+      expect(saveSchedule.mock.calls[1][0].places).toHaveLength(
+        MOCK_TRIP.dailySchedules[2].places.length - 1,
+      );
+
+      // 반영: 변경 표시가 모두 풀리고, 응답에 없는 이동 정보·AI 설명은 숨김
+      expect(saveButton()).toBeDisabled();
+      expect(screen.queryByText(DIRTY_BADGE)).not.toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "1일차 · 10.10" })).toBeInTheDocument();
+      expect(moveInfos()).toHaveLength(0);
+    });
+
+    it("[이대로 적용] 은 지금 일차만 저장하고, 이후 되돌리기는 저장된 순서로 돌아간다", async () => {
+      await renderReady();
+      drag("101-1", "101-2"); // 동문재래시장, 용두암, 함덕, 서우봉
+      fireEvent.click(screen.getByRole("tab", { name: "2일차 · 10.11" }));
+      drag(`102-1`, `102-2`);
+      fireEvent.click(screen.getByRole("tab", { name: "1일차 · 10.10, 변경됨" }));
+
+      fireEvent.click(screen.getByRole("button", { name: "이대로 적용" }));
+      await waitFor(() => expect(notice()).not.toBeInTheDocument());
+      expect(saveSchedule).toHaveBeenCalledTimes(1);
+      expect(saveSchedule.mock.calls[0][0].scheduleId).toBe(101);
+      expect(screen.getByRole("tab", { name: /^2일차 · 10.11, 변경됨$/ })).toBeInTheDocument();
+      expect(cardNames()[0]).toBe("1번 동문재래시장");
+
+      // 저장 뒤 uid 는 새로 매겨진다(101-1 = 동문재래시장)
+      drag("101-1", "101-4");
+      fireEvent.click(screen.getByRole("button", { name: "기존 순서로 되돌리기" }));
+      expect(cardNames()).toEqual([
+        "1번 동문재래시장",
+        "2번 용두암",
+        "3번 함덕해수욕장",
+        "4번 서우봉 카페거리",
+      ]);
+    });
+
+    it("저장 뒤에도 선택한 장소가 그대로 선택돼 있다 (uid 가 새로 매겨져도)", async () => {
+      await renderReady();
+      selectCard("3번 함덕해수욕장");
+      drag("101-3", "101-1");
+      fireEvent.click(saveButton());
+      await screen.findByText("저장했어요");
+      expect(screen.getByRole("button", { name: "1번 함덕해수욕장" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    });
+
+    it("저장 중에는 '저장 중…' 비활성, 드래그 손잡이·삭제·패널 버튼을 막는다", async () => {
+      const pending = deferred();
+      saveSchedule.mockReturnValue(pending.promise);
+      await renderReady();
+      drag("101-1", "101-2");
+      fireEvent.click(saveButton());
+
+      expect(saveButton()).toHaveTextContent("저장 중…");
+      expect(saveButton()).toBeDisabled();
+      screen.getAllByRole("button", { name: "순서 변경" }).forEach((b) => expect(b).toBeDisabled());
+      expect(screen.getByRole("button", { name: "일정에서 삭제" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "기존 순서로 되돌리기" })).toBeDisabled();
+
+      await act(async () => pending.resolve(savedDayFor(saveSchedule.mock.calls[0][0])));
+      expect(saveButton()).toHaveTextContent(/^저장$/);
+    });
+
+    it("일부 일차만 실패하면 성공한 일차는 반영, 실패한 일차는 변경을 남기고 BE 문구를 보여준다", async () => {
+      saveSchedule.mockImplementation(async (request) => {
+        if (request.scheduleId === 102)
+          throw new Error("하루 방문 장소는 최대 20곳까지 저장할 수 있습니다.");
+        return savedDayFor(request);
+      });
+      await renderReady();
+      drag("101-1", "101-2");
+      fireEvent.click(screen.getByRole("tab", { name: "2일차 · 10.11" }));
+      drag("102-1", "102-2");
+
+      fireEvent.click(saveButton());
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "2일차: 하루 방문 장소는 최대 20곳까지 저장할 수 있습니다.",
+      );
+      expect(screen.queryByText("저장했어요")).not.toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "1일차 · 10.10" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "2일차 · 10.11, 변경됨" })).toBeInTheDocument();
+      expect(notice()).toBeInTheDocument(); // 지금 보는 2일차는 아직 바뀐 상태
+      expect(saveButton()).toBeEnabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "저장 오류 닫기" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("'저장했어요' 는 몇 초 뒤 사라진다", async () => {
+      await renderReady();
+      jest.useFakeTimers();
+      try {
+        drag("101-1", "101-2");
+        fireEvent.click(saveButton());
+        await act(async () => {}); // 저장 Promise 처리
+        expect(screen.getByText("저장했어요").closest("[aria-live]")).toHaveAttribute(
+          "aria-live",
+          "polite",
+        );
+        act(() => jest.advanceTimersByTime(3000));
+        expect(screen.queryByText("저장했어요")).not.toBeInTheDocument();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  it("저장하지 않은 변경이 있는 동안만 beforeunload 경고를 등록한다", async () => {
+    const add = jest.spyOn(window, "addEventListener");
+    const remove = jest.spyOn(window, "removeEventListener");
+    try {
+      await renderReady();
+      const registered = () => add.mock.calls.filter(([type]) => type === "beforeunload");
+      expect(registered()).toHaveLength(0);
+
+      drag("101-1", "101-2");
+      expect(registered()).toHaveLength(1);
+      const handler = registered()[0][1];
+      const event = new Event("beforeunload", { cancelable: true });
+      handler(event);
+      expect(event.defaultPrevented).toBe(true);
+
+      fireEvent.click(saveButton());
+      await screen.findByText("저장했어요");
+      expect(remove).toHaveBeenCalledWith("beforeunload", handler);
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+    }
   });
 });

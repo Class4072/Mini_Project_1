@@ -5,6 +5,8 @@ import ErrorBoundary, { ErrorFallback } from "../../components/ErrorBoundary/Err
 import { TRIP_STATUS } from "../../features/itinerary/itineraryLabels";
 import { getRegionView } from "../../features/itinerary/regionView";
 import { useItineraryDraft } from "../../features/itinerary/useItineraryDraft";
+import { useScheduleSave } from "../../features/itinerary/useScheduleSave";
+import { useBeforeUnload } from "../../hooks/useBeforeUnload";
 import { useTrip } from "../../features/itinerary/useTrip";
 import ItineraryHeader from "./components/ItineraryHeader";
 import ItineraryMap from "./components/ItineraryMap";
@@ -12,6 +14,7 @@ import MapControls from "./components/MapControls";
 import PlacePopup from "./components/PlacePopup";
 import RouteChangeNotice from "./components/RouteChangeNotice";
 import RouteSummaryCard from "./components/RouteSummaryCard";
+import SaveStatus from "./components/SaveStatus";
 import StatusScreen from "./components/StatusScreen";
 import { useViewportSizeKey, useViewportWidth } from "../../hooks/useViewportWidth";
 import { COMPACT_HEADER_WIDTH, measureMapInsets, shouldStartPopupCollapsed } from "./mapInsets";
@@ -38,11 +41,11 @@ function toStops(day) {
 
 // 일정이 정상(COMPLETED)일 때의 화면: 지도 전체 + 플로팅 패널 (디자인 2차 수정안 편집 화면 B안)
 function ItineraryView({ trip }) {
-  // 순서 편집: 화면 안에서만 바뀐다 (저장 PLAN-001 은 다음 단계). days 는 편집이 반영된 화면용 일정.
-  const { days, movePlace, revertDay } = useItineraryDraft(trip.days);
+  // 편집(순서 변경·삭제): 저장 전까지 화면 안에서만 바뀐다. days 는 편집이 반영된 화면용 일정.
+  const { days, hasChanges, movePlace, removePlace, revertDay, applySaved } = useItineraryDraft(
+    trip.days,
+  );
   const viewTrip = useMemo(() => ({ ...trip, days }), [trip, days]);
-  // [이대로 적용] 으로 접은 일차. 다시 순서를 바꾸면 패널이 다시 보인다.
-  const [noticeClosed, setNoticeClosed] = useState({});
   const [dayIndex, setDayIndex] = useState(0);
   // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.
   const [selectedUid, setSelectedUid] = useState(() => firstUid(trip.days[0]));
@@ -60,6 +63,15 @@ function ItineraryView({ trip }) {
     popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
+  // 저장하면 응답 기준으로 uid 가 새로 매겨진다(scheduleId-새 step). 선택한 장소를 같은 자리의 새 uid 로 옮긴다.
+  const handleDaySaved = useCallback((index, before, saved) => {
+    const nextUid = new Map(before.places.map((place, i) => [place.uid, saved.places[i]?.uid]));
+    setSelectedUid((prev) => nextUid.get(prev) ?? prev);
+  }, []);
+  const saveState = useScheduleSave({ days, applySaved, onDaySaved: handleDaySaved });
+  const { saving } = saveState;
+  useBeforeUnload(hasChanges);
+
   const day = days[dayIndex] ?? EMPTY_DAY;
   const selectedPlace = day.places.find((place) => place.uid === selectedUid) ?? null;
   const showPopup = popupOpen && selectedPlace !== null;
@@ -71,10 +83,10 @@ function ItineraryView({ trip }) {
   const handleSelectDay = useCallback(
     (index) => {
       setDayIndex(index);
-      setSelectedUid(firstUid(trip.days[index]));
+      setSelectedUid(firstUid(days[index]));
       setPopupMode("auto");
     },
-    [trip.days],
+    [days],
   );
 
   // 타임라인 카드와 지도 마커가 같은 선택 상태를 쓴다.
@@ -85,13 +97,24 @@ function ItineraryView({ trip }) {
   }, []);
 
   const handleMovePlace = useCallback(
-    (fromIndex, toIndex) => {
-      movePlace(dayIndex, fromIndex, toIndex);
-      setNoticeClosed((prev) => ({ ...prev, [dayIndex]: false }));
-    },
+    (fromIndex, toIndex) => movePlace(dayIndex, fromIndex, toIndex),
     [dayIndex, movePlace],
   );
-  const showNotice = day.dirty === true && !noticeClosed[dayIndex];
+
+  // 삭제: 그 장소가 선택돼 있었으면 다음 장소(없으면 이전 장소)를 고른다.
+  const handleRemovePlace = useCallback(
+    (uid) => {
+      const index = day.places.findIndex((place) => place.uid === uid);
+      if (index === -1) return;
+      const next = day.places[index + 1] ?? day.places[index - 1] ?? null;
+      removePlace(dayIndex, uid);
+      setSelectedUid((prev) => (prev === uid ? (next?.uid ?? null) : prev));
+    },
+    [day, dayIndex, removePlace],
+  );
+
+  const handleSaveAll = () =>
+    saveState.save(days.map((d, index) => (d.dirty ? index : -1)).filter((i) => i >= 0));
 
   const handleToggleAll = () => {
     setInfoOpen(!anyOpen);
@@ -129,20 +152,34 @@ function ItineraryView({ trip }) {
         selectedDayIndex={dayIndex}
         onSelectDay={handleSelectDay}
         compact={viewportWidth < COMPACT_HEADER_WIDTH}
+        canSave={hasChanges}
+        saving={saving}
+        onSave={handleSaveAll}
+      />
+      <SaveStatus
+        savedCount={saveState.savedCount}
+        error={saveState.error}
+        onDismissError={saveState.clearError}
       />
 
       <div className={styles.leftPanels} data-map-inset="left">
         <div className={styles.routeColumn}>
           <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
-          {showNotice && (
+          {day.dirty && (
             <RouteChangeNotice
+              saving={saving}
               onRevert={() => revertDay(dayIndex)}
-              onApply={() => setNoticeClosed((prev) => ({ ...prev, [dayIndex]: true }))}
+              onApply={() => saveState.save([dayIndex])}
             />
           )}
         </div>
         {showPopup && (
-          <PlacePopup place={selectedPlace} onCollapse={() => setPopupMode("closed")} />
+          <PlacePopup
+            place={selectedPlace}
+            onCollapse={() => setPopupMode("closed")}
+            onRemove={handleRemovePlace}
+            removeDisabled={saving}
+          />
         )}
       </div>
 
@@ -159,6 +196,7 @@ function ItineraryView({ trip }) {
         selectedUid={selectedUid}
         onSelect={handleSelectPlace}
         onMove={handleMovePlace}
+        disabled={saving}
       />
     </main>
   );

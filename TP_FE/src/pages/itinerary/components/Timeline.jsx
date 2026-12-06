@@ -122,6 +122,7 @@ const SortableTimelineItem = memo(function SortableTimelineItem({
   selected,
   onSelect,
   sortable,
+  disabled,
   showMove,
   transport,
 }) {
@@ -135,7 +136,7 @@ const SortableTimelineItem = memo(function SortableTimelineItem({
     isDragging,
   } = useSortable({
     id: place.uid,
-    disabled: !sortable,
+    disabled: !sortable || disabled,
     attributes: { roleDescription: "순서를 바꿀 수 있는 장소" },
   });
 
@@ -146,6 +147,9 @@ const SortableTimelineItem = memo(function SortableTimelineItem({
       className={styles.handle}
       {...attributes}
       {...listeners}
+      // 마우스로 누르거나 끈 뒤 포커스 테두리가 남지 않게 (키보드 포커스·:focus-visible 은 그대로)
+      onMouseDown={preventMouseFocus}
+      disabled={disabled}
       aria-label="순서 변경"
     >
       <GripIcon size={18} />
@@ -166,8 +170,16 @@ const SortableTimelineItem = memo(function SortableTimelineItem({
 
 // 하단 가로 타임라인. 손잡이를 끌어(또는 키보드로) 같은 일차 안에서 순서를 바꾼다.
 // 카드 사이 이동 정보는 BE 가정 필드(moveToNext)가 있을 때만, 드래그 중에는 모두 숨긴다.
-// onMove(fromIndex, toIndex): 화면 안 순서만 바뀐다 (저장은 다음 단계).
-export default function Timeline({ day, transport, selectedUid, onSelect, onMove }) {
+// onMove(fromIndex, toIndex): 화면 안 순서만 바뀐다 (저장은 헤더 [저장] / 비교 패널 [이대로 적용]).
+// disabled: 저장 중에는 순서를 바꿀 수 없다.
+export default function Timeline({
+  day,
+  transport,
+  selectedUid,
+  onSelect,
+  onMove,
+  disabled = false,
+}) {
   const [activeUid, setActiveUid] = useState(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: POINTER_ACTIVATION }),
@@ -231,6 +243,7 @@ export default function Timeline({ day, transport, selectedUid, onSelect, onMove
                   selected={place.uid === selectedUid}
                   onSelect={onSelect}
                   sortable={sortable}
+                  disabled={disabled}
                   showMove={activeUid === null}
                   transport={transport}
                 />
