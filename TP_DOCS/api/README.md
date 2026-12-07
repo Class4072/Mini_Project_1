@@ -16,8 +16,9 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 
 | 구간 | 계약 | 기준 문서 |
 | :--- | :--- | :--- |
-| FE → BE | REST API 15개, 공통 응답 `ApiResponse` | [BACKEND.md 3장](../../TP_BE/BACKEND.md#3-rest-api-전체-명세-service-api) |
-| BE → AI | `POST /api/v1/ai/schedule` (일정 생성) | [TP_AI/API_SPEC.md 3장·5.2](../../TP_AI/API_SPEC.md) |
+| FE → BE | REST API (일정 생성·편집 미리보기·동선 최적화 등), 공통 응답 `ApiResponse` | [BACKEND.md 3장](../../TP_BE/BACKEND.md#3-rest-api-전체-명세-service-api) |
+| BE → AI | `POST /api/v1/ai/schedule` (생성) · `/optimize` (동선 최적화) · `/reasons` (이유 재생성) | [TP_AI/API_SPEC.md](../../TP_AI/API_SPEC.md) |
+| 편집·최적화 규칙 | 미리보기 시각 재계산(#41) · 고정 장소/최적화(#42) · 여행정보 편집(#43) · 날씨 표현(#31) | [schedule-edit-rules.md](./schedule-edit-rules.md) |
 
 ### FE → BE 공통 응답 (`ApiResponse`)
 
@@ -98,6 +99,7 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | :--- | :--- | :--- |
 | 2026-11-19 | BE가 부르는 AI API를 `/api/v1/ai/schedule`(PR #2)로 정함 | [decisions/0008](../decisions/0008-AI-일정-API-기준.md) |
 | 2026-11-24 | `regionCodes`가 서로 다른 지역도 최대 5개 받음 (전에는 한 지역만). 응답에 `regions` 추가 | PR #16, 이슈 #14, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
+| 2026-12-07 | 일정 편집 미리보기(`POST /api/v1/schedules/preview`), 하루 동선 최적화(`POST /api/v1/schedules/{id}/optimize`, `/ai/optimize`), 추천 이유 재생성(`POST /api/v1/ai/reasons`) 추가 및 규칙 문서화 | 이슈 #30, #31, #41, #42, #43, [schedule-edit-rules.md](./schedule-edit-rules.md) |
 | 2026-11-24 | FE 일정 생성 주소를 BE에 없던 임시 주소(`/api/v1/itinerary/itineraries/generate`)에서 `POST /api/v1/trips`로 바꾸고, 응답의 `data.tripId`를 씀 | PR #17 |
 | 2026-12-03 | MAP-001 `regionCode`를 최대 5개까지 받음 (반복 또는 쉼표). 응답 `regionCode`가 `region_code` 이름 형식인 것을 계약으로 확정 | 이슈 #29, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
 | 2026-12-03 | TR-002·PLAN-001 응답에 `places[].memo`, PLAN-001 요청에 `places[].memo` 추가 (V3) | 이슈 #28 |
