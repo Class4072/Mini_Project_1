@@ -289,13 +289,18 @@ class LLMClient:
 
                 start_t = f"{start_m // 60:02d}:{start_m % 60:02d}"
                 end_t = f"{end_m // 60:02d}:{end_m % 60:02d}"
+                prev_spot_for_reason = curr_prev_spot
                 curr_minute = end_m
                 curr_prev_spot = spot
 
                 themes_name = code_mapper.get_theme_descriptions(req.themes) if req.themes else (req.theme or "힐링 코스")
-                reason_text = (
-                    f"{weather_condition} 날씨와 '{themes_name}' 테마에 맞춰 선정된 대표 코스로, "
-                    f"이동 동선 효율과 만족도를 고려하여 추천되었습니다."
+                reason_text = self._build_fallback_place_reason(
+                    spot=spot,
+                    step_idx=step_idx,
+                    start_minute=start_m,
+                    weather_condition=weather_condition,
+                    themes_name=themes_name,
+                    prev_spot=prev_spot_for_reason,
                 )
 
                 day_places.append(
@@ -339,6 +344,47 @@ class LLMClient:
             weatherSummary=weather_summary,
             dailySchedules=daily_schedules,
         )
+
+    @staticmethod
+    def _build_fallback_place_reason(
+        spot: Dict[str, Any],
+        step_idx: int,
+        start_minute: int,
+        weather_condition: str,
+        themes_name: str,
+        prev_spot: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """장소별 카테고리·시간대·날씨·실내 여부에 따라 중복되지 않는 한국어 추천 사유 생성 (이슈 #31)"""
+        weather_adj = code_mapper.get_weather_korean(weather_condition, as_adjective=True)
+        cat_upper = str(spot.get("category") or "").upper()
+        name = str(spot.get("name") or "추천 장소")
+        is_indoor = bool(spot.get("is_indoor")) or bool(spot.get("metadata", {}).get("is_indoor"))
+
+        if start_minute < 11 * 60 + 30:
+            time_slot = "오전"
+        elif start_minute < 14 * 60:
+            time_slot = "점심 시간대"
+        elif start_minute < 17 * 60 + 30:
+            time_slot = "오후"
+        else:
+            time_slot = "저녁 시간대"
+
+        if cat_upper == "RESTAURANT":
+            if prev_spot:
+                return f"{time_slot}에 맞춰 {prev_spot['name']}에서 편하게 이동해 식사를 즐길 수 있는 {name}입니다."
+            return f"{weather_adj} 날 {time_slot}에 든든하게 식사하기 좋은 맛집으로 {name}을(를) 배치했습니다."
+        if cat_upper == "CAFE":
+            indoor_tip = "실내에서 아늑하게" if is_indoor else "여유롭게"
+            return f"{weather_adj} 날씨에 {indoor_tip} 휴식과 디저트를 즐기기 좋은 {name}입니다."
+        if cat_upper == "CULTURE":
+            return f"{weather_adj} 날 {time_slot}에 쾌적하게 전시와 문화를 감상할 수 있는 {name} 코스로 구성했습니다."
+        if cat_upper == "SHOPPING":
+            return f"{time_slot} 동선에 맞춰 가볍게 둘러보며 쇼핑을 즐길 수 있는 {name}입니다."
+        if cat_upper in {"LEISURE", "FESTIVAL"}:
+            return f"'{themes_name}' 취향에 맞춰 {time_slot}에 활기찬 체험을 즐기기 좋은 {name}입니다."
+        if step_idx == 1:
+            return f"{weather_adj} 날씨에 맞춰 여행의 첫 일정으로 가볍게 시작하기 좋은 {name}입니다."
+        return f"{weather_adj} 날 '{themes_name}' 테마와 자연스럽게 어울리는 {time_slot} 추천 명소 {name}입니다."
 
 
 llm_client = LLMClient()
