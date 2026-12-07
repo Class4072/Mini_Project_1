@@ -78,6 +78,7 @@ flowchart TD
 | **TR-003** 여행 이름·메모 수정 | `PUT` | `/api/v1/trips/{tripId}` | 일정 화면의 제목·메모 편집 |
 | **TR-004** 여행 삭제 | `DELETE` | `/api/v1/trips/{tripId}` | 여행 삭제 |
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
+| **E-23 대체 추천** 대체 장소 추천 | `GET` | `/api/v1/schedules/{scheduleId}/alternatives` | 일정 편집 [대체] 화면 맞춤 장소 후보 조회 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
 | **공유 조회** (추가) | `GET` | `/api/v1/shares/{token}` | 공유 링크를 연 사람의 화면 |
 | **PLAN-003** 엑셀 다운로드 | `GET` | `/api/v1/schedules/{scheduleId}/export/excel` | [엑셀 다운로드] |
@@ -194,6 +195,13 @@ flowchart TD
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
+
+#### E-23 대체 추천 `GET /api/v1/schedules/{scheduleId}/alternatives` — 장소 대체 추천
+
+일정 편집 [대체] 화면에서 기존 `MAP-004`(`PlaceSummaryResponse[]`)와 동일한 응답 모양으로 맞춤 대체 장소 목록을 돌려줍니다. BE가 해당 여행의 모든 일차에 이미 포함된 장소(`excludePlaceIds`)를 제외하고 당일 날씨·테마를 담아 `TP_AI`(`POST /api/v1/ai/alternatives`)를 호출하며, AI 호출 실패 시 `MAP-004` 주변 조회(중복 제외)로 자동 폴백합니다.
+
+- 쿼리 파라미터: `placeId`(선택, 대체할 장소 ID — 생략 시 `lat`·`lng` 또는 첫 장소 기준), `lat`·`lng`(선택), `category`(선택, 생략 시 대체 대상 장소의 카테고리), `radiusMeter`(기본 5000, 100~20000), `size`(기본 10, 1~30)
+- 응답 `data`: `PlaceSummaryResponse` 목록 (`placeId`, `name`, `category`, `address`, `latitude`, `longitude`, `isIndoor`, `imageUrl`, `distanceMeters`, `reason`)
 
 #### PLAN-002 `POST /api/v1/schedules/share` — 공유 링크 만들기
 

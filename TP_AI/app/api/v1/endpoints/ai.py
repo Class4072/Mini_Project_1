@@ -10,6 +10,8 @@ from app.schemas.ai import (
     AIScheduleResponse,
     AIRescheduleRequest,
     AIRescheduleResponse,
+    AIAlternativesRequest,
+    AIAlternativesResponse,
 )
 
 router = APIRouter()
@@ -51,6 +53,40 @@ async def generate_schedule(
 
 
 @router.post(
+    "/alternatives",
+    response_model=AIAlternativesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="일정 편집 장소 대체 추천 (이슈 #39)",
+    description=(
+        "일정 편집 [대체] 화면에서 기존 일정 중복을 제외하고, 당일 날씨(우천 시 실내 우선)·"
+        "여행 테마·운영시간·거리를 반영한 대체 장소 후보 목록을 반환합니다."
+    ),
+)
+async def find_alternatives(
+    req: AIAlternativesRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await ai_schedule_service.find_alternatives(db, req)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    except Exception as e:
+        app_logger.exception(f"❌ [대체 장소 추천 시스템 오류] {e}")
+        error_detail = (
+            f"대체 장소 추천 중 시스템 오류가 발생했습니다: {str(e)}"
+            if settings.DEBUG
+            else "대체 장소 추천 처리 중 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=error_detail,
+        )
+
+
+@router.post(
     "/reschedule",
     response_model=AIRescheduleResponse,
     status_code=status.HTTP_200_OK,
@@ -77,6 +113,40 @@ async def reschedule(
             f"대체 일정 재추천 중 시스템 오류가 발생했습니다: {str(e)}"
             if settings.DEBUG
             else "대체 일정 재추천 처리 중 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=error_detail,
+        )
+
+
+@router.post(
+    "/alternatives",
+    response_model=AIAlternativesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="일정 편집 장소 대체 추천 (이슈 #39)",
+    description=(
+        "일정 편집 [대체] 화면에서 기존 일정 중복을 제외하고, 당일 날씨(우천 시 실내 우선)·"
+        "여행 테마·운영시간·거리를 반영한 대체 장소 후보 목록을 반환합니다."
+    ),
+)
+async def find_alternatives(
+    req: AIAlternativesRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await ai_schedule_service.find_alternatives(db, req)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    except Exception as e:
+        app_logger.exception(f"❌ [대체 장소 추천 시스템 오류] {e}")
+        error_detail = (
+            f"대체 장소 추천 중 시스템 오류가 발생했습니다: {str(e)}"
+            if settings.DEBUG
+            else "대체 장소 추천 처리 중 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

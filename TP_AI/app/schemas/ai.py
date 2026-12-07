@@ -277,3 +277,38 @@ class AIRescheduleResponse(BaseModel):
     newCondition: str
     recommendedPlaces: List[AISchedulePlace] = Field(..., description="대체 추천된 실내/안전 장소 목록")
     totalDistanceKm: float = Field(..., description="현재 위치로부터 순회 총 이동 거리")
+
+
+# ==============================================================================
+# 3. 일정 편집 장소 대체 추천 DTO (이슈 #39)
+# ==============================================================================
+
+class AIAlternativesRequest(BaseModel):
+    """일정 편집 [대체] 화면 맞춤 후보 추천 요청 DTO"""
+    latitude: float = Field(..., description="기준 위도")
+    longitude: float = Field(..., description="기준 경도")
+    category: Optional[str] = Field(None, description="필터할 장소 카테고리 (TOUR_SPOT, CULTURE, RESTAURANT, CAFE 등)")
+    weatherCondition: Optional[str] = Field("SUNNY", description="당일 날씨 상태 (SUNNY, CLOUDY, RAIN, SNOW 등)")
+    themes: Optional[List[str]] = Field(default_factory=list, description="여행 테마 코드 배열")
+    excludePlaceIds: List[int] = Field(default_factory=list, description="현재 일정에 이미 포함된 장소 ID 목록 (중복 제외)")
+    radiusMeters: int = Field(5000, ge=100, le=20000, description="탐색 반경 (m)")
+    limit: int = Field(10, ge=1, le=30, description="최대 반환 장소 수")
+
+
+class AIAlternativePlace(BaseModel):
+    """PlaceSummaryResponse 호환 대체 추천 장소 DTO"""
+    placeId: int
+    name: str
+    category: str
+    address: Optional[str] = None
+    latitude: float
+    longitude: float
+    isIndoor: bool
+    imageUrl: Optional[str] = None
+    distanceMeters: int
+    reason: Optional[str] = Field(None, description="대체 추천 사유 (날씨·카테고리·거리 반영)")
+
+
+class AIAlternativesResponse(BaseModel):
+    """일정 편집 장소 대체 추천 응답 DTO"""
+    places: List[AIAlternativePlace] = Field(default_factory=list, description="추천 순으로 정렬된 대체 장소 목록")

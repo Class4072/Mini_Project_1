@@ -9,6 +9,9 @@ from app.schemas.ai import (
     AIRescheduleRequest,
     AIRescheduleResponse,
     AISchedulePlace,
+    AIAlternativesRequest,
+    AIAlternativePlace,
+    AIAlternativesResponse,
     DailyWeatherInput,
 )
 from app.core.logger import app_logger
@@ -357,6 +360,127 @@ class AIScheduleService:
             recommendedPlaces=result_places,
             totalDistanceKm=round(curr_dist_total, 2),
         )
+
+    async def find_alternatives(
+        self,
+        db: AsyncSession,
+        req: AIAlternativesRequest,
+    ) -> AIAlternativesResponse:
+        """일정 편집 [대체] 화면용 맞춤 대체 장소 추천 (중복 제외·날씨/실내·테마·거리 스코어링, 이슈 #39)"""
+        radius_km = req.radiusMeters / 1000.0
+        lat_delta = radius_km / 111.0
+        lon_delta = radius_km / 88.0
+
+        cat_filter = req.category.upper() if req.category else None
+        params: dict = {
+            "min_lat": req.latitude - lat_delta,
+            "max_lat": req.latitude + lat_delta,
+            "min_lon": req.longitude - lon_delta,
+            "max_lon": req.longitude + lon_delta,
+            "exclude_ids": [int(pid) for pid in req.excludePlaceIds],
+        }
+        cat_clause = ""
+        if cat_filter:
+            cat_clause = "AND p.category = :category_filter"
+            params["category_filter"] = cat_filter
+        else:
+            cat_clause = "AND p.category != 'ACCOMMODATION'"
+
+        query = text(f"""
+        SELECT p.id, p.name, p.category, p.address, p.latitude, p.longitude,
+               p.is_indoor, p.image_url, d.open_time, d.close_time
+        FROM tour_places p
+        LEFT JOIN tour_place_details d ON d.place_id = p.id
+        WHERE p.is_deleted = FALSE
+          AND p.latitude BETWEEN :min_lat AND :max_lat
+          AND p.longitude BETWEEN :min_lon AND :max_lon
+          {cat_clause}
+          AND NOT (p.id = ANY(CAST(:exclude_ids AS bigint[])))
+        LIMIT 300;
+        """)
+        res = await db.execute(query, params)
+        rows = res.mappings().all()
+
+        cond_upper = (req.weatherCondition or "SUNNY").upper()
+        is_bad_weather = any(k in cond_upper for k in ("RAIN", "SNOW", "TYPHOON", "비", "눈"))
+        weather_ko = {
+            "SUNNY": "맑은",
+            "CLEAR": "맑은",
+            "CLOUDY": "흐린",
+            "OVERCAST": "흐린",
+            "RAIN": "비 오는",
+            "SHOWER": "소나기가 내리는",
+            "SNOW": "눈 오는",
+            "TYPHOON": "강풍이 부는",
+        }.get(cond_upper, "오늘")
+
+        theme_cat_map = {
+            "FOOD": "RESTAURANT",
+            "CAFE": "CAFE",
+            "NATURE": "TOUR_SPOT",
+            "HEALING": "TOUR_SPOT",
+            "HISTORY_CULTURE": "CULTURE",
+            "ACTIVITY": "LEISURE",
+            "SHOPPING": "SHOPPING",
+            "FESTIVAL": "FESTIVAL",
+        }
+        preferred_cats = {theme_cat_map[t.upper()] for t in (req.themes or []) if t.upper() in theme_cat_map}
+
+        scored = []
+        for r in rows:
+            lat = float(r["latitude"])
+            lon = float(r["longitude"])
+            dist_km = route_planner.calculate_distance_km(req.latitude, req.longitude, lat, lon)
+            dist_m = int(round(dist_km * 1000))
+            if dist_m > req.radiusMeters:
+                continue
+
+            is_indoor = bool(r["is_indoor"]) or r["category"] == "CAFE"
+            score = max(0.0, 2.0 * (1.0 - (dist_m / max(1, req.radiusMeters))))
+            if is_bad_weather and is_indoor:
+                score += 3.0
+            elif not is_bad_weather and not is_indoor:
+                score += 0.5
+            if r["category"] in preferred_cats:
+                score += 1.5
+            if r["open_time"] is not None and r["close_time"] is not None:
+                score += 0.3
+
+            scored.append((score, dist_m, r, is_indoor))
+
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        top_items = scored[: req.limit]
+
+        places = []
+        for _, dist_m, r, is_indoor in top_items:
+            dist_str = f"{dist_m}m" if dist_m < 1000 else f"{dist_m / 1000:.1f}km"
+            if is_bad_weather and is_indoor:
+                reason = f"{weather_ko} 날씨에 부담 없이 들르기 좋은 실내 대체 장소입니다 (거리 약 {dist_str})."
+            elif r["category"] in preferred_cats:
+                reason = f"선택한 여행 테마와 잘 어울리며 기존 위치에서 가까운 대체 장소입니다 (거리 약 {dist_str})."
+            else:
+                reason = f"{weather_ko} 날 기존 동선에서 크게 벗어나지 않는 추천 대체 장소입니다 (거리 약 {dist_str})."
+
+            places.append(
+                AIAlternativePlace(
+                    placeId=int(r["id"]),
+                    name=r["name"],
+                    category=r["category"],
+                    address=r["address"],
+                    latitude=float(r["latitude"]),
+                    longitude=float(r["longitude"]),
+                    isIndoor=is_indoor,
+                    imageUrl=r["image_url"],
+                    distanceMeters=dist_m,
+                    reason=reason,
+                )
+            )
+
+        app_logger.info(
+            f"🔄 [대체 장소 추천 완료] pos=({req.latitude}, {req.longitude}), cat={req.category}, "
+            f"weather={req.weatherCondition}, excluded={len(req.excludePlaceIds)}, returned={len(places)}"
+        )
+        return AIAlternativesResponse(places=places)
 
 
 ai_schedule_service = AIScheduleService()

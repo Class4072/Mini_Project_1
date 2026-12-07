@@ -47,6 +47,7 @@ flowchart TD
 |:---:|---|---|---|
 | `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (`tour_db` 조회 ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
 | `POST` | `/api/v1/ai/reschedule` | 기상 악화(우천/폭설) 대응 실시간 대체 일정 재추천 | `AIRescheduleResponse` |
+| `POST` | `/api/v1/ai/alternatives` | 일정 편집 [대체] 화면용 맞춤 대체 장소 추천 (중복 제외·날씨·테마·거리) | `AIAlternativesResponse` |
 | `POST` | `/api/v1/travel/recommend` | *(Deprecated — `aidb` 레거시, 제거 예정)* 기존 추천 API | `TravelRecommendResponse` |
 | `GET` | `/health` | 서버 상태, DB 연결, 임베딩 모델 및 LLM 제공자 진단 | `dict` |
 
@@ -376,6 +377,46 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
       "distanceFromPrevKm": 4.80,
       "estimatedTravelMinutes": 18,
       "reason": "갑작스러운 RAIN 날씨에 안전하고 쾌적하게 머무를 수 있는 실내 명소로 선정되었습니다."
+    }
+  ]
+}
+```
+
+---
+
+## 7. 일정 편집 장소 대체 추천 (`alternatives`) 명세 (이슈 #39)
+
+### 7.1. 엔드포인트: `POST /api/v1/ai/alternatives`
+일정 편집 [대체] 화면에서 기존 일정에 이미 포함된 장소(`excludePlaceIds`)를 제외하고, 당일 날씨(우천/눈 시 `is_indoor=true` 가중치)·여행 테마·운영시간·거리를 반영한 상위 대체 장소 후보를 반환합니다. LLM을 호출하지 않고 DB 스코어링으로 빠르게 응답합니다.
+
+### 7.2. 요청/응답 JSON (`AIAlternativesRequest` / `AIAlternativesResponse`)
+```json
+// Request
+{
+  "latitude": 35.1587,
+  "longitude": 129.1604,
+  "category": "CULTURE",
+  "weatherCondition": "RAIN",
+  "themes": ["HISTORY_CULTURE", "CAFE"],
+  "excludePlaceIds": [1024, 2048],
+  "radiusMeters": 5000,
+  "limit": 10
+}
+
+// Response (`PlaceSummaryResponse` 호환)
+{
+  "places": [
+    {
+      "placeId": 3011,
+      "name": "부산시립미술관",
+      "category": "CULTURE",
+      "address": "부산광역시 해운대구 APEC로 58",
+      "latitude": 35.1664,
+      "longitude": 129.1365,
+      "isIndoor": true,
+      "imageUrl": null,
+      "distanceMeters": 2340,
+      "reason": "비 오는 날씨에 부담 없이 들르기 좋은 실내 대체 장소입니다 (거리 약 2.3km)."
     }
   ]
 }
