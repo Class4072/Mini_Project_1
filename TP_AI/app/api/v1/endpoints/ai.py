@@ -4,12 +4,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.logger import app_logger
 from app.api.deps import get_db
+from app.core.route_planner import route_planner
 from app.services.ai_schedule_service import ai_schedule_service
 from app.schemas.ai import (
     AIScheduleRequest,
     AIScheduleResponse,
     AIRescheduleRequest,
     AIRescheduleResponse,
+    AIOptimizeRequest,
+    AIOptimizeResponse,
+    AIOptimizePlaceOutput,
 )
 
 router = APIRouter()
@@ -51,6 +55,39 @@ async def generate_schedule(
 
 
 @router.post(
+    "/optimize",
+    response_model=AIOptimizeResponse,
+    status_code=status.HTTP_200_OK,
+    summary="하루 일정 동선 최적화 (이슈 #42)",
+    description=(
+        "하루 방문 장소 목록을 받아 이동 시간과 거리가 가장 짧은 순서를 제안합니다. "
+        "저장하지 않고 최적화 전후 이동 시간·거리 및 한 문장 제안(suggestion)을 반환합니다."
+    ),
+)
+async def optimize_day_schedule(req: AIOptimizeRequest):
+    result = route_planner.optimize_day_route(
+        places=req.places,
+        transport=req.transport,
+        pin_first=req.pinFirst,
+    )
+    return AIOptimizeResponse(
+        places=[
+            AIOptimizePlaceOutput(
+                step=idx,
+                placeId=p.placeId,
+                placeName=p.placeName,
+            )
+            for idx, p in enumerate(result["places"], start=1)
+        ],
+        beforeTotalMoveMinutes=result["before_min"],
+        beforeTotalDistanceMeters=result["before_m"],
+        afterTotalMoveMinutes=result["after_min"],
+        afterTotalDistanceMeters=result["after_m"],
+        suggestion=result["suggestion"],
+    )
+
+
+@router.post(
     "/reschedule",
     response_model=AIRescheduleResponse,
     status_code=status.HTTP_200_OK,
@@ -82,4 +119,37 @@ async def reschedule(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=error_detail,
         )
+
+
+@router.post(
+    "/optimize",
+    response_model=AIOptimizeResponse,
+    status_code=status.HTTP_200_OK,
+    summary="하루 일정 동선 최적화 (이슈 #42)",
+    description=(
+        "하루 방문 장소 목록을 받아 이동 시간과 거리가 가장 짧은 순서를 제안합니다. "
+        "저장하지 않고 최적화 전후 이동 시간·거리 및 한 문장 제안(suggestion)을 반환합니다."
+    ),
+)
+async def optimize_day_schedule(req: AIOptimizeRequest):
+    result = route_planner.optimize_day_route(
+        places=req.places,
+        transport=req.transport,
+        pin_first=req.pinFirst,
+    )
+    return AIOptimizeResponse(
+        places=[
+            AIOptimizePlaceOutput(
+                step=idx,
+                placeId=p.placeId,
+                placeName=p.placeName,
+            )
+            for idx, p in enumerate(result["places"], start=1)
+        ],
+        beforeTotalMoveMinutes=result["before_min"],
+        beforeTotalDistanceMeters=result["before_m"],
+        afterTotalMoveMinutes=result["after_min"],
+        afterTotalDistanceMeters=result["after_m"],
+        suggestion=result["suggestion"],
+    )
 

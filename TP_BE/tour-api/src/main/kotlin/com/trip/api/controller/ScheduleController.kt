@@ -1,6 +1,8 @@
 package com.trip.api.controller
 
 import com.trip.api.common.ApiResponse
+import com.trip.api.dto.ScheduleOptimizeRequest
+import com.trip.api.dto.ScheduleOptimizeResponse
 import com.trip.api.dto.ScheduleResponse
 import com.trip.api.dto.ScheduleSaveRequest
 import com.trip.api.dto.ShareCreateRequest
@@ -33,6 +35,14 @@ class ScheduleController(
     @PostMapping
     fun saveSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
         ApiResponse.success(scheduleService.saveSchedule(request), "일정이 저장되었습니다.")
+
+    /** 하루 일정 동선 최적화 제안 (저장하지 않음, 이슈 #42) */
+    @PostMapping("/{id}/optimize")
+    suspend fun optimizeSchedule(
+        @PathVariable id: Long,
+        @Valid @RequestBody(required = false) request: ScheduleOptimizeRequest? = null,
+    ): ApiResponse<ScheduleOptimizeResponse> =
+        ApiResponse.success(scheduleService.optimizeSchedule(id, request ?: ScheduleOptimizeRequest()))
 
     /** PLAN-002 읽기 전용 공유 URL 생성 */
     @PostMapping("/share")

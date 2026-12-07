@@ -3,6 +3,7 @@ package com.trip.api.controller
 import com.lowagie.text.pdf.PdfReader
 import com.lowagie.text.pdf.parser.PdfTextExtractor
 import com.trip.api.support.AiDay
+import com.trip.api.support.AiServerStub
 import com.trip.api.support.AiStop
 import com.trip.api.support.IntegrationTestSupport
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
@@ -243,5 +244,55 @@ class ScheduleApiTest : IntegrationTestSupport() {
         val text = (1..reader.numberOfPages).joinToString("\n") { PdfTextExtractor(reader).getTextFromPage(it) }
         assertThat(text).contains("부산 아쿠아리움", "해운대 해수욕장", "1일차")
         reader.close()
+    }
+
+    @Test
+    fun `하루 동선 최적화는 저장하지 않고 AI 제안 순서와 비교 수치를 돌려준다`() {
+        val aiOptimizeResponse =
+            """
+            {
+              "places": [
+                {"step": 1, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
+                {"step": 2, "placeId": $cafe, "placeName": "달맞이길 카페"},
+                {"step": 3, "placeId": $restaurant, "placeName": "해운대 대구탕"}
+              ],
+              "beforeTotalMoveMinutes": 45,
+              "beforeTotalDistanceMeters": 12000,
+              "afterTotalMoveMinutes": 17,
+              "afterTotalDistanceMeters": 4200,
+              "suggestion": "달맞이길 카페은(는) 부산 아쿠아리움 바로 다음 순서가 28분 더 짧아요"
+            }
+            """.trimIndent()
+        AiServerStub.respondJson(aiOptimizeResponse)
+
+        val request =
+            mapOf(
+                "pinFirst" to true,
+                "places" to
+                    listOf(
+                        mapOf("placeId" to aquarium, "fixed" to false),
+                        mapOf("placeId" to restaurant, "fixed" to false),
+                        mapOf("placeId" to cafe, "fixed" to false),
+                    ),
+            )
+
+        perform(post("/api/v1/schedules/$day1ScheduleId/optimize").jsonBody(request))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.scheduleId").value(day1ScheduleId))
+            .andExpect(jsonPath("$.data.places.length()").value(3))
+            .andExpect(jsonPath("$.data.places[1].placeId").value(cafe))
+            .andExpect(jsonPath("$.data.beforeTotalMoveMinutes").value(45))
+            .andExpect(jsonPath("$.data.afterTotalMoveMinutes").value(17))
+            .andExpect(
+                jsonPath("$.data.suggestion")
+                    .value("달맞이길 카페은(는) 부산 아쿠아리움 바로 다음 순서가 28분 더 짧아요"),
+            )
+
+        val recorded = AiServerStub.takeRequest()
+        assertThat(recorded.path).isEqualTo("/api/v1/ai/optimize")
+
+        // DB에는 저장되지 않아 기존 2개 장소가 그대로 유지돼야 한다
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places.length()").value(2))
     }
 }
