@@ -1,0 +1,72 @@
+package com.trip.api.service
+
+import com.trip.api.client.AiRewriteReasonsRequest
+import com.trip.api.client.AiServiceClient
+import com.trip.core.domain.schedule.ScheduleRepository
+import kotlinx.coroutines.runBlocking
+import org.slf4j.LoggerFactory
+import org.springframework.scheduling.annotation.Async
+import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+
+/**
+ * PLAN-001 편집 저장 후 비동기로 AI 동선 설명(routeDescription)과 추천 이유(reason)를 다시 채운다 (이슈 #46).
+ * 저장 응답은 지연시키지 않으며, AI 호출 중 일정이 다시 편집되면 늦게 끝난 결과는 버린다.
+ */
+@Service
+class ScheduleDescriptionRefreshService(
+    private val aiServiceClient: AiServiceClient,
+    private val scheduleRepository: ScheduleRepository,
+    transactionManager: PlatformTransactionManager,
+) {
+    private val txTemplate = TransactionTemplate(transactionManager)
+
+    @Async
+    fun refreshAfterEdit(
+        scheduleId: Long,
+        expectedOrder: List<Long>,
+        preserveReasonSteps: Set<Int>,
+        aiRequest: AiRewriteReasonsRequest,
+    ) {
+        val response =
+            try {
+                runBlocking { aiServiceClient.rewriteReasons(aiRequest) }
+            } catch (e: Exception) {
+                log.warn(
+                    "편집 후 AI 동선 설명·추천 이유 재생성 실패 (일정 저장은 유지됨) | scheduleId={}, error={}",
+                    scheduleId,
+                    e.message,
+                )
+                return
+            }
+
+        val dayResult = response.dailySchedules.firstOrNull() ?: return
+        val reasonByStep = dayResult.places.associate { it.step to it.reason?.trim()?.ifBlank { null } }
+
+        txTemplate.executeWithoutResult {
+            val schedule = scheduleRepository.findActiveById(scheduleId) ?: return@executeWithoutResult
+            val currentOrder = schedule.places.map { it.place.id }
+            if (currentOrder != expectedOrder) {
+                log.info("비동기 AI 문구 갱신 건너뜀 (일정이 다시 편집됨) | scheduleId={}", scheduleId)
+                return@executeWithoutResult
+            }
+
+            val newDesc = dayResult.routeDescription?.trim()?.ifBlank { null }
+            if (newDesc != null) {
+                schedule.updateRouteDescription(newDesc)
+            }
+
+            schedule.places.forEach { sp ->
+                if (sp.visitOrder !in preserveReasonSteps) {
+                    reasonByStep[sp.visitOrder]?.let { sp.updateReason(it) }
+                }
+            }
+            log.info("편집 후 AI 동선 설명·추천 이유 비동기 갱신 완료 | scheduleId={}", scheduleId)
+        }
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(ScheduleDescriptionRefreshService::class.java)
+    }
+}

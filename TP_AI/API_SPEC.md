@@ -47,6 +47,7 @@ flowchart TD
 |:---:|---|---|---|
 | `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (`tour_db` 조회 ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
 | `POST` | `/api/v1/ai/reschedule` | 기상 악화(우천/폭설) 대응 실시간 대체 일정 재추천 | `AIRescheduleResponse` |
+| `POST` | `/api/v1/ai/reasons` | 편집 저장 후·조건 변경 시 순서 유지 + 동선 설명·추천 이유 재생성 | `AIRewriteReasonsResponse` |
 | `POST` | `/api/v1/travel/recommend` | *(Deprecated — `aidb` 레거시, 제거 예정)* 기존 추천 API | `TravelRecommendResponse` |
 | `GET` | `/health` | 서버 상태, DB 연결, 임베딩 모델 및 LLM 제공자 진단 | `dict` |
 
@@ -376,6 +377,49 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
       "distanceFromPrevKm": 4.80,
       "estimatedTravelMinutes": 18,
       "reason": "갑작스러운 RAIN 날씨에 안전하고 쾌적하게 머무를 수 있는 실내 명소로 선정되었습니다."
+    }
+  ]
+}
+```
+
+---
+
+## 7. 편집 저장 후·조건 변경 시 동선 설명·추천 이유 재생성 (`reasons`) 명세 (이슈 #43, #46)
+
+### 7.1. 엔드포인트: `POST /api/v1/ai/reasons`
+`PLAN-001` 편집 저장 후 장소·순서가 바뀌었거나, 여행 정보(인원·동행·이동수단)가 변경됐을 때 기존 방문 장소와 순서는 유지한 채 일자별 `routeDescription`과 장소별 `reason`만 새로 생성합니다.
+
+### 7.2. 요청/응답 JSON (`AIRewriteReasonsRequest` / `AIRewriteReasonsResponse`)
+```json
+// Request
+{
+  "companionType": "FRIENDS",
+  "travelerCount": 3,
+  "transport": "PUBLIC_TRANSIT",
+  "themes": ["FOOD", "NATURE"],
+  "dailySchedules": [
+    {
+      "day": 1,
+      "date": "2026-12-05",
+      "weatherCondition": "RAIN",
+      "places": [
+        { "step": 1, "placeId": 1024, "placeName": "부산 아쿠아리움", "category": "CULTURE", "startTime": "10:00", "endTime": "12:00" },
+        { "step": 2, "placeId": 2048, "placeName": "해운대 기와집 대구탕", "category": "RESTAURANT", "startTime": "12:15", "endTime": "13:30" }
+      ]
+    }
+  ]
+}
+
+// Response
+{
+  "dailySchedules": [
+    {
+      "day": 1,
+      "routeDescription": "비 오는 날 부산 아쿠아리움에서 실내 관람을 마친 뒤 인근 대구탕 맛집으로 이어지는 동선입니다.",
+      "places": [
+        { "step": 1, "placeId": 1024, "reason": "비 오는 날씨에 10:00 일정으로 가볍게 시작하기 좋은 부산 아쿠아리움입니다." },
+        { "step": 2, "placeId": 2048, "reason": "12:15 일정에 맞춰 부산 아쿠아리움에서 대중교통으로 이어서 식사하기 좋은 코스입니다." }
+      ]
     }
   ]
 }

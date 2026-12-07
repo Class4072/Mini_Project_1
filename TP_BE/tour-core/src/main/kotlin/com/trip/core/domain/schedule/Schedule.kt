@@ -75,4 +75,8 @@ class Schedule(
     fun clearRouteDescription() {
         routeDescription = null
     }
+
+    fun updateRouteDescription(description: String?) {
+        routeDescription = description
+    }
 }

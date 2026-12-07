@@ -61,3 +61,42 @@ data class AiSchedulePlace(
     val endTime: String? = null,
     val reason: String? = null,
 )
+
+/** 편집 저장 후 동선 설명·추천 이유 재생성 요청/응답 (TP_AI POST /api/v1/ai/reasons, 이슈 #43, #46) */
+data class AiRewriteReasonsRequest(
+    val companionType: String,
+    val travelerCount: Int,
+    val transport: String,
+    val themes: List<String> = emptyList(),
+    val dailySchedules: List<AiRewriteDayInput>,
+)
+
+data class AiRewriteDayInput(
+    val day: Int,
+    val date: String? = null,
+    val weatherCondition: String? = "SUNNY",
+    val places: List<AiRewritePlaceInput>,
+)
+
+data class AiRewritePlaceInput(
+    val step: Int,
+    val placeId: Long,
+    val placeName: String,
+    val category: String? = null,
+    val startTime: String? = null,
+    val endTime: String? = null,
+    val existingReason: String? = null,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiRewriteReasonsResponse(val dailySchedules: List<AiRewriteDayOutput> = emptyList())
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiRewriteDayOutput(
+    val day: Int,
+    val routeDescription: String? = null,
+    val places: List<AiRewritePlaceOutput> = emptyList(),
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiRewritePlaceOutput(val step: Int, val placeId: Long, val reason: String? = null)

@@ -191,7 +191,7 @@ flowchart TD
 - `placeId`: 장소 ID. TR-002 응답이나 MAP-001·004·005 응답의 `placeId`
 - `startTime`·`endTime`·`reason`·`memo`는 생략할 수 있고, 하루 최대 20곳입니다. 빈 배열을 보내면 그날 일정을 비웁니다.
 - `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
-- 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
+- 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 즉시 `null`이 되며, 저장 트랜잭션 커밋 이후 **비동기로 AI(`/api/v1/ai/reasons`)를 호출해 `routeDescription`과 변경된 장소의 `reason`을 다시 채웁니다** (이슈 #46). 사용자가 직접 수정한 `reason`과 위치가 그대로인 장소의 기존 `reason`은 유지하며, AI 응답 전 재편집이 발생하면 이전 결과는 버립니다. 시간·추천 이유·메모만 바꾸면 기존 `routeDescription`을 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
 
