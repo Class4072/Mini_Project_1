@@ -48,6 +48,8 @@ flowchart TD
 | `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (`tour_db` 조회 ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
 | `POST` | `/api/v1/ai/reschedule` | 기상 악화(우천/폭설) 대응 실시간 대체 일정 재추천 | `AIRescheduleResponse` |
 | `POST` | `/api/v1/ai/reasons` | 편집 저장 후·조건 변경 시 순서 유지 + 동선 설명·추천 이유 재생성 | `AIRewriteReasonsResponse` |
+| `POST` | `/api/v1/ai/optimize` | 하루 방문 장소 목록 최단 동선 정렬 및 한 문장 제안 생성 (저장 안 함) | `AIOptimizeResponse` |
+| `POST` | `/api/v1/ai/alternatives` | 일정 편집 [대체] 화면용 맞춤 대체 장소 추천 (중복 제외·날씨·테마·거리) | `AIAlternativesResponse` |
 | `POST` | `/api/v1/travel/recommend` | *(Deprecated — `aidb` 레거시, 제거 예정)* 기존 추천 API | `TravelRecommendResponse` |
 | `GET` | `/health` | 서버 상태, DB 연결, 임베딩 모델 및 LLM 제공자 진단 | `dict` |
 
@@ -166,7 +168,8 @@ flowchart TD
 1. 반드시 전달받은 후보 장소 목록(Candidate Places) 내에서만 선택하십시오. (환각 금지)
 2. 날씨가 우천(RAIN)일 경우 반드시 실내 장소 및 비 풍경이 좋은 장소 위주로 배치하고, 추천 사유에 날씨 팁을 명시하십시오.
 3. 점심 시간(12:00~13:30)과 저녁 시간(18:00~19:30)에는 반드시 음식점이 배치되어야 하며, 식사 직후에는 멀리 이동하지 않고 인근의 [카페/디저트] 또는 [산책/전시 등 컨텐츠]가 순서대로 자연스럽게 이어지도록 설계하십시오.
-4. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.
+4. 각 일차(dailySchedules[])의 routeDescription에는 당일 날씨와 방문 순서의 이유를 담은 1~2문장의 자연스러운 한국어 동선 설명을 반드시 작성하십시오.
+5. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.
 
 [JSON 스키마 규격]
 {
@@ -177,6 +180,7 @@ flowchart TD
       "day": 1,
       "date": "2026-10-25",
       "weatherCondition": "RAIN",
+      "routeDescription": "비 예보에 맞춰 오전엔 실내 전시를 둘러보고, 점심 이후 인접 카페로 이동해 되돌아가는 구간 없이 일정을 마무리해요.",
       "places": [
         {
           "step": 1,
@@ -254,6 +258,7 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
       "day": 1,
       "date": "2026-11-01",
       "weatherCondition": "SUNNY",
+      "routeDescription": "맑은 날씨에 맞춰 부산역 인접 초량 이바구길 산책부터 시작해 점심과 근대건축 카페까지 도보·대중교통으로 되돌아가는 구간 없이 이어집니다.",
       "totalDayDistanceKm": 8.4,
       "totalDayTravelMinutes": 35,
       "places": [
@@ -387,16 +392,17 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
 ## 7. 편집 저장 후·조건 변경 시 동선 설명·추천 이유 재생성 (`reasons`) 명세 (이슈 #43, #46)
 
 ### 7.1. 엔드포인트: `POST /api/v1/ai/reasons`
-`PLAN-001` 편집 저장 후 장소·순서가 바뀌었거나, 여행 정보(인원·동행·이동수단)가 변경됐을 때 기존 방문 장소와 순서는 유지한 채 일자별 `routeDescription`과 장소별 `reason`만 새로 생성합니다.
+`PLAN-001` 편집 저장 후 장소·순서가 바뀌었거나, 여행 정보(**인원(`travelerCount`, `adultCount`, `childCount`)·동행(`companionType`)·이동수단(`transport`)**)가 변경됐을 때 기존 방문 장소와 순서는 유지한 채 일자별 `routeDescription`과 장소별 `reason`만 새로 생성합니다.
 
-### 7.2. 요청/응답 JSON (`AIRewriteReasonsRequest` / `AIRewriteReasonsResponse`)
+### 7.2. 요청 JSON (`AIRewriteReasonsRequest`)
 ```json
-// Request
 {
-  "companionType": "FRIENDS",
-  "travelerCount": 3,
-  "transport": "PUBLIC_TRANSIT",
-  "themes": ["FOOD", "NATURE"],
+  "companionType": "FAMILY_WITH_KIDS",
+  "travelerCount": 4,
+  "adultCount": 2,
+  "childCount": 2,
+  "transport": "CAR",
+  "themes": ["NATURE", "FOOD"],
   "dailySchedules": [
     {
       "day": 1,
@@ -409,19 +415,100 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
     }
   ]
 }
+```
 
-// Response
+### 7.3. 응답 JSON (`AIRewriteReasonsResponse`)
+```json
 {
   "dailySchedules": [
     {
       "day": 1,
-      "routeDescription": "비 오는 날 부산 아쿠아리움에서 실내 관람을 마친 뒤 인근 대구탕 맛집으로 이어지는 동선입니다.",
+      "routeDescription": "자가용 이동으로 아이들과 편하게 둘러볼 수 있도록 아쿠아리움부터 인접 식당 순으로 이어집니다.",
       "places": [
-        { "step": 1, "placeId": 1024, "reason": "비 오는 날씨에 10:00 일정으로 가볍게 시작하기 좋은 부산 아쿠아리움입니다." },
-        { "step": 2, "placeId": 2048, "reason": "12:15 일정에 맞춰 부산 아쿠아리움에서 대중교통으로 이어서 식사하기 좋은 코스입니다." }
+        { "step": 1, "placeId": 1024, "reason": "주차가 편리해 아이 동반 자차 여행 첫 코스로 방문하기 좋습니다." },
+        { "step": 2, "placeId": 2048, "reason": "아쿠아리움과 가까워 아이와 함께 부담 없이 식사하기 좋은 한식당입니다." }
       ]
     }
   ]
 }
 ```
 
+---
+
+## 8. 하루 동선 최적화 (`optimize`) 명세 (이슈 #42)
+
+### 8.1. 엔드포인트: `POST /api/v1/ai/optimize`
+이미 만들어진 하루 일정(또는 편집 중인 장소 목록)의 이동 시간·거리가 가장 짧아지도록 순서를 다시 정렬합니다. DB에 저장하지 않고 정렬 결과와 전후 비교, 한 문장 제안(`suggestion`)을 반환합니다.
+
+### 8.2. 고정 장소 처리 규칙
+1. **`pinFirst` (기본 `true`)**: 첫 번째 장소(인덱스 0, 출발 거점/첫 방문지)의 위치를 고정합니다. `pinFirst: false`면 첫 장소도 함께 최적화 대상에 포함됩니다.
+2. **`places[].fixed` (기본 `false`)**: 개별 장소에 `fixed: true`가 지정되면 해당 장소는 요청된 순서 인덱스에 고정하고, 나머지 자유 슬롯만 Nearest Neighbor + 2-opt로 최적화합니다.
+3. 이미 최적이거나 2곳 이하인 경우 원래 순서를 유지하고 `suggestion`은 `null`을 반환합니다.
+
+### 8.3. 요청/응답 JSON (`AIOptimizeRequest` / `AIOptimizeResponse`)
+```json
+// Request
+{
+  "transport": "PUBLIC_TRANSIT",
+  "pinFirst": true,
+  "places": [
+    { "placeId": 1, "placeName": "광치기해변", "latitude": 33.4581, "longitude": 126.9242, "fixed": false },
+    { "placeId": 2, "placeName": "만장굴", "latitude": 33.5284, "longitude": 126.7715, "fixed": false },
+    { "placeId": 3, "placeName": "섭지코지", "latitude": 33.4241, "longitude": 126.9296, "fixed": false }
+  ]
+}
+
+// Response
+{
+  "places": [
+    { "step": 1, "placeId": 1, "placeName": "광치기해변" },
+    { "step": 2, "placeId": 3, "placeName": "섭지코지" },
+    { "step": 3, "placeId": 2, "placeName": "만장굴" }
+  ],
+  "beforeTotalMoveMinutes": 62,
+  "beforeTotalDistanceMeters": 29100,
+  "afterTotalMoveMinutes": 34,
+  "afterTotalDistanceMeters": 16800,
+  "suggestion": "섭지코지은(는) 광치기해변 바로 다음 순서가 28분 더 짧아요"
+}
+```
+
+---
+
+## 9. 일정 편집 장소 대체 추천 (`alternatives`) 명세 (이슈 #39)
+
+### 9.1. 엔드포인트: `POST /api/v1/ai/alternatives`
+일정 편집 [대체] 화면에서 기존 일정에 이미 포함된 장소(`excludePlaceIds`)를 제외하고, 당일 날씨(우천/눈 시 `is_indoor=true` 가중치)·여행 테마·운영시간·거리를 반영한 상위 대체 장소 후보를 반환합니다. LLM을 호출하지 않고 DB 스코어링으로 빠르게 응답합니다.
+
+### 9.2. 요청/응답 JSON (`AIAlternativesRequest` / `AIAlternativesResponse`)
+```json
+// Request
+{
+  "latitude": 35.1587,
+  "longitude": 129.1604,
+  "category": "CULTURE",
+  "weatherCondition": "RAIN",
+  "themes": ["HISTORY_CULTURE", "CAFE"],
+  "excludePlaceIds": [1024, 2048],
+  "radiusMeters": 5000,
+  "limit": 10
+}
+
+// Response (`PlaceSummaryResponse` 호환)
+{
+  "places": [
+    {
+      "placeId": 3011,
+      "name": "부산시립미술관",
+      "category": "CULTURE",
+      "address": "부산광역시 해운대구 APEC로 58",
+      "latitude": 35.1664,
+      "longitude": 129.1365,
+      "isIndoor": true,
+      "imageUrl": null,
+      "distanceMeters": 2340,
+      "reason": "비 오는 날씨에 부담 없이 들르기 좋은 실내 대체 장소입니다 (거리 약 2.3km)."
+    }
+  ]
+}
+```

@@ -33,6 +33,7 @@ data class PlaceSummaryResponse(
     val isIndoor: Boolean,
     val imageUrl: String?,
     val distanceMeters: Int? = null,
+    val reason: String? = null,
 ) {
     companion object {
         fun of(place: TourPlace, distanceMeters: Int? = null): PlaceSummaryResponse = PlaceSummaryResponse(

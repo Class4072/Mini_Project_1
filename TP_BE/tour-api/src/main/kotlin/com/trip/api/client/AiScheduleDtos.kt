@@ -62,6 +62,63 @@ data class AiSchedulePlace(
     val reason: String? = null,
 )
 
+/** 하루 동선 최적화 요청 (TP_AI POST /api/v1/ai/optimize, 이슈 #42) */
+data class AiOptimizeRequest(
+    val transport: String,
+    val pinFirst: Boolean = true,
+    val places: List<AiOptimizePlaceInput>,
+)
+
+data class AiOptimizePlaceInput(
+    val placeId: Long,
+    val placeName: String,
+    val latitude: Double,
+    val longitude: Double,
+    val fixed: Boolean = false,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiOptimizeResponse(
+    val places: List<AiOptimizePlaceOutput> = emptyList(),
+    val beforeTotalMoveMinutes: Int = 0,
+    val beforeTotalDistanceMeters: Int = 0,
+    val afterTotalMoveMinutes: Int = 0,
+    val afterTotalDistanceMeters: Int = 0,
+    val suggestion: String? = null,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiOptimizePlaceOutput(val step: Int, val placeId: Long, val placeName: String)
+
+/** 일정 편집 장소 대체 추천 요청/응답 (TP_AI POST /api/v1/ai/alternatives, 이슈 #39) */
+data class AiAlternativesRequest(
+    val latitude: Double,
+    val longitude: Double,
+    val category: String? = null,
+    val weatherCondition: String? = "SUNNY",
+    val themes: List<String> = emptyList(),
+    val excludePlaceIds: List<Long> = emptyList(),
+    val radiusMeters: Int = 5000,
+    val limit: Int = 10,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiAlternativePlaceResponse(
+    val placeId: Long,
+    val name: String,
+    val category: String,
+    val address: String? = null,
+    val latitude: Double,
+    val longitude: Double,
+    val isIndoor: Boolean = false,
+    val imageUrl: String? = null,
+    val distanceMeters: Int,
+    val reason: String? = null,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiAlternativesResponse(val places: List<AiAlternativePlaceResponse> = emptyList())
+
 /** 편집 저장 후 동선 설명·추천 이유 재생성 요청/응답 (TP_AI POST /api/v1/ai/reasons, 이슈 #43, #46) */
 data class AiRewriteReasonsRequest(
     val companionType: String,

@@ -1,0 +1,77 @@
+# 일정 편집 미리보기 · 동선 최적화 · AI 문구 규칙
+
+- 작성: 조재오 (2026-12-07)
+- 관련 이슈: #30, #31, #41, #42, #43
+- 관련 PR: #50, #51, #52, #53
+
+이 문서는 일정 편집 화면에서 **동선 최적화(#42) → 편집 미리보기(#41) → 저장(PLAN-001)** 및 **여행 정보 편집(#43)** 시 FE·BE·AI 사이에 적용되는 세부 규칙을 정리합니다.
+
+---
+
+## 1. 전체 편집 흐름 (이슈 #41, #42)
+
+```text
+[편집 화면 카드 드래그 / 추가 / 삭제]
+   ├─ (선택) [동선 최적화 다시 하기] → POST /api/v1/schedules/{scheduleId}/optimize (저장 안 함)
+   │                                → BE → AI POST /api/v1/ai/optimize
+   │                                → 제안 순서(places[]) + suggestion 반영
+   ▼
+[미리보기 계산] → POST /api/v1/schedules/preview (저장 안 함)
+   │            → 구간 이동 정보(moveToNext) + 방문 시각(startTime/endTime) 재계산
+   ▼
+[사용자 저장]   → POST /api/v1/schedules (PLAN-001) → DB 반영
+```
+
+---
+
+## 2. 일정 편집 미리보기 규칙 (이슈 #41)
+
+- **엔드포인트**: `POST /api/v1/schedules/preview` (`PLAN-001`과 동일한 요청 본문 `scheduleId`, `places[]`, DB 저장 없음)
+
+### 2.1 방문 시각(`startTime` / `endTime`) 재계산 규칙
+1. **첫 번째 장소 시작 시각 (`places[0].startTime`)**:
+   - 요청의 `places[0].startTime`이 있으면 그 값을 유지합니다.
+   - 없으면 기존 DB 일정의 첫 장소 `startTime`을 유지하고, 기존 일정도 비어 있으면 기본 `10:00`을 사용합니다.
+2. **장소별 체류 시간 (`stayTimeMinutes`)**:
+   - 요청 항목에 `startTime`과 `endTime`이 모두 있으면 그 차이(`endTime - startTime`)를 사용합니다.
+   - 없으면 기존 DB 일정에 있던 같은 장소의 체류 시간을 유지합니다.
+   - 새로 추가된 장소 등으로 기존 정보가 없으면 기본 **60분**을 적용합니다.
+3. **두 번째 장소 이후 시각 계산**:
+   - `시작 시각 = 직전 장소 endTime + 직전 장소 moveToNext.durationMinutes`
+   - `종료 시각 = 시작 시각 + stayTimeMinutes` (`23:59`를 넘지 않도록 상한 클램핑)
+
+### 2.2 구간 이동 정보(`moveToNext`) 및 캐시·되돌아감(`backtrack`) 규칙
+- `CAR`: 카카오모빌리티 길찾기(`KAKAO`) 우선, 키 미설정·실패 시 직선거리 × 1.3 (시속 30km) 추정(`ESTIMATE`)
+- `PUBLIC_TRANSIT`·`WALK` 및 직선거리 `20m` 이하 구간: `ESTIMATE` (20m 이하는 `0분`, `0m`)
+- **구간 캐시**: `(fromPlaceId, toPlaceId, transport)` 기준으로 서버 인메모리 캐시(10분 TTL, 최대 1,000건)에 보관해 드래그 중 중복 카카오 API 호출을 방지합니다.
+- **되돌아감(`backtrack`) 판별**: 연속 세 장소 `A → B → C`에서 `A→B`와 `B→C`가 각각 `200m` 이상이고 진행 방향 각도가 약 `110°` 이상 꺾이면(`cosθ < -0.35`) `moveToNext.backtrack = true`로 표시합니다.
+
+---
+
+## 3. 하루 동선 최적화 및 고정 장소 규칙 (이슈 #42)
+
+- **엔드포인트**: FE → BE `POST /api/v1/schedules/{scheduleId}/optimize` → AI `POST /api/v1/ai/optimize` (DB 저장 없음)
+
+### 3.1 고정 장소 처리 규칙
+1. **`pinFirst` (기본 `true`)**:
+   - 여행의 시작 거점/첫 방문지 흐름을 유지하기 위해 첫 번째 장소(인덱스 0)의 위치를 고정합니다.
+   - `pinFirst: false`로 요청하면 첫 장소까지 포함해 전체를 재배치합니다.
+2. **`places[].fixed` (기본 `false`)**:
+   - 예약 식당·특정 시간대 방문지 등 사용자가 고정하려는 장소에 `fixed: true`를 지정하면 해당 장소는 원래 순서 인덱스에 고정됩니다.
+3. **최적화 알고리즘 및 제안 문구(`suggestion`)**:
+   - 고정 슬롯을 제외한 자유 장소를 `Nearest Neighbor + 2-opt`로 정렬해 총 이동 시간·거리를 최소화합니다.
+   - 장소가 2곳 이하이거나, 이동 가능한 자유 슬롯이 1개 이하이거나, 기존 순서가 이미 최적이면 원래 순서를 유지하고 `suggestion`은 `null`을 반환합니다.
+   - 순서 개선이 발생하면 핵심 이동 구간을 뽑아 한 문장 제안(예: `"섭지코지은(는) 광치기해변 바로 다음 순서가 28분 더 짧아요"`)을 반환합니다.
+
+---
+
+## 4. 여행 정보 편집 및 추천 이유·날씨 표현 규칙 (이슈 #30, #31, #43)
+
+1. **여행 정보 편집 분기 (이슈 #43)**:
+   - **여행지(`regionCodes`) 또는 일자(`startDate`/`endDate`) 변경**: BE가 기존 `POST /api/v1/ai/schedule`을 호출해 일정을 전체 재추천합니다.
+   - **인원(`travelerCount`, `adultCount`, `childCount`)·동행(`companionType`)·이동수단(`transport`)만 변경**: 기존 방문 장소와 순서는 유지하고, AI `POST /api/v1/ai/reasons`를 호출해 장소별 `reason`과 일자별 `routeDescription`만 새로 작성합니다. (LLM 오류/누락 시에도 `day`·`step`·`placeId` 순서를 100% 보존하며 Fallback 문구로 보완)
+2. **일자별 동선 설명(`routeDescription`, 이슈 #30)**:
+   - `dailySchedules[].routeDescription`에 날씨와 방문 순서의 이유를 담은 1~2문장 한국어 설명을 포함합니다.
+3. **날씨 코드 한국어 표현 원칙 (이슈 #31)**:
+   - `reason`과 `weatherSummary`에는 `SUNNY`, `CLOUDY`, `RAIN`, `SNOW` 등 영문 날씨 코드를 그대로 노출하지 않고 `"맑은"`, `"흐린"`, `"비 오는"`, `"눈 오는"` 등 한국어 표현만 사용합니다.
+   - Fallback 일정에서도 장소마다 같은 문구를 반복하지 않고 카테고리·시간대·실내 여부·직전 장소를 반영해 개별 문구를 생성합니다.

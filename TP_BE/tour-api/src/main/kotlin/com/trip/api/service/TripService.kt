@@ -22,6 +22,7 @@ class TripService(
     private val tripCommandService: TripCommandService,
     private val tripQueryService: TripQueryService,
     private val aiServiceClient: AiServiceClient,
+    private val scheduleService: ScheduleService,
 ) {
     suspend fun createTripWithAiSchedule(request: TripCreateRequest): TripDetailResponse =
         // 코루틴이 스레드를 옮겨 다녀도 로그의 traceId가 유지되도록 MDC를 넘긴다
@@ -36,6 +37,8 @@ class TripService(
                     markFailed(generating.tripId, e)
                     throw e
                 }
+            // 구간 이동 정보(길찾기)는 일정을 저장한 뒤 트랜잭션 밖에서 채운다. 실패해도 여행은 COMPLETED다.
+            scheduleService.refreshTripMoves(generating.tripId)
             val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(generating.tripId) }
             log.info(
                 "여행 일정 생성 완료 | tripId={}, placesCount={}, durationMs={}",

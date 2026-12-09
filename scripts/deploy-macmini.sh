@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 # 맥미니 개발 서버 배포: 최신 코드 받기 → 이미지 빌드(커밋 SHA 태그) → 컨테이너 교체
-# 사용: ./scripts/deploy-macmini.sh [브랜치명, 기본 develop]
+# 사용: ./scripts/deploy-macmini.sh [브랜치명, 기본 develop] [SHA, 선택]
+#   SHA 없음: origin/<브랜치> 최신으로 (git pull --ff-only)
+#   SHA 있음: 그 커밋까지만 (origin/<브랜치> 에 포함된 커밋이어야 함, git merge --ff-only <SHA>)
 set -euo pipefail
 export DOCKER_CONTEXT=colima   # 이 스크립트의 docker 명령은 항상 Colima로 보냄
 
 BRANCH="${1:-develop}"
+SHA="${2:-}"
 cd "$(dirname "$0")/.."
 
 git fetch origin "$BRANCH"
 git checkout "$BRANCH"
-git pull --ff-only origin "$BRANCH"
+if [[ -z "$SHA" ]]; then
+  git pull --ff-only origin "$BRANCH"
+else
+  if ! git rev-parse --verify -q "$SHA^{commit}" >/dev/null \
+    || ! git merge-base --is-ancestor "$SHA" "origin/$BRANCH"; then
+    echo "✖ $SHA 는 origin/$BRANCH 에 포함된 커밋이 아님" >&2
+    exit 1
+  fi
+  git merge --ff-only "$SHA"
+fi
 
 export TAG="$(git rev-parse --short HEAD)"
 echo "▶ 빌드 태그: $TAG ($BRANCH)"

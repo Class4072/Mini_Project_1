@@ -16,8 +16,9 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 
 | 구간 | 계약 | 기준 문서 |
 | :--- | :--- | :--- |
-| FE → BE | REST API 15개, 공통 응답 `ApiResponse` | [BACKEND.md 3장](../../TP_BE/BACKEND.md#3-rest-api-전체-명세-service-api) |
-| BE → AI | `POST /api/v1/ai/schedule` (일정 생성) | [TP_AI/API_SPEC.md 3장·5.2](../../TP_AI/API_SPEC.md) |
+| FE → BE | REST API (일정 생성·편집 미리보기·동선 최적화·대체 추천 등), 공통 응답 `ApiResponse` | [BACKEND.md 3장](../../TP_BE/BACKEND.md#3-rest-api-전체-명세-service-api) |
+| BE → AI | `POST /api/v1/ai/schedule` (생성) · `/optimize` (동선) · `/reasons` (이유) · `/alternatives` (대체) | [TP_AI/API_SPEC.md](../../TP_AI/API_SPEC.md) |
+| 편집·추천 규칙 | [편집·최적화 규칙](./schedule-edit-rules.md) · [E-23 대체 추천](./alternatives-spec.md) · [편집 후 비동기 재생성](./post-edit-refresh-rules.md) | 이슈 #30, #31, #39, #41, #42, #43, #46 |
 
 ### FE → BE 공통 응답 (`ApiResponse`)
 
@@ -77,7 +78,11 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | 필드 | 형식 | 설명 | 이슈 |
 | :--- | :--- | :--- | :--- |
 | `routeDescription` | `String?` | AI 동선 설명 1~2문장. PLAN-001로 장소·순서를 바꾸면 `null` | #30 |
+| `totalMoveMinutes`, `totalDistanceMeters` | `Int?` | 그날 `moveToNext` 합계. 장소 1곳 이하이거나 빈 구간이 있으면 `null` | #27 |
 | `places[].memo` | `String?` | 장소 메모. PLAN-001 `places[].memo`로 저장 (500자). 공유 조회에서는 `null` | #28 |
+| `places[].moveToNext` | `{ durationMinutes, distanceMeters, source } \| null` | 다음 장소까지 이동, 여행 `transport` 기준. 마지막 장소는 `null`. `source`: `KAKAO`(카카오 길찾기: 자동차·대중교통·도보) / `ESTIMATE`(직선거리 추정) | #27 |
+
+이동 정보 계산 방식(이동수단별 카카오 길찾기, 쓸 수 없으면 추정)과 저장 시점(생성·편집 때 계산해 저장): [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md)
 
 ### BE → AI 일정 생성 `POST /api/v1/ai/schedule`
 
@@ -98,7 +103,9 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | :--- | :--- | :--- |
 | 2026-11-19 | BE가 부르는 AI API를 `/api/v1/ai/schedule`(PR #2)로 정함 | [decisions/0008](../decisions/0008-AI-일정-API-기준.md) |
 | 2026-11-24 | `regionCodes`가 서로 다른 지역도 최대 5개 받음 (전에는 한 지역만). 응답에 `regions` 추가 | PR #16, 이슈 #14, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
+| 2026-12-07 | 일정 편집 미리보기(`/schedules/preview`), 동선 최적화(`/optimize`), 추천 이유 재생성(`/reasons`), 맞춤 대체 추천(`/alternatives`), 편집 후 비동기 재생성 추가 및 규칙 문서화 | 이슈 #30, #31, #39, #41, #42, #43, #46, [schedule-edit-rules.md](./schedule-edit-rules.md) |
 | 2026-11-24 | FE 일정 생성 주소를 BE에 없던 임시 주소(`/api/v1/itinerary/itineraries/generate`)에서 `POST /api/v1/trips`로 바꾸고, 응답의 `data.tripId`를 씀 | PR #17 |
 | 2026-12-03 | MAP-001 `regionCode`를 최대 5개까지 받음 (반복 또는 쉼표). 응답 `regionCode`가 `region_code` 이름 형식인 것을 계약으로 확정 | 이슈 #29, [decisions/0011](../decisions/0011-여러-지역-저장.md) |
 | 2026-12-03 | TR-002·PLAN-001 응답에 `places[].memo`, PLAN-001 요청에 `places[].memo` 추가 (V3) | 이슈 #28 |
 | 2026-12-03 | AI 응답 `dailySchedules[].routeDescription`을 저장해 TR-002 `dailySchedules[].routeDescription`으로 전달 (V4). AI 쪽 필드 추가는 AI 담당 | 이슈 #30 |
+| 2026-12-03 | TR-002·PLAN-001 응답에 `places[].moveToNext`, `totalMoveMinutes`, `totalDistanceMeters` 추가 (V5) | 이슈 #27, [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md) |

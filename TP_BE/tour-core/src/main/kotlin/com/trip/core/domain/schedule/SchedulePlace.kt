@@ -3,6 +3,8 @@ package com.trip.core.domain.schedule
 import com.trip.core.domain.place.TourPlace
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
 import jakarta.persistence.FetchType
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
@@ -45,7 +47,33 @@ class SchedulePlace(
     var id: Long = 0L
         protected set
 
+    // 다음 장소까지 이동 (V5). 그날 마지막 장소와 아직 계산하지 않은 장소는 비어 있다.
+    @Column(name = "move_distance_meters")
+    var moveDistanceMeters: Int? = null
+        protected set
+
+    @Column(name = "move_duration_minutes")
+    var moveDurationMinutes: Int? = null
+        protected set
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "move_source")
+    var moveSource: MoveSource? = null
+        protected set
+
     fun updateReason(newReason: String?) {
         reason = newReason
+    }
+
+    fun updateMoveToNext(distanceMeters: Int, durationMinutes: Int, source: MoveSource) {
+        moveDistanceMeters = distanceMeters
+        moveDurationMinutes = durationMinutes
+        moveSource = source
+    }
+
+    fun clearMoveToNext() {
+        moveDistanceMeters = null
+        moveDurationMinutes = null
+        moveSource = null
     }
 }
