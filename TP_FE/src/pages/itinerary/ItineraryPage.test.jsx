@@ -92,6 +92,7 @@ describe("ItineraryPage", () => {
       "서우봉 카페거리",
     ]);
     expect(route.stops[0]).toEqual({
+      uid: "101-1001",
       step: 1,
       name: "용두암",
       lat: 33.5165,
@@ -630,8 +631,10 @@ describe("ItineraryPage", () => {
     it("CSS: :focus 는 테두리 없음, :focus-visible 일 때만 디자인 토큰 색 테두리", () => {
       // eslint-disable-next-line no-undef -- Jest(CommonJS) 에서 제공
       const css = readFileSync(path.join(__dirname, "components", "Timeline.module.css"), "utf8");
-      expect(css).toMatch(/\.card:focus \{\s*outline: none;\s*\}/);
-      expect(css).toMatch(/\.card:focus-visible \{\s*outline: 2px solid var\(--color-secondary\);/);
+      expect(css).toMatch(/\.select:focus,\s*\.handle:focus \{\s*outline: none;\s*\}/);
+      expect(css).toMatch(
+        /\.select:focus-visible,\s*\.handle:focus-visible \{\s*outline: 2px solid var\(--color-secondary\);/,
+      );
     });
   });
 

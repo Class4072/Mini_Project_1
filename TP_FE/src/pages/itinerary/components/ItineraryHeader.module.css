@@ -145,6 +145,21 @@
   font-weight: 700;
 }
 
+/* 순서를 바꾼(저장 전) 일차 표시 */
+.dirtyDot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background-color: var(--color-warning);
+  vertical-align: middle;
+}
+
+.tabSelected .dirtyDot {
+  background-color: var(--color-on-primary);
+}
+
 .tab:focus-visible,
 .editButton:focus-visible,
 .shareButton:focus-visible,

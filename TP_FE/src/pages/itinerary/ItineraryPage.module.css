@@ -23,6 +23,13 @@
   pointer-events: auto;
 }
 
+/* 동선 카드 + (순서를 바꿨을 때) 비교 패널 */
+.routeColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .mapFallback {
   position: absolute;
   inset: 0;

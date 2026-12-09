@@ -4,12 +4,17 @@ import Button from "../../components/Button/Button";
 import ErrorBoundary, { ErrorFallback } from "../../components/ErrorBoundary/ErrorBoundary";
 import { TRIP_STATUS } from "../../features/itinerary/itineraryLabels";
 import { getRegionView } from "../../features/itinerary/regionView";
+import { useItineraryDraft } from "../../features/itinerary/useItineraryDraft";
+import { useScheduleSave } from "../../features/itinerary/useScheduleSave";
+import { useBeforeUnload } from "../../hooks/useBeforeUnload";
 import { useTrip } from "../../features/itinerary/useTrip";
 import ItineraryHeader from "./components/ItineraryHeader";
 import ItineraryMap from "./components/ItineraryMap";
 import MapControls from "./components/MapControls";
 import PlacePopup from "./components/PlacePopup";
+import RouteChangeNotice from "./components/RouteChangeNotice";
 import RouteSummaryCard from "./components/RouteSummaryCard";
+import SaveStatus from "./components/SaveStatus";
 import StatusScreen from "./components/StatusScreen";
 import { useViewportSizeKey, useViewportWidth } from "../../hooks/useViewportWidth";
 import { COMPACT_HEADER_WIDTH, measureMapInsets, shouldStartPopupCollapsed } from "./mapInsets";
@@ -18,13 +23,14 @@ import styles from "./ItineraryPage.module.css";
 
 const EMPTY_DAY = { dayNumber: 1, places: [] };
 
-function firstStep(day) {
-  return day?.places[0]?.step ?? null;
+function firstUid(day) {
+  return day?.places[0]?.uid ?? null;
 }
 
 function toStops(day) {
   return day.places.map((place) => ({
-    step: place.step,
+    uid: place.uid,
+    step: place.step, // 마커 번호: 순서를 바꾸면 새 순서
     name: place.placeName,
     lat: place.latitude,
     lng: place.longitude,
@@ -35,8 +41,21 @@ function toStops(day) {
 
 // 일정이 정상(COMPLETED)일 때의 화면: 지도 전체 + 플로팅 패널 (디자인 2차 수정안 편집 화면 B안)
 function ItineraryView({ trip }) {
+  // 편집(순서 변경·삭제): 저장 전까지 화면 안에서만 바뀐다. days 는 편집이 반영된 화면용 일정.
+  const {
+    days,
+    hasChanges,
+    changedFromInitial,
+    movePlace,
+    removePlace,
+    revertDay,
+    restoreInitial,
+    applySaved,
+  } = useItineraryDraft(trip.days);
+  const viewTrip = useMemo(() => ({ ...trip, days }), [trip, days]);
   const [dayIndex, setDayIndex] = useState(0);
-  const [selectedStep, setSelectedStep] = useState(() => firstStep(trip.days[0]));
+  // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.
+  const [selectedUid, setSelectedUid] = useState(() => firstUid(trip.days[0]));
   const [infoOpen, setInfoOpen] = useState(true);
   // 장소 팝업: 'auto' 면 창 폭에 따라 정한다(좁으면 접힌 상태 = 마커 옆 펼치기 버튼).
   // 사용자가 직접 열고 접으면 'open' / 'closed'. 일차를 바꾸면 다시 'auto'.
@@ -51,8 +70,12 @@ function ItineraryView({ trip }) {
     popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
-  const day = trip.days[dayIndex] ?? EMPTY_DAY;
-  const selectedPlace = day.places.find((place) => place.step === selectedStep) ?? null;
+  const saveState = useScheduleSave({ days, applySaved });
+  const { saving } = saveState;
+  useBeforeUnload(hasChanges);
+
+  const day = days[dayIndex] ?? EMPTY_DAY;
+  const selectedPlace = day.places.find((place) => place.uid === selectedUid) ?? null;
   const showPopup = popupOpen && selectedPlace !== null;
   const anyOpen = infoOpen || showPopup;
 
@@ -62,18 +85,38 @@ function ItineraryView({ trip }) {
   const handleSelectDay = useCallback(
     (index) => {
       setDayIndex(index);
-      setSelectedStep(firstStep(trip.days[index]));
+      setSelectedUid(firstUid(days[index]));
       setPopupMode("auto");
     },
-    [trip.days],
+    [days],
   );
 
   // 타임라인 카드와 지도 마커가 같은 선택 상태를 쓴다.
-  const handleSelectPlace = useCallback((step) => {
-    setSelectedStep(step);
+  const handleSelectPlace = useCallback((uid) => {
+    setSelectedUid(uid);
     setPopupMode("open");
-    setPanRequest((prev) => ({ step, id: (prev?.id ?? 0) + 1 }));
+    setPanRequest((prev) => ({ uid, id: (prev?.id ?? 0) + 1 }));
   }, []);
+
+  const handleMovePlace = useCallback(
+    (fromIndex, toIndex) => movePlace(dayIndex, fromIndex, toIndex),
+    [dayIndex, movePlace],
+  );
+
+  // 삭제: 그 장소가 선택돼 있었으면 다음 장소(없으면 이전 장소)를 고른다.
+  const handleRemovePlace = useCallback(
+    (uid) => {
+      const index = day.places.findIndex((place) => place.uid === uid);
+      if (index === -1) return;
+      const next = day.places[index + 1] ?? day.places[index - 1] ?? null;
+      removePlace(dayIndex, uid);
+      setSelectedUid((prev) => (prev === uid ? (next?.uid ?? null) : prev));
+    },
+    [day, dayIndex, removePlace],
+  );
+
+  const handleSaveAll = () =>
+    saveState.save(days.map((d, index) => (d.dirty ? index : -1)).filter((i) => i >= 0));
 
   const handleToggleAll = () => {
     setInfoOpen(!anyOpen);
@@ -93,8 +136,8 @@ function ItineraryView({ trip }) {
       >
         <ItineraryMap
           stops={stops}
-          selectedStep={selectedStep}
-          expandableStep={selectedPlace && !showPopup ? selectedStep : null}
+          selectedUid={selectedUid}
+          expandableUid={selectedPlace && !showPopup ? selectedUid : null}
           emptyView={emptyView}
           viewKey={dayIndex}
           layoutKey={viewportSizeKey}
@@ -107,16 +150,46 @@ function ItineraryView({ trip }) {
       </ErrorBoundary>
 
       <ItineraryHeader
-        trip={trip}
+        trip={viewTrip}
         selectedDayIndex={dayIndex}
         onSelectDay={handleSelectDay}
         compact={viewportWidth < COMPACT_HEADER_WIDTH}
+        canSave={hasChanges}
+        saving={saving}
+        onSave={handleSaveAll}
+      />
+      <SaveStatus
+        savedCount={saveState.savedCount}
+        error={saveState.error}
+        onDismissError={saveState.clearError}
       />
 
       <div className={styles.leftPanels} data-map-inset="left">
-        <RouteSummaryCard day={day} open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
+        <div className={styles.routeColumn}>
+          <RouteSummaryCard
+            day={day}
+            open={infoOpen}
+            onToggle={() => setInfoOpen((v) => !v)}
+            canRestoreInitial={changedFromInitial[dayIndex] === true}
+            restoreDisabled={saving}
+            onRestoreInitial={() => restoreInitial(dayIndex)}
+          />
+          {day.dirty && (
+            <RouteChangeNotice
+              saving={saving}
+              restoresInitial={day.restoresInitial === true}
+              onRevert={() => revertDay(dayIndex)}
+              onApply={() => saveState.save([dayIndex])}
+            />
+          )}
+        </div>
         {showPopup && (
-          <PlacePopup place={selectedPlace} onCollapse={() => setPopupMode("closed")} />
+          <PlacePopup
+            place={selectedPlace}
+            onCollapse={() => setPopupMode("closed")}
+            onRemove={handleRemovePlace}
+            removeDisabled={saving}
+          />
         )}
       </div>
 
@@ -130,8 +203,10 @@ function ItineraryView({ trip }) {
       <Timeline
         day={day}
         transport={trip.transport}
-        selectedStep={selectedStep}
+        selectedUid={selectedUid}
         onSelect={handleSelectPlace}
+        onMove={handleMovePlace}
+        disabled={saving}
       />
     </main>
   );
