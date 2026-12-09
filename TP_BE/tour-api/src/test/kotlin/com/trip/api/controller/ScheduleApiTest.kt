@@ -105,6 +105,9 @@ class ScheduleApiTest : IntegrationTestSupport() {
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
 
+        // setUp()이 남긴 AI 스텁 응답을 비워 비동기 문구 재생성이 이전 routeDescription을 다시 채우지 않게 한다
+        AiServerStub.reset()
+
         perform(
             post("/api/v1/schedules").jsonBody(
                 mapOf(
