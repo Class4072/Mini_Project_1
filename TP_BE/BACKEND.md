@@ -79,6 +79,7 @@ flowchart TD
 | **TR-004** 여행 삭제 | `DELETE` | `/api/v1/trips/{tripId}` | 여행 삭제 |
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
 | **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
+| **PLAN-001 최적화** 하루 동선 최적화 | `POST` | `/api/v1/schedules/{scheduleId}/optimize` | [동선 최적화 다시 하기]·AI 제안 문구 조회 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
 | **공유 조회** (추가) | `GET` | `/api/v1/shares/{token}` | 공유 링크를 연 사람의 화면 |
 | **PLAN-003** 엑셀 다운로드 | `GET` | `/api/v1/schedules/{scheduleId}/export/excel` | [엑셀 다운로드] |
@@ -211,6 +212,15 @@ flowchart TD
   1. 첫 장소의 시작 시각은 요청 `places[0].startTime` → 기존 일정 첫 장소 `startTime` → 기본 `10:00` 순으로 유지합니다.
   2. 각 장소의 체류 시간(`stayTimeMinutes`)은 요청에 `startTime`·`endTime`이 모두 있으면 그 차이를, 없으면 기존 일정에서 해당 장소의 체류 시간을, 신규 추가 장소는 기본 `60분`을 사용합니다.
   3. 두 번째 장소부터는 `직전 장소 endTime + 직전 장소 moveToNext.durationMinutes`를 시작 시각으로 두고 체류 시간을 더해 `endTime`을 계산합니다 (`23:59` 상한).
+
+#### PLAN-001 최적화 `POST /api/v1/schedules/{scheduleId}/optimize` — 하루 동선 최적화 제안 (저장 안 함)
+
+편집 화면에서 [동선 최적화 다시 하기]를 눌렀을 때 `TP_AI`(`POST /api/v1/ai/optimize`)를 호출해 가장 짧은 방문 순서와 AI 제안 문구를 돌려줍니다. **DB에 저장하지 않으므로** FE가 제안 순서를 적용한 뒤 미리보기·저장을 이어서 진행합니다.
+
+- 요청 본문(선택): `{ "pinFirst": true, "places": [{ "placeId": 1, "fixed": false }] }`
+  - `places`를 보내면 현재 화면의 장소 순서를 기준으로 최적화하고, 생략하면 DB에 저장된 해당 일차 장소를 기준으로 최적화합니다.
+  - **고정 규칙**: `pinFirst`(기본 `true`)면 첫 번째 장소가 고정되고, 개별 항목에 `fixed: true`를 주면 해당 위치가 고정됩니다.
+- 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`. 이미 최적이면 `suggestion`은 `null`입니다.
 
 #### PLAN-002 `POST /api/v1/schedules/share` — 공유 링크 만들기
 

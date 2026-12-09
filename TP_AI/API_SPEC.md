@@ -48,6 +48,8 @@ flowchart TD
 | `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (`tour_db` 조회 ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
 | `POST` | `/api/v1/ai/reschedule` | 기상 악화(우천/폭설) 대응 실시간 대체 일정 재추천 | `AIRescheduleResponse` |
 | `POST` | `/api/v1/ai/reasons` | 인원·동행·이동수단 변경 시 기존 순서 유지 + 추천 이유/동선 설명 재생성 | `AIRewriteReasonsResponse` |
+| `POST` | `/api/v1/ai/optimize` | 하루 방문 장소 목록 최단 동선 정렬 및 한 문장 제안 생성 (저장 안 함) | `AIOptimizeResponse` |
+| `POST` | `/api/v1/travel/recommend` | *(Deprecated — `aidb` 레거시, 제거 예정)* 기존 추천 API | `TravelRecommendResponse` |
 | `GET` | `/health` | 서버 상태, DB 연결, 임베딩 모델 및 LLM 제공자 진단 | `dict` |
 
 ---
@@ -427,6 +429,46 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
       ]
     }
   ]
+}
+```
+
+---
+
+## 8. 하루 동선 최적화 (`optimize`) 명세 (이슈 #42)
+
+### 8.1. 엔드포인트: `POST /api/v1/ai/optimize`
+이미 만들어진 하루 일정(또는 편집 중인 장소 목록)의 이동 시간·거리가 가장 짧아지도록 순서를 다시 정렬합니다. DB에 저장하지 않고 정렬 결과와 전후 비교, 한 문장 제안(`suggestion`)을 반환합니다.
+
+### 8.2. 고정 장소 처리 규칙
+1. **`pinFirst` (기본 `true`)**: 첫 번째 장소(인덱스 0, 출발 거점/첫 방문지)의 위치를 고정합니다. `pinFirst: false`면 첫 장소도 함께 최적화 대상에 포함됩니다.
+2. **`places[].fixed` (기본 `false`)**: 개별 장소에 `fixed: true`가 지정되면 해당 장소는 요청된 순서 인덱스에 고정하고, 나머지 자유 슬롯만 Nearest Neighbor + 2-opt로 최적화합니다.
+3. 이미 최적이거나 2곳 이하인 경우 원래 순서를 유지하고 `suggestion`은 `null`을 반환합니다.
+
+### 8.3. 요청/응답 JSON (`AIOptimizeRequest` / `AIOptimizeResponse`)
+```json
+// Request
+{
+  "transport": "PUBLIC_TRANSIT",
+  "pinFirst": true,
+  "places": [
+    { "placeId": 1, "placeName": "광치기해변", "latitude": 33.4581, "longitude": 126.9242, "fixed": false },
+    { "placeId": 2, "placeName": "만장굴", "latitude": 33.5284, "longitude": 126.7715, "fixed": false },
+    { "placeId": 3, "placeName": "섭지코지", "latitude": 33.4241, "longitude": 126.9296, "fixed": false }
+  ]
+}
+
+// Response
+{
+  "places": [
+    { "step": 1, "placeId": 1, "placeName": "광치기해변" },
+    { "step": 2, "placeId": 3, "placeName": "섭지코지" },
+    { "step": 3, "placeId": 2, "placeName": "만장굴" }
+  ],
+  "beforeTotalMoveMinutes": 62,
+  "beforeTotalDistanceMeters": 29100,
+  "afterTotalMoveMinutes": 34,
+  "afterTotalDistanceMeters": 16800,
+  "suggestion": "섭지코지은(는) 광치기해변 바로 다음 순서가 28분 더 짧아요"
 }
 ```
 

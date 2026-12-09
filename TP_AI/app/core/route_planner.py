@@ -303,5 +303,165 @@ class RoutePlanner:
 
         return itinerary
 
+    @classmethod
+    def optimize_day_route(
+        cls,
+        places: List[Any],
+        transport: Optional[str] = "PUBLIC_TRANSIT",
+        pin_first: bool = True,
+    ) -> Dict[str, Any]:
+        """하루 장소 목록의 이동 시간·거리를 최소화하는 순서를 계산하고 전후 비교 및 제안 문구를 반환합니다.
+
+        고정 규칙:
+        - pin_first=True 이면 index 0(첫 장소) 위치 고정
+        - place.fixed=True 인 장소는 원래 인덱스 위치에 고정
+        - 나머지 자유 슬롯을 Nearest Neighbor + 2-opt로 최적화
+        """
+        n = len(places)
+
+        def get_attr(obj: Any, name: str, default: Any = None) -> Any:
+            return obj.get(name, default) if isinstance(obj, dict) else getattr(obj, name, default)
+
+        def total_metrics(seq: List[Any]) -> tuple[int, int]:
+            total_min = 0
+            total_meters = 0
+            for i in range(len(seq) - 1):
+                km = cls.calculate_distance_km(
+                    float(get_attr(seq[i], "latitude")),
+                    float(get_attr(seq[i], "longitude")),
+                    float(get_attr(seq[i + 1], "latitude")),
+                    float(get_attr(seq[i + 1], "longitude")),
+                )
+                total_meters += int(round(km * 1000))
+                total_min += cls.estimate_travel_time_min(km, transport)
+            return total_min, total_meters
+
+        before_min, before_m = total_metrics(places)
+        if n <= 2:
+            return {
+                "places": places,
+                "before_min": before_min,
+                "before_m": before_m,
+                "after_min": before_min,
+                "after_m": before_m,
+                "suggestion": None,
+            }
+
+        fixed_indices = {
+            idx
+            for idx, p in enumerate(places)
+            if (idx == 0 and pin_first) or bool(get_attr(p, "fixed", False))
+        }
+        free_indices = [idx for idx in range(n) if idx not in fixed_indices]
+
+        if len(free_indices) <= 1:
+            return {
+                "places": places,
+                "before_min": before_min,
+                "before_m": before_m,
+                "after_min": before_min,
+                "after_m": before_m,
+                "suggestion": None,
+            }
+
+        # 1. Nearest Neighbor 초기 배치 (이전 슬롯과 가장 가까운 자유 장소 선택)
+        remaining = [places[idx] for idx in free_indices]
+        result: List[Optional[Any]] = [places[i] if i in fixed_indices else None for i in range(n)]
+
+        for idx in range(n):
+            if result[idx] is not None:
+                continue
+            prev_place = result[idx - 1] if idx > 0 else None
+            if prev_place is not None:
+                best = min(
+                    remaining,
+                    key=lambda p: cls.calculate_distance_km(
+                        float(get_attr(prev_place, "latitude")),
+                        float(get_attr(prev_place, "longitude")),
+                        float(get_attr(p, "latitude")),
+                        float(get_attr(p, "longitude")),
+                    ),
+                )
+            else:
+                best = remaining[0]
+            remaining.remove(best)
+            result[idx] = best
+
+        ordered: List[Any] = [p for p in result if p is not None]
+
+        # 2. 자유 슬롯 대상 2-opt 개선 (지그재그 교차 제거)
+        best_min, best_m = total_metrics(ordered)
+        improved = True
+        while improved:
+            improved = False
+            for i_pos in range(len(free_indices) - 1):
+                for j_pos in range(i_pos + 1, len(free_indices)):
+                    idx_a = free_indices[i_pos]
+                    idx_b = free_indices[j_pos]
+                    candidate = ordered.copy()
+                    candidate[idx_a], candidate[idx_b] = candidate[idx_b], candidate[idx_a]
+                    cand_min, cand_m = total_metrics(candidate)
+                    if (cand_min, cand_m) < (best_min, best_m):
+                        ordered = candidate
+                        best_min, best_m = cand_min, cand_m
+                        improved = True
+
+        # 개선이 없으면 원래 순서 유지
+        if (best_min, best_m) >= (before_min, before_m):
+            return {
+                "places": places,
+                "before_min": before_min,
+                "before_m": before_m,
+                "after_min": before_min,
+                "after_m": before_m,
+                "suggestion": None,
+            }
+
+        # 3. AI 한 문장 제안 생성
+        suggestion = cls._build_optimize_suggestion(
+            before_places=places,
+            after_places=ordered,
+            saved_min=before_min - best_min,
+            saved_meters=before_m - best_m,
+            get_attr=get_attr,
+        )
+
+        return {
+            "places": ordered,
+            "before_min": before_min,
+            "before_m": before_m,
+            "after_min": best_min,
+            "after_m": best_m,
+            "suggestion": suggestion,
+        }
+
+    @classmethod
+    def _build_optimize_suggestion(
+        cls,
+        before_places: List[Any],
+        after_places: List[Any],
+        saved_min: int,
+        saved_meters: int,
+        get_attr: Any,
+    ) -> Optional[str]:
+        """최적화 전후 순서를 비교해 대표 변경 구간 한 문장 제안을 생성합니다."""
+        before_pos = {str(get_attr(p, "placeId")): idx for idx, p in enumerate(before_places)}
+        target_idx = 1
+        max_shift = -1
+        for idx in range(1, len(after_places)):
+            pid = str(get_attr(after_places[idx], "placeId"))
+            shift = abs(before_pos.get(pid, idx) - idx)
+            if shift > max_shift:
+                max_shift = shift
+                target_idx = idx
+
+        prev_name = str(get_attr(after_places[target_idx - 1], "placeName"))
+        curr_name = str(get_attr(after_places[target_idx], "placeName"))
+        if saved_min >= 1:
+            return f"{curr_name}은(는) {prev_name} 바로 다음 순서가 {saved_min}분 더 짧아요"
+        if saved_meters > 0:
+            return f"{curr_name}을(를) {prev_name} 바로 다음으로 옮기면 이동 거리가 {saved_meters}m 줄어요"
+        return None
+
 
 route_planner = RoutePlanner()

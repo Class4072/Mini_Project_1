@@ -61,3 +61,31 @@ data class AiSchedulePlace(
     val endTime: String? = null,
     val reason: String? = null,
 )
+
+/** 하루 동선 최적화 요청 (TP_AI POST /api/v1/ai/optimize, 이슈 #42) */
+data class AiOptimizeRequest(
+    val transport: String,
+    val pinFirst: Boolean = true,
+    val places: List<AiOptimizePlaceInput>,
+)
+
+data class AiOptimizePlaceInput(
+    val placeId: Long,
+    val placeName: String,
+    val latitude: Double,
+    val longitude: Double,
+    val fixed: Boolean = false,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiOptimizeResponse(
+    val places: List<AiOptimizePlaceOutput> = emptyList(),
+    val beforeTotalMoveMinutes: Int = 0,
+    val beforeTotalDistanceMeters: Int = 0,
+    val afterTotalMoveMinutes: Int = 0,
+    val afterTotalDistanceMeters: Int = 0,
+    val suggestion: String? = null,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiOptimizePlaceOutput(val step: Int, val placeId: Long, val placeName: String)
