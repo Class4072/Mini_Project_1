@@ -33,12 +33,15 @@ class SchedulePlace(
     val startTime: LocalTime?,
     @Column(name = "end_time")
     val endTime: LocalTime?,
-    @Column(name = "reason")
-    val reason: String?,
+    reason: String?,
     /** 사용자가 쓴 장소 메모 (V3). AI는 채우지 않는다. */
     @Column(name = "memo")
     val memo: String? = null,
 ) {
+    @Column(name = "reason")
+    var reason: String? = reason
+        protected set
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long = 0L
@@ -57,6 +60,10 @@ class SchedulePlace(
     @Column(name = "move_source")
     var moveSource: MoveSource? = null
         protected set
+
+    fun updateReason(newReason: String?) {
+        reason = newReason
+    }
 
     fun updateMoveToNext(distanceMeters: Int, durationMinutes: Int, source: MoveSource) {
         moveDistanceMeters = distanceMeters

@@ -1,11 +1,15 @@
 package com.trip.api.service
 
+import com.trip.api.client.AiRewriteDayInput
+import com.trip.api.client.AiRewritePlaceInput
+import com.trip.api.client.AiRewriteReasonsRequest
 import com.trip.api.common.BusinessException
 import com.trip.api.common.Coordinate
 import com.trip.api.common.ErrorCode
 import com.trip.api.dto.DailyScheduleResponse
 import com.trip.api.dto.ScheduleResponse
 import com.trip.api.dto.ScheduleSaveRequest
+import com.trip.core.domain.place.TourPlace
 import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.SchedulePlace
@@ -56,6 +60,7 @@ class ScheduleCommandService(
         }
 
         val orderBefore = schedule.places.map { it.place.id }
+        val previousReasonByPlaceId = schedule.places.associate { it.place.id to it.reason }
         val orderAfter = items.map { requireNotNull(it.placeId) }
         val sameOrder = orderBefore == orderAfter
         if (!sameOrder) schedule.clearRouteDescription()
@@ -65,12 +70,21 @@ class ScheduleCommandService(
         schedule.clearPlaces()
         // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
         scheduleRepository.flush()
-        items.forEach { item ->
+        val preserveReasonSteps = mutableSetOf<Int>()
+        items.forEachIndexed { index, item ->
+            val pid = requireNotNull(item.placeId)
+            val trimmedReason = item.reason?.trim()?.ifBlank { null }
+            val prevReason = previousReasonByPlaceId[pid]
+            val userEditedReason = trimmedReason != null && trimmedReason != prevReason
+            val keptSameSpot = trimmedReason != null && orderBefore.getOrNull(index) == pid
+            if (userEditedReason || keptSameSpot) {
+                preserveReasonSteps.add(index + 1)
+            }
             schedule.addPlace(
-                places.getValue(requireNotNull(item.placeId)),
+                places.getValue(pid),
                 item.startTime,
                 item.endTime,
-                item.reason?.trim()?.ifBlank { null },
+                trimmedReason,
                 item.memo?.trim()?.ifBlank { null },
             )
         }
@@ -79,13 +93,58 @@ class ScheduleCommandService(
         }
         // 새 행의 ID를 받아야 이동 정보를 저장할 때 같은 행인지 확인할 수 있다
         scheduleRepository.flush()
+        val refreshJob =
+            if (!sameOrder && items.isNotEmpty()) {
+                DescriptionRefreshJob(
+                    scheduleId = scheduleId,
+                    orderAfter = orderAfter,
+                    preserveReasonSteps = preserveReasonSteps,
+                    aiRequest = buildRewriteRequest(schedule, items, places),
+                )
+            } else {
+                null
+            }
         log.info(
             "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}",
             scheduleId,
             items.size,
             keptMoves != null,
         )
-        return ReplacedPlaces(RouteStops.of(schedule), movesKept = keptMoves != null)
+        return ReplacedPlaces(RouteStops.of(schedule), movesKept = keptMoves != null, refreshJob = refreshJob)
+    }
+
+    private fun buildRewriteRequest(
+        schedule: Schedule,
+        items: List<com.trip.api.dto.SchedulePlaceRequest>,
+        places: Map<Long, TourPlace>,
+    ): AiRewriteReasonsRequest {
+        val trip = schedule.trip
+        val rewritePlaces =
+            items.mapIndexed { index, item ->
+                val place = places.getValue(requireNotNull(item.placeId))
+                AiRewritePlaceInput(
+                    step = index + 1,
+                    placeId = place.id,
+                    placeName = place.name,
+                    category = place.category.name,
+                    startTime = item.startTime?.toString(),
+                    endTime = item.endTime?.toString(),
+                    existingReason = item.reason?.trim()?.ifBlank { null },
+                )
+            }
+        val dayInput = AiRewriteDayInput(
+            day = schedule.dayNumber,
+            date = schedule.scheduleDate.toString(),
+            weatherCondition = schedule.weatherCondition?.name ?: "SUNNY",
+            places = rewritePlaces,
+        )
+        return AiRewriteReasonsRequest(
+            companionType = trip.companionType.name,
+            travelerCount = trip.travelerCount,
+            transport = trip.transport.name,
+            themes = trip.themes.map { it.name },
+            dailySchedules = listOf(dayInput),
+        )
     }
 
     /** 마지막 장소를 뺀 모든 장소의 이동 정보. 하나라도 비어 있으면(V5 전 일정, 계산 실패) null */
@@ -150,7 +209,15 @@ data class RouteStops(
 }
 
 /** PLAN-001 저장 결과. movesKept면 이전 이동 정보를 옮겼으므로 다시 계산하지 않아도 된다 */
-data class ReplacedPlaces(val stops: RouteStops, val movesKept: Boolean)
+data class ReplacedPlaces(val stops: RouteStops, val movesKept: Boolean, val refreshJob: DescriptionRefreshJob? = null)
+
+/** 커밋 후 비동기 AI 문구 재생성에 필요한 입력 스냅샷 (이슈 #46) */
+data class DescriptionRefreshJob(
+    val scheduleId: Long,
+    val orderAfter: List<Long>,
+    val preserveReasonSteps: Set<Int>,
+    val aiRequest: AiRewriteReasonsRequest,
+)
 
 /** 하루 동선과 계산한 구간들 (구간 수 = 장소 수 - 1) */
 data class ScheduleMoves(val stops: RouteStops, val legs: List<RouteLeg>)

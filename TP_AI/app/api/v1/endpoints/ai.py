@@ -60,40 +60,6 @@ async def generate_schedule(
 
 
 @router.post(
-    "/alternatives",
-    response_model=AIAlternativesResponse,
-    status_code=status.HTTP_200_OK,
-    summary="일정 편집 장소 대체 추천 (이슈 #39)",
-    description=(
-        "일정 편집 [대체] 화면에서 기존 일정 중복을 제외하고, 당일 날씨(우천 시 실내 우선)·"
-        "여행 테마·운영시간·거리를 반영한 대체 장소 후보 목록을 반환합니다."
-    ),
-)
-async def find_alternatives(
-    req: AIAlternativesRequest,
-    db: AsyncSession = Depends(get_db),
-):
-    try:
-        return await ai_schedule_service.find_alternatives(db, req)
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
-    except Exception as e:
-        app_logger.exception(f"❌ [대체 장소 추천 시스템 오류] {e}")
-        error_detail = (
-            f"대체 장소 추천 중 시스템 오류가 발생했습니다: {str(e)}"
-            if settings.DEBUG
-            else "대체 장소 추천 처리 중 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=error_detail,
-        )
-
-
-@router.post(
     "/reschedule",
     response_model=AIRescheduleResponse,
     status_code=status.HTTP_200_OK,
@@ -164,9 +130,9 @@ async def optimize_day_schedule(req: AIOptimizeRequest):
     "/reasons",
     response_model=AIRewriteReasonsResponse,
     status_code=status.HTTP_200_OK,
-    summary="여행 정보 편집 시 추천 이유 재생성 (이슈 #43)",
+    summary="편집 저장 후 또는 조건 변경 시 동선 설명·추천 이유 재생성 (이슈 #43, #46)",
     description=(
-        "인원·동행·이동수단만 변경된 경우 기존 장소와 방문 순서는 그대로 유지하고, "
+        "일정 편집 저장 후 또는 인원·동행·이동수단 변경 시 기존 장소와 방문 순서는 그대로 유지하고, "
         "각 장소의 추천 이유(reason)와 일자별 동선 설명(routeDescription)만 다시 생성합니다."
     ),
 )
@@ -179,11 +145,11 @@ async def rewrite_reasons(req: AIRewriteReasonsRequest):
             detail=str(e),
         )
     except Exception as e:
-        app_logger.exception(f"❌ [추천 이유 재생성 시스템 오류] {e}")
+        app_logger.exception(f"❌ [동선 설명·추천 이유 재생성 시스템 오류] {e}")
         error_detail = (
-            f"추천 이유 재생성 중 시스템 오류가 발생했습니다: {str(e)}"
+            f"동선 설명·추천 이유 재생성 중 시스템 오류가 발생했습니다: {str(e)}"
             if settings.DEBUG
-            else "추천 이유 재생성 처리 중 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+            else "동선 설명·추천 이유 재생성 처리 중 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

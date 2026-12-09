@@ -385,7 +385,7 @@ class LLMClient:
         )
 
     async def rewrite_reasons(self, req: AIRewriteReasonsRequest) -> AIRewriteReasonsResponse:
-        """인원·동행·이동수단 변경 시 기존 순서 유지 + 추천 이유/동선 설명 재생성 (이슈 #43)"""
+        """편집 저장 후 또는 조건 변경 시 기존 순서 유지 + 동선 설명·추천 이유 재생성 (이슈 #43, #46)"""
         fallback = self.build_fallback_reasons(req)
         if settings.LLM_PROVIDER.lower() == "mock":
             return fallback
@@ -437,11 +437,11 @@ class LLMClient:
                 )
             return AIRewriteReasonsResponse(dailySchedules=merged_days)
         except Exception as e:
-            app_logger.warning(f"⚠️ [추천 이유 재생성 Fallback] LLM 오류로 규칙 기반 설명을 반환합니다: {e}")
+            app_logger.warning(f"⚠️ [동선 설명·추천 이유 재생성 Fallback] 규칙 기반 문구를 반환합니다: {e}")
             return fallback
 
     def build_fallback_reasons(self, req: AIRewriteReasonsRequest) -> AIRewriteReasonsResponse:
-        """LLM 호출 실패/타임아웃 시 변경된 동행·인원·이동수단을 반영한 안전한 추천 이유 생성"""
+        """LLM 호출 실패/타임아웃 시 바뀐 순서·시간·날씨·조건을 반영한 한국어 동선 설명·추천 이유 생성"""
         total_cnt = req.travelerCount or ((req.adultCount or 0) + (req.childCount or 0)) or 2
         companion_name, _ = code_mapper.get_companion_info(req.companionType, total_cnt)
         transport_label = {
@@ -454,23 +454,40 @@ class LLMClient:
 
         day_outputs: List[AIRewriteDayOutput] = []
         for day_item in req.dailySchedules:
-            place_outputs = [
-                AIRewritePlaceOutput(
-                    step=p.step,
-                    placeId=p.placeId,
-                    reason=(
-                        f"{companion_name} {total_cnt}인 {child_note}일정에서 {transport_label} 이동으로 "
-                        f"편안하게 즐기기 좋은 {p.placeName} 코스입니다."
-                    ),
-                )
-                for p in day_item.places
-            ]
             cond = (day_item.weatherCondition or "SUNNY").upper()
-            weather_phrase = "비 예보와" if ("RAIN" in cond or "비" in cond) else "날씨와"
-            route_desc = (
-                f"{weather_phrase} {companion_name} {total_cnt}인 {transport_label} 이동 조건에 맞춰 "
-                f"기존 방문 순서를 유지하며 동선 흐름을 정리했습니다."
+            weather_adj = (
+                "비 오는" if ("RAIN" in cond or "비" in cond)
+                else "눈 오는" if ("SNOW" in cond or "눈" in cond)
+                else "흐린" if ("CLOUDY" in cond or "OVERCAST" in cond)
+                else "맑은"
             )
+            place_outputs = []
+            for idx, p in enumerate(day_item.places):
+                time_hint = f"{p.startTime} 일정에 맞춰 " if p.startTime else ""
+                if idx == 0:
+                    reason = (
+                        f"{weather_adj} 날씨에 {time_hint}{companion_name} {total_cnt}인 {child_note}일정의 첫 코스로 "
+                        f"가볍게 시작하기 좋은 {p.placeName}입니다."
+                    )
+                else:
+                    prev_name = day_item.places[idx - 1].placeName
+                    reason = (
+                        f"{time_hint}{prev_name}에서 {transport_label}로 이어서 둘러보기 좋은 "
+                        f"{p.placeName} 코스입니다."
+                    )
+                place_outputs.append(AIRewritePlaceOutput(step=p.step, placeId=p.placeId, reason=reason))
+
+            if len(day_item.places) >= 2:
+                first_name = day_item.places[0].placeName
+                last_name = day_item.places[-1].placeName
+                route_desc = (
+                    f"{weather_adj} 날씨와 {companion_name} {total_cnt}인 {child_note}{transport_label} 이동 조건에 맞춰 "
+                    f"{first_name}부터 {last_name}까지 자연스럽게 이어지도록 구성한 동선입니다."
+                )
+            elif len(day_item.places) == 1:
+                route_desc = f"{weather_adj} 날 {day_item.places[0].placeName} 중심으로 여유롭게 즐기는 일정입니다."
+            else:
+                route_desc = f"{weather_adj} 날씨에 맞춘 하루 일정입니다."
             day_outputs.append(
                 AIRewriteDayOutput(
                     day=day_item.day,
@@ -520,7 +537,6 @@ class LLMClient:
         if step_idx == 1:
             return f"{weather_adj} 날씨에 맞춰 여행의 첫 일정으로 가볍게 시작하기 좋은 {name}입니다."
         return f"{weather_adj} 날 '{themes_name}' 테마와 자연스럽게 어울리는 {time_slot} 추천 명소 {name}입니다."
-
 
 llm_client = LLMClient()
 

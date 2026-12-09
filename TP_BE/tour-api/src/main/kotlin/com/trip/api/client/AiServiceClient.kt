@@ -119,6 +119,39 @@ class AiServiceClient(
         }
     }
 
+    suspend fun rewriteReasons(request: AiRewriteReasonsRequest): AiRewriteReasonsResponse {
+        val startedAt = System.nanoTime()
+        return try {
+            withTimeout(properties.timeout.toMillis()) {
+                webClient
+                    .post()
+                    .uri(REASONS_PATH)
+                    .bodyValue(request)
+                    .retrieve()
+                    .onStatus({ it.isError }) { response ->
+                        response
+                            .bodyToMono<String>()
+                            .defaultIfEmpty("")
+                            .map { body -> AiErrorResponseException(response.statusCode().value(), body) }
+                    }.awaitBody<AiRewriteReasonsResponse>()
+            }.also {
+                log.info("AI 동선 설명·추천 이유 재생성 응답 수신 | durationMs={}", elapsedMillis(startedAt))
+            }
+        } catch (e: TimeoutCancellationException) {
+            log.warn("AI 문구 재생성 시간 초과 | timeoutSeconds={}", properties.timeoutSeconds)
+            throw BusinessException(ErrorCode.AI_SERVICE_TIMEOUT)
+        } catch (e: AiErrorResponseException) {
+            log.warn("AI 문구 재생성 오류 응답 | status={}, body={}", e.status, e.body.take(LOG_BODY_LIMIT))
+            throw BusinessException(ErrorCode.AI_SERVICE_ERROR)
+        } catch (e: CodecException) {
+            log.warn("AI 문구 재생성 응답을 읽을 수 없음 | durationMs={}", elapsedMillis(startedAt), e)
+            throw BusinessException(ErrorCode.AI_INVALID_RESPONSE)
+        } catch (e: WebClientException) {
+            log.warn("AI 문구 재생성 호출 실패 | durationMs={}", elapsedMillis(startedAt), e)
+            throw BusinessException(ErrorCode.AI_SERVICE_ERROR)
+        }
+    }
+
     private fun elapsedMillis(startedAt: Long): Long = (System.nanoTime() - startedAt) / 1_000_000
 
     private class AiErrorResponseException(val status: Int, val body: String) :
@@ -128,6 +161,7 @@ class AiServiceClient(
         const val SCHEDULE_PATH = "/api/v1/ai/schedule"
         const val OPTIMIZE_PATH = "/api/v1/ai/optimize"
         const val ALTERNATIVES_PATH = "/api/v1/ai/alternatives"
+        const val REASONS_PATH = "/api/v1/ai/reasons"
         private const val LOG_BODY_LIMIT = 500
         private val log = LoggerFactory.getLogger(AiServiceClient::class.java)
     }

@@ -105,6 +105,9 @@ class ScheduleApiTest : IntegrationTestSupport() {
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
 
+        // setUp()이 남긴 AI 스텁 응답을 비워 비동기 문구 재생성이 이전 routeDescription을 다시 채우지 않게 한다
+        AiServerStub.reset()
+
         perform(
             post("/api/v1/schedules").jsonBody(
                 mapOf(
@@ -335,6 +338,73 @@ class ScheduleApiTest : IntegrationTestSupport() {
         val text = (1..reader.numberOfPages).joinToString("\n") { PdfTextExtractor(reader).getTextFromPage(it) }
         assertThat(text).contains("부산 아쿠아리움", "해운대 해수욕장", "1일차")
         reader.close()
+    }
+
+    @Test
+    fun `순서를 바꿔 저장하면 비동기로 AI 동선 설명과 새 장소 추천 이유를 채우고 사용자 수정 이유는 유지한다`() {
+        val aiRewriteResponse =
+            """
+            {
+              "dailySchedules": [
+                {
+                  "day": 1,
+                  "routeDescription": "해운대 대구탕으로 점심을 먹고 달맞이길 카페로 이어지는 비 오는 날 동선입니다.",
+                  "places": [
+                    {"step": 1, "placeId": $restaurant, "reason": "AI가 다시 쓴 1번 이유"},
+                    {"step": 2, "placeId": $cafe, "reason": "식사 후 빗소리와 함께 쉬기 좋은 달맞이길 카페입니다."}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비운 뒤 reasons 요청을 검증한다
+        AiServerStub.takeRequest()
+        AiServerStub.respondJson(aiRewriteResponse)
+
+        val request =
+            mapOf(
+                "scheduleId" to day1ScheduleId,
+                "places" to
+                    listOf(
+                        mapOf(
+                            "placeId" to restaurant,
+                            "startTime" to "12:00",
+                            "endTime" to "13:00",
+                            "reason" to "내가 직접 고친 맛집 이유",
+                        ),
+                        mapOf("placeId" to cafe, "startTime" to "13:15", "endTime" to "14:15"),
+                    ),
+            )
+
+        perform(post("/api/v1/schedules").jsonBody(request))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
+
+        val recorded = AiServerStub.takeRequest()
+        assertThat(recorded.path).isEqualTo("/api/v1/ai/reasons")
+
+        // 비동기 DB 반영이 끝날 때까지 최대 3초 대기 후 재조회 확인
+        var updatedDesc: String? = null
+        var cafeReason: String? = null
+        var restaurantReason: String? = null
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (System.currentTimeMillis() < deadline) {
+            val res = perform(get("/api/v1/trips/$tripId")).andReturn().response.contentAsString
+            if (res.contains("해운대 대구탕으로 점심을 먹고")) {
+                val root = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(res)
+                val day1 = root["data"]["dailySchedules"][0]
+                updatedDesc = day1["routeDescription"].asText(null)
+                restaurantReason = day1["places"][0]["reason"].asText(null)
+                cafeReason = day1["places"][1]["reason"].asText(null)
+                break
+            }
+            Thread.sleep(50)
+        }
+
+        assertThat(updatedDesc)
+            .isEqualTo("해운대 대구탕으로 점심을 먹고 달맞이길 카페로 이어지는 비 오는 날 동선입니다.")
+        assertThat(restaurantReason).isEqualTo("내가 직접 고친 맛집 이유")
+        assertThat(cafeReason).isEqualTo("식사 후 빗소리와 함께 쉬기 좋은 달맞이길 카페입니다.")
     }
 
     @Test

@@ -49,6 +49,7 @@ class ScheduleService(
     private val routeLegCalculator: RouteLegCalculator,
     private val scheduleRepository: ScheduleRepository,
     private val tourPlaceRepository: TourPlaceRepository,
+    private val refreshService: ScheduleDescriptionRefreshService,
     private val aiServiceClient: AiServiceClient,
     private val mapService: MapService,
     private val routePreviewService: RoutePreviewService,
@@ -64,6 +65,9 @@ class ScheduleService(
         val replaced = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request) }
         val stops = replaced.stops
         if (!replaced.movesKept) refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
+        replaced.refreshJob?.let { job ->
+            refreshService.refreshAfterEdit(job.scheduleId, job.orderAfter, job.preserveReasonSteps, job.aiRequest)
+        }
         withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
     }
 
@@ -471,6 +475,7 @@ class ScheduleService(
         val items: List<SchedulePlaceRequest>,
         val places: Map<Long, TourPlace>,
     )
+
     companion object {
         private val DEFAULT_START_TIME = LocalTime.of(10, 0)
         private const val DEFAULT_STAY_MINUTES = 60
