@@ -6,6 +6,7 @@ import com.trip.api.support.AiDay
 import com.trip.api.support.AiServerStub
 import com.trip.api.support.AiStop
 import com.trip.api.support.IntegrationTestSupport
+import okhttp3.mockwebserver.MockResponse
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers.containsString
@@ -22,6 +23,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.io.ByteArrayInputStream
+import java.util.concurrent.TimeUnit
 
 class ScheduleApiTest : IntegrationTestSupport() {
     private var aquarium = 0L
@@ -405,6 +407,77 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .isEqualTo("해운대 대구탕으로 점심을 먹고 달맞이길 카페로 이어지는 비 오는 날 동선입니다.")
         assertThat(restaurantReason).isEqualTo("내가 직접 고친 맛집 이유")
         assertThat(cafeReason).isEqualTo("식사 후 빗소리와 함께 쉬기 좋은 달맞이길 카페입니다.")
+    }
+
+    @Test
+    fun `AI 문구가 오기 전에 같은 순서로 이유를 고쳐 다시 저장하면 늦게 온 AI 결과는 버린다`() {
+        val aiRewriteResponse =
+            """
+            {
+              "dailySchedules": [
+                {
+                  "day": 1,
+                  "routeDescription": "늦게 도착한 AI 동선 설명",
+                  "places": [
+                    {"step": 1, "placeId": $restaurant, "reason": "늦게 도착한 AI 1번 이유"},
+                    {"step": 2, "placeId": $aquarium, "reason": "늦게 도착한 AI 2번 이유"}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비우고, AI 재생성 응답은 1초 늦게 준다
+        AiServerStub.takeRequest()
+        AiServerStub.respond(
+            MockResponse()
+                .setHeader("Content-Type", "application/json")
+                .setBody(aiRewriteResponse)
+                .setBodyDelay(1, TimeUnit.SECONDS),
+        )
+
+        // 1) 순서를 바꿔 저장 → 비동기 AI 재생성 시작
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium)),
+                ),
+            ),
+        ).andExpect(status().isOk)
+        assertThat(AiServerStub.takeRequest().path).isEqualTo("/api/v1/ai/reasons")
+
+        // 2) AI가 답하기 전에 같은 순서로 2번 장소 이유만 고쳐 다시 저장 (장소 행이 새로 만들어진다)
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to
+                        listOf(
+                            mapOf("placeId" to restaurant),
+                            mapOf("placeId" to aquarium, "reason" to "내가 고친 아쿠아리움 이유"),
+                        ),
+                ),
+            ),
+        ).andExpect(status().isOk)
+
+        // 3) AI 응답(1초 뒤)과 비동기 반영이 끝날 시간을 기다린 뒤, 고친 이유가 남아 있는지 본다
+        Thread.sleep(2_500)
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].reason").value("내가 고친 아쿠아리움 이유"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].reason").value(nullValue()))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(nullValue()))
+    }
+
+    @Test
+    fun `대체 장소 추천의 반경이 범위를 벗어나면 500이 아니라 400이다`() {
+        perform(
+            get("/api/v1/schedules/$day1ScheduleId/alternatives")
+                .param("placeId", aquarium.toString())
+                .param("radiusMeter", "50"),
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.success").value(false))
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.message").value(containsString("반경은 100m 이상")))
     }
 
     @Test

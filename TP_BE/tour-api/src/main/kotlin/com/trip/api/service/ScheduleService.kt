@@ -20,7 +20,6 @@ import com.trip.api.dto.ScheduleSaveRequest
 import com.trip.core.domain.place.Category
 import com.trip.core.domain.place.TourPlace
 import com.trip.core.domain.place.TourPlaceRepository
-import com.trip.core.domain.schedule.MoveSource
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.ScheduleRepository
 import com.trip.core.domain.trip.Transport
@@ -52,7 +51,6 @@ class ScheduleService(
     private val refreshService: ScheduleDescriptionRefreshService,
     private val aiServiceClient: AiServiceClient,
     private val mapService: MapService,
-    private val routePreviewService: RoutePreviewService,
     transactionManager: PlatformTransactionManager,
 ) {
     private val readOnlyTx = TransactionTemplate(transactionManager).apply { isReadOnly = true }
@@ -66,7 +64,12 @@ class ScheduleService(
         val stops = replaced.stops
         if (!replaced.movesKept) refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
         replaced.refreshJob?.let { job ->
-            refreshService.refreshAfterEdit(job.scheduleId, job.orderAfter, job.preserveReasonSteps, job.aiRequest)
+            refreshService.refreshAfterEdit(
+                job.scheduleId,
+                job.schedulePlaceIds,
+                job.preserveReasonSteps,
+                job.aiRequest,
+            )
         }
         withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
     }
@@ -122,10 +125,9 @@ class ScheduleService(
         }
 
         val resolvedPlaces = items.map { context.places.getValue(requireNotNull(it.placeId)) }
-        val legs =
-            (0 until resolvedPlaces.lastIndex).map { i ->
-                routePreviewService.calculateLeg(resolvedPlaces[i], resolvedPlaces[i + 1], context.transport)
-            }
+        val coordinates = resolvedPlaces.map { Coordinate(it.latitude, it.longitude) }
+        // 저장(PLAN-001)과 같은 계산을 쓴다. 미리보기와 저장 결과가 같고, 계산기의 구간 캐시로 저장할 때 카카오를 다시 묻지 않는다
+        val legs = routeLegCalculator.calculate(coordinates, context.transport)
 
         val orderAfter = items.map { requireNotNull(it.placeId) }
         val routeDesc = if (context.orderBefore == orderAfter) context.baseResponse.routeDescription else null
@@ -148,15 +150,15 @@ class ScheduleService(
                     leg?.let {
                         val backtrack =
                             index > 0 &&
-                                routePreviewService.isBacktrack(
-                                    Coordinate(resolvedPlaces[index - 1].latitude, resolvedPlaces[index - 1].longitude),
-                                    Coordinate(place.latitude, place.longitude),
-                                    Coordinate(resolvedPlaces[index + 1].latitude, resolvedPlaces[index + 1].longitude),
+                                RouteShape.isBacktrack(
+                                    coordinates[index - 1],
+                                    coordinates[index],
+                                    coordinates[index + 1],
                                 )
                         MoveToNextResponse(
                             durationMinutes = it.durationMinutes,
                             distanceMeters = it.distanceMeters,
-                            source = MoveSource.valueOf(it.source.name),
+                            source = it.source,
                             backtrack = backtrack,
                         )
                     }

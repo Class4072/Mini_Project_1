@@ -178,4 +178,35 @@ class RouteLegCalculatorTest {
         assertThat(runBlocking { calculator().calculate(listOf(a), Transport.CAR) }).isEmpty()
         assertThat(runBlocking { calculator().calculate(emptyList(), Transport.CAR) }).isEmpty()
     }
+
+    @Test
+    fun `같은 구간의 카카오 결과는 기억해 두고 다시 묻지 않는다 (미리보기 뒤 저장)`() {
+        kakao { carRoute(distance = 2_600, duration = 420) }
+        val calculator = calculator()
+
+        val preview = runBlocking { calculator.calculate(listOf(a, b), Transport.CAR) }.single()
+        val save = runBlocking { calculator.calculate(listOf(a, b), Transport.CAR) }.single()
+
+        assertThat(save).isEqualTo(preview).isEqualTo(RouteLeg(2_600, 7, MoveSource.KAKAO))
+        assertThat(server.requestCount).isEqualTo(1)
+        // 이동수단이 다르면 다른 구간이다
+        runBlocking { calculator.calculate(listOf(a, b), Transport.WALK) }
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `카카오가 실패한 구간은 기억하지 않고 다음 계산에서 다시 묻는다`() {
+        var calls = 0
+        kakao {
+            calls++
+            if (calls == 1) MockResponse().setResponseCode(500) else carRoute(distance = 2_600, duration = 420)
+        }
+        val calculator = calculator()
+
+        val first = runBlocking { calculator.calculate(listOf(a, b), Transport.CAR) }.single()
+        val second = runBlocking { calculator.calculate(listOf(a, b), Transport.CAR) }.single()
+
+        assertThat(first.source).isEqualTo(MoveSource.ESTIMATE)
+        assertThat(second).isEqualTo(RouteLeg(2_600, 7, MoveSource.KAKAO))
+    }
 }

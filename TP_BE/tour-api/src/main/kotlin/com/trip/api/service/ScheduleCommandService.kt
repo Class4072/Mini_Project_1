@@ -97,7 +97,7 @@ class ScheduleCommandService(
             if (!sameOrder && items.isNotEmpty()) {
                 DescriptionRefreshJob(
                     scheduleId = scheduleId,
-                    orderAfter = orderAfter,
+                    schedulePlaceIds = schedule.places.map { it.id },
                     preserveReasonSteps = preserveReasonSteps,
                     aiRequest = buildRewriteRequest(schedule, items, places),
                 )
@@ -211,10 +211,14 @@ data class RouteStops(
 /** PLAN-001 저장 결과. movesKept면 이전 이동 정보를 옮겼으므로 다시 계산하지 않아도 된다 */
 data class ReplacedPlaces(val stops: RouteStops, val movesKept: Boolean, val refreshJob: DescriptionRefreshJob? = null)
 
-/** 커밋 후 비동기 AI 문구 재생성에 필요한 입력 스냅샷 (이슈 #46) */
+/**
+ * 커밋 후 비동기 AI 문구 재생성에 필요한 입력 스냅샷 (이슈 #46).
+ * schedulePlaceIds: 이번 저장으로 새로 쓴 장소 행 ID. PLAN-001은 저장할 때마다 행을 새로 만들므로,
+ * AI 결과가 올 때 행 ID가 다르면 그 사이 다시 저장된 것이다 (순서가 같아도 이유·메모를 고쳤을 수 있다, 이슈 #61).
+ */
 data class DescriptionRefreshJob(
     val scheduleId: Long,
-    val orderAfter: List<Long>,
+    val schedulePlaceIds: List<Long>,
     val preserveReasonSteps: Set<Int>,
     val aiRequest: AiRewriteReasonsRequest,
 )

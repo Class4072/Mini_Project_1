@@ -12,12 +12,18 @@ import jakarta.persistence.Id
 import jakarta.persistence.JoinColumn
 import jakarta.persistence.ManyToOne
 import jakarta.persistence.Table
+import org.hibernate.annotations.DynamicUpdate
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import java.time.LocalTime
 
-/** 일정의 방문 장소 (DATABASE.md 4.10). 체류 시간은 end_time - start_time 으로 계산한다. */
+/**
+ * 일정의 방문 장소 (DATABASE.md 4.10). 체류 시간은 end_time - start_time 으로 계산한다.
+ * @DynamicUpdate: 바뀐 컬럼만 UPDATE한다. 편집 저장 뒤 이동 정보 저장(move_*)과 비동기 AI 문구 갱신(reason)이
+ * 같은 행을 따로 고칠 때, 트랜잭션이 겹쳐도 서로의 값을 옛 값으로 덮지 않게 한다 (이슈 #61).
+ */
 @Entity
+@DynamicUpdate
 @Table(name = "schedule_places")
 class SchedulePlace(
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
