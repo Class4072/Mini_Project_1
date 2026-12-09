@@ -60,6 +60,10 @@ class ScheduleApiTest : IntegrationTestSupport() {
             )
         tripId = detail["tripId"].asLong()
         day1ScheduleId = detail["dailySchedules"][0]["scheduleId"].asLong()
+        // TR-001 요청을 비우고, 이후 AI 호출은 테스트가 응답을 정하지 않으면 실패(500)로 답하게 한다.
+        // 그대로 두면 순서를 바꿔 저장할 때 도는 비동기 문구 갱신(#46)이 TR-001 응답을 받아 그 안의 동선 설명을
+        // 다시 채우고, 조회 시점에 따라 테스트가 흔들린다 (CI에서만 실패하던 문제)
+        AiServerStub.reset()
     }
 
     @Test
@@ -359,8 +363,6 @@ class ScheduleApiTest : IntegrationTestSupport() {
               ]
             }
             """.trimIndent()
-        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비운 뒤 reasons 요청을 검증한다
-        AiServerStub.takeRequest()
         AiServerStub.respondJson(aiRewriteResponse)
 
         val request =
@@ -426,8 +428,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
               ]
             }
             """.trimIndent()
-        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비우고, AI 재생성 응답은 1초 늦게 준다
-        AiServerStub.takeRequest()
+        // AI 재생성 응답은 1초 늦게 준다
         AiServerStub.respond(
             MockResponse()
                 .setHeader("Content-Type", "application/json")
@@ -502,8 +503,6 @@ class ScheduleApiTest : IntegrationTestSupport() {
               ]
             }
             """.trimIndent()
-        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비운 뒤 alternatives 요청을 검증한다
-        AiServerStub.takeRequest()
         AiServerStub.respondJson(aiAltResponse)
 
         perform(get("/api/v1/schedules/$day1ScheduleId/alternatives").param("placeId", aquarium.toString()))
@@ -541,8 +540,6 @@ class ScheduleApiTest : IntegrationTestSupport() {
               "suggestion": "달맞이길 카페은(는) 부산 아쿠아리움 바로 다음 순서가 28분 더 짧아요"
             }
             """.trimIndent()
-        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비운 뒤 optimize 요청을 검증한다
-        AiServerStub.takeRequest()
         AiServerStub.respondJson(aiOptimizeResponse)
 
         val request =
