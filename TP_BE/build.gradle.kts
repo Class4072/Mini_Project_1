@@ -39,15 +39,15 @@ subprojects {
         }
     }
 
-    // Java 17 이상 어떤 JDK로 빌드해도 17 바이트코드로 낸다 (BACKEND.md 1장: Java 17+ LTS)
+    // JDK 21로 빌드하고 21 바이트코드로 낸다. Docker 이미지(eclipse-temurin:21)·CI(java-version 21)와 같다 (decisions/0025)
     extensions.configure<JavaPluginExtension> {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     extensions.configure<KotlinJvmProjectExtension> {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_17)
+            jvmTarget.set(JvmTarget.JVM_21)
             javaParameters.set(true)
             freeCompilerArgs.addAll("-Xjsr305=strict")
         }
