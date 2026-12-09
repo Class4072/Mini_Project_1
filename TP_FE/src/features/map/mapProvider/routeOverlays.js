@@ -98,10 +98,10 @@ function setShown(element, shown) {
 }
 
 // 일차 동선을 그리고, 모두 지우는 함수를 돌려준다.
-// stops: [{ step, name, lat, lng, timeLabel, nextMoveLabel }] (방문 순서)
+// stops: [{ step, name, lat, lng, timeLabel, nextMoveLabel, nextMoveBacktrack }] (방문 순서)
 // - 번호 마커·이름표·구간 칩: 각각 CustomOverlay (겹침 순서는 Z_INDEX)
 // - 방문 순서 선: Polyline (응답 좌표를 순서대로 잇는다. 도로 경로가 아님)
-// - 구간 칩은 nextMoveLabel 이 있는 구간만. 이름표·칩은 화면 좌표로 겹침을 계산해 숨기고,
+// - 구간 칩은 nextMoveLabel 이 있는 구간만. 되돌아가는 구간(nextMoveBacktrack)은 경고 스타일. 이름표·칩은 화면 좌표로 겹침을 계산해 숨기고,
 //   확대 수준이 바뀌면(zoom_changed) 다시 계산한다 (routeLayout.js)
 export function renderRoute(
   maps,
@@ -129,7 +129,10 @@ export function renderRoute(
   stops.forEach((stop, index) => {
     const next = stops[index + 1];
     if (!next || !stop.nextMoveLabel) return;
-    const chip = span(styles.chip, stop.nextMoveLabel);
+    const chipClass = stop.nextMoveBacktrack
+      ? `${styles.chip} ${styles.chipBacktrack}`
+      : styles.chip;
+    const chip = span(chipClass, stop.nextMoveLabel);
     chip.setAttribute("data-route-chip", String(stop.step));
     chips.push({ step: stop.step, element: chip });
     addOverlay({

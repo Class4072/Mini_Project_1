@@ -27,6 +27,12 @@
   font-weight: 700;
 }
 
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .body {
   margin: 0;
   font-size: 13px;
@@ -73,6 +79,25 @@
 
 .secondary:focus-visible,
 .primary:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+/* 미리보기 실패 시 [다시 계산] — 동선 카드의 [처음 일정으로 되돌리기]와 같은 텍스트 버튼 */
+.retry {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--color-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.retry:focus-visible {
   outline: 2px solid var(--color-secondary);
   outline-offset: 2px;
 }

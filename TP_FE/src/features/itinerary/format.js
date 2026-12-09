@@ -47,6 +47,27 @@ export function formatDistance(meters) {
   return `${Number((meters / 1000).toFixed(1))}km`;
 }
 
+// 차이 표시 부호: 늘면 "+", 줄면 "−"(U+2212 마이너스 기호), 같으면 "변화 없음"
+export const MINUS_SIGN = "\u2212";
+export const NO_CHANGE_LABEL = "변화 없음";
+
+function formatDiff(value, formatAbs) {
+  if (!Number.isFinite(value)) return null;
+  const rounded = Math.round(value);
+  if (rounded === 0) return NO_CHANGE_LABEL;
+  return `${rounded > 0 ? "+" : MINUS_SIGN}${formatAbs(Math.abs(rounded))}`;
+}
+
+// 이동 시간 차이(분): -8 → "−8분", 75 → "+1시간 15분", 0 → "변화 없음"
+export function formatDurationDiff(minutes) {
+  return formatDiff(minutes, formatDuration);
+}
+
+// 이동 거리 차이(m): -5300 → "−5.3km", 400 → "+400m", 0 → "변화 없음"
+export function formatDistanceDiff(meters) {
+  return formatDiff(meters, formatDistance);
+}
+
 // 출발·도착일 → "2박 3일" / "당일치기"
 export function formatNightsDays(startDate, endDate) {
   const start = parseDate(startDate);

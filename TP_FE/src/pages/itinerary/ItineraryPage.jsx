@@ -37,6 +37,7 @@ function toStops(day) {
     lng: place.longitude,
     timeLabel: place.timeRangeLabel,
     nextMoveLabel: place.moveToNext?.durationLabel ?? null, // 없으면(null) 칩을 그리지 않는다
+    nextMoveBacktrack: place.moveToNext?.backtrack === true, // 되돌아가는 구간 칩은 경고 스타일
   }));
 }
 
@@ -45,6 +46,7 @@ function ItineraryView({ trip }) {
   // 편집(순서 변경·삭제): 저장 전까지 화면 안에서만 바뀐다. days 는 편집이 반영된 화면용 일정.
   const {
     days,
+    baseDays,
     hasChanges,
     changedFromInitial,
     movePlace,
@@ -55,8 +57,8 @@ function ItineraryView({ trip }) {
     applyPreview,
   } = useItineraryDraft(trip.days);
   // 미리보기(#41): 순서가 바뀐 일차의 시각·이동 정보를 다시 계산해 days 에 반영한다.
-  // 상태(loading·error) 표시는 다음 단계 — 지금은 결과만 반영
-  useSchedulePreview({ days, onPreviewed: applyPreview });
+  // 상태(loading·error)는 비교 패널에 보인다
+  const preview = useSchedulePreview({ days, onPreviewed: applyPreview });
   const viewTrip = useMemo(() => ({ ...trip, days }), [trip, days]);
   const [dayIndex, setDayIndex] = useState(0);
   // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.
@@ -183,6 +185,10 @@ function ItineraryView({ trip }) {
             <RouteChangeNotice
               saving={saving}
               restoresInitial={day.restoresInitial === true}
+              status={preview.status[dayIndex]}
+              before={baseDays[dayIndex] ?? null}
+              after={day.previewed ? day : null}
+              onRetry={() => preview.retry(dayIndex)}
               onRevert={() => revertDay(dayIndex)}
               onApply={() => saveState.save([dayIndex])}
             />

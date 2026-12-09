@@ -52,7 +52,7 @@ describe("useSchedulePreview", () => {
     const calls = deferredPreview();
     const { result } = setup([day(["101-2", "101-1"]), clean]);
     expect(PREVIEW_DEBOUNCE_MS).toBe(400);
-    expect(result.current).toEqual({ 0: PREVIEW_STATUS.LOADING, 1: PREVIEW_STATUS.IDLE });
+    expect(result.current.status).toEqual({ 0: PREVIEW_STATUS.LOADING, 1: PREVIEW_STATUS.IDLE });
 
     act(() => jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS - 1));
     expect(previewSchedule).not.toHaveBeenCalled();
@@ -82,7 +82,7 @@ describe("useSchedulePreview", () => {
     const previewDay = { scheduleId: 101, places: [] };
     await act(async () => calls[0].resolve(previewDay));
     expect(onPreviewed).toHaveBeenCalledWith(0, ["101-3", "101-2", "101-1"], previewDay);
-    expect(result.current[0]).toBe(PREVIEW_STATUS.IDLE);
+    expect(result.current.status[0]).toBe(PREVIEW_STATUS.IDLE);
 
     // 미리보기가 반영돼 days 가 새로 와도 순서가 같으면 다시 부르지 않는다
     rerender({ days: [day(["101-3", "101-2", "101-1"], { previewed: true })] });
@@ -99,7 +99,7 @@ describe("useSchedulePreview", () => {
     rerender({ days: [day(["101-2", "101-3", "101-1"])] });
     expect(calls[0].signal.aborted).toBe(true);
     await act(async () => {});
-    expect(result.current[0]).toBe(PREVIEW_STATUS.LOADING);
+    expect(result.current.status[0]).toBe(PREVIEW_STATUS.LOADING);
 
     act(() => jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS));
     expect(calls).toHaveLength(2);
@@ -112,7 +112,7 @@ describe("useSchedulePreview", () => {
     act(() => jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS));
     rerender({ days: [clean] });
     expect(calls[0].signal.aborted).toBe(true);
-    expect(result.current[0]).toBe(PREVIEW_STATUS.IDLE);
+    expect(result.current.status[0]).toBe(PREVIEW_STATUS.IDLE);
 
     rerender({ days: [day(["101-1", "101-2"], { restoresInitial: true })] });
     act(() => jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS));
@@ -123,8 +123,26 @@ describe("useSchedulePreview", () => {
     previewSchedule.mockRejectedValue(new Error(PREVIEW_FAILED_MESSAGE));
     const { result, onPreviewed } = setup([clean, day(["101-2", "101-1"])]);
     await act(async () => jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS));
-    expect(result.current).toEqual({ 0: PREVIEW_STATUS.IDLE, 1: PREVIEW_STATUS.ERROR });
+    expect(result.current.status).toEqual({ 0: PREVIEW_STATUS.IDLE, 1: PREVIEW_STATUS.ERROR });
     expect(onPreviewed).not.toHaveBeenCalled();
+  });
+
+  it("retry: error 인 일차를 같은 순서로 바로 다시 부른다 (error 가 아니면 무시)", async () => {
+    previewSchedule.mockRejectedValueOnce(new Error(PREVIEW_FAILED_MESSAGE));
+    const { result, onPreviewed } = setup([day(["101-2", "101-1"]), clean]);
+    await act(async () => jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS));
+    expect(result.current.status[0]).toBe(PREVIEW_STATUS.ERROR);
+
+    act(() => result.current.retry(1)); // error 아님 → 무시
+    expect(previewSchedule).toHaveBeenCalledTimes(1);
+
+    const previewDay = { scheduleId: 101, places: [] };
+    previewSchedule.mockResolvedValueOnce(previewDay);
+    await act(async () => result.current.retry(0)); // 디바운스 없이 바로
+    expect(previewSchedule).toHaveBeenCalledTimes(2);
+    expect(previewSchedule.mock.calls[1][0]).toEqual(previewSchedule.mock.calls[0][0]);
+    expect(onPreviewed).toHaveBeenCalledWith(0, ["101-2", "101-1"], previewDay);
+    expect(result.current.status[0]).toBe(PREVIEW_STATUS.IDLE);
   });
 
   it("언마운트하면 대기·진행 중인 요청을 모두 취소한다", () => {

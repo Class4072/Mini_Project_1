@@ -6,7 +6,8 @@ import styles from "./RouteSummaryCard.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 왼쪽 위 동선 설명 카드. 이동 시간·거리·AI 설명은 값이 있을 때만 보여준다 (없으면 null).
-// 순서를 바꾼 일차(day.dirty)는 이 값들이 비어 있고, 대신 "저장 후 다시 계산" 한 줄을 보인다.
+// 순서를 바꾼 일차(day.dirty)는 미리보기(#41) 전까지 이 값들이 비어 있고, 대신 "저장 후 다시 계산" 한 줄을 보인다.
+// 미리보기가 반영되면(day.previewed) 이동 시간·거리는 미리보기 값이고 그 한 줄은 숨긴다 (AI 설명 안내는 비교 패널).
 // [처음 일정으로 되돌리기]: 그 일차가 이 화면에서 처음 받은 일정과 순서·구성이 다를 때만(canRestoreInitial).
 // 누르면 처음 일정으로 되돌린 draft 가 된다(저장은 하지 않음).
 export default function RouteSummaryCard({
@@ -70,7 +71,7 @@ export default function RouteSummaryCard({
         </button>
       </div>
 
-      {day.dirty && !day.restoresInitial && (
+      {day.dirty && !day.restoresInitial && !day.previewed && (
         <p className={styles.staleNote}>순서가 바뀌어 저장 후 다시 계산돼요</p>
       )}
       {day.routeDescription && (

@@ -116,7 +116,7 @@ describe("ItineraryPage 순서 편집 (1단계)", () => {
     expect(summary.getByText("순서가 바뀌어 저장 후 다시 계산돼요")).toBeInTheDocument();
     expect(summary.queryByText("AI 동선 설명")).not.toBeInTheDocument();
     expect(summary.queryByText("이동 시간")).not.toBeInTheDocument();
-    expect(notice()).toHaveTextContent("저장하면 이동 시간과 거리를 다시 계산해요");
+    expect(notice()).toHaveTextContent("이동 시간을 다시 계산하고 있어요…"); // 미리보기 계산 중 (#41)
     expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
 
     // 지도: 새 순서·번호로 다시 그리고 구간 칩 없음. 범위는 다시 맞추지 않는다 (결정 0017)
@@ -285,7 +285,7 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       expect(moveInfos()).toHaveLength(0);
       expect(within(timeline()).getAllByText("시간 미정")).toHaveLength(3);
       expect(screen.queryByText(/^순서 변경 · 기존/)).not.toBeInTheDocument();
-      expect(notice()).toHaveTextContent("저장하면 이동 시간과 거리를 다시 계산해요");
+      expect(notice()).toHaveTextContent("이동 시간을 다시 계산하고 있어요…"); // 미리보기 계산 중 (#41)
     });
 
     it("마지막 장소까지 지우면 '이 날은 일정이 없어요', 되돌리면 복구된다", async () => {
@@ -548,7 +548,7 @@ describe("ItineraryPage 처음 일정으로 되돌리기", () => {
     drag("101-1004", "101-1003");
     expect(within(timeline()).getAllByText("시간 미정")).toHaveLength(4);
     expect(moveInfos()).toHaveLength(0);
-    expect(notice()).toHaveTextContent("저장하면 이동 시간과 거리를 다시 계산해요");
+    expect(notice()).toHaveTextContent("이동 시간을 다시 계산하고 있어요…"); // 미리보기 계산 중 (#41)
     expect(screen.getByText("순서가 바뀌어 저장 후 다시 계산돼요")).toBeInTheDocument();
   });
 

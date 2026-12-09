@@ -104,14 +104,23 @@ const TimelineCard = memo(function TimelineCard({ place, selected, onSelect, han
   );
 });
 
+export const BACKTRACK_LABEL = "되돌아감";
+
+// 카드 사이 이동 정보. 미리보기(#41)에서 되돌아가는 구간(backtrack)이면 작은 "되돌아감" 표시
 function MoveInfo({ move, transport }) {
   const Icon = TRANSPORT_ICONS[transport] ?? CarIcon;
   const label = [move.durationLabel, move.distanceLabel].filter(Boolean).join(" ");
+  const ariaLabel = `다음 장소까지 이동 ${label}${move.backtrack ? ", 되돌아가는 구간" : ""}`;
   return (
-    <div className={styles.move} role="note" aria-label={`다음 장소까지 이동 ${label}`}>
+    <div className={styles.move} role="note" aria-label={ariaLabel}>
       <Icon size={18} />
       {move.durationLabel && <span className={styles.moveTime}>{move.durationLabel}</span>}
       {move.distanceLabel && <span className={styles.moveDist}>{move.distanceLabel}</span>}
+      {move.backtrack && (
+        <span className={styles.moveBacktrack} aria-hidden="true">
+          {BACKTRACK_LABEL}
+        </span>
+      )}
     </div>
   );
 }
@@ -169,7 +178,7 @@ const SortableTimelineItem = memo(function SortableTimelineItem({
 });
 
 // 하단 가로 타임라인. 손잡이를 끌어(또는 키보드로) 같은 일차 안에서 순서를 바꾼다.
-// 카드 사이 이동 정보는 moveToNext 가 있을 때만, 드래그 중에는 모두 숨긴다.
+// 카드 사이 이동 정보는 moveToNext 가 있을 때만, 드래그 중에는 모두 숨긴다. 되돌아가는 구간은 "되돌아감" 표시.
 // onMove(fromIndex, toIndex): 화면 안 순서만 바뀐다 (저장은 헤더 [저장] / 비교 패널 [이대로 적용]).
 // disabled: 저장 중에는 순서를 바꿀 수 없다.
 export default function Timeline({
