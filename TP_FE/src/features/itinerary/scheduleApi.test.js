@@ -20,6 +20,8 @@ import {
   stayMinutes,
 } from "./scheduleApi.mock";
 import { MOCK_TRIP } from "./tripApi.mock";
+import { applyDraftToDay, toScheduleSaveRequest } from "./itineraryDraft";
+import { toDayView } from "./toTripView";
 
 jest.mock("../../api/client", () => ({ apiClient: { post: jest.fn() } }));
 
@@ -339,5 +341,36 @@ describe("scheduleApi.mock 미리보기 (schedule-edit-rules 2장)", () => {
     });
     expect(saved.routeDescription).toBe(MOCK_TRIP.dailySchedules[0].routeDescription);
     expect(preview([{ placeId: 2001 }], 999)).toBeNull();
+  });
+});
+
+describe("미리보기 → 저장 (mock)", () => {
+  beforeEach(() => resetSaveScheduleMock());
+
+  it("미리보기 시각을 보내 저장하면 다시 받은 일차의 체류 시간이 유지된다", () => {
+    const saved = toDayView({ ...MOCK_TRIP.dailySchedules[2], tripId: MOCK_TRIP.tripId });
+    const order = [saved.places[0].uid, saved.places[2].uid, saved.places[1].uid];
+    const draftView = applyDraftToDay(saved, order, saved);
+    expect(draftView.places.every((p) => p.timePending)).toBe(true);
+
+    const previewDay = toDayView(
+      buildPreviewScheduleMockResponse(toScheduleSaveRequest(draftView)),
+    );
+    const previewedView = applyDraftToDay(saved, order, saved, { order, day: previewDay });
+    expect(previewedView.previewed).toBe(true);
+    const stays = previewedView.places.map((p) => p.stayTimeMinutes);
+    expect(stays).toEqual([90, 90, 70]); // 순서가 바뀌어도 장소별 체류 시간 그대로
+
+    const request = toScheduleSaveRequest(previewedView);
+    const after = toDayView(buildSaveScheduleMockResponse(request));
+    expect(after.places.map((p) => p.stayTimeMinutes)).toEqual(stays);
+    expect(after.places.map((p) => p.timeRangeLabel)).toEqual(
+      previewedView.places.map((p) => p.timeRangeLabel),
+    );
+
+    // 미리보기 없이 저장하면 시각이 없어 체류 시간도 사라진다 (기존 제한)
+    resetSaveScheduleMock();
+    const blind = toDayView(buildSaveScheduleMockResponse(toScheduleSaveRequest(draftView)));
+    expect(blind.places.every((p) => p.stayTimeMinutes === null)).toBe(true);
   });
 });

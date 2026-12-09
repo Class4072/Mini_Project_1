@@ -490,4 +490,16 @@ describe("미리보기 결과 반영 (#41)", () => {
 
     expect(editReducer(state, { type: "restoreInitial", dayIndex: 0 }).preview).toEqual({});
   });
+
+  it("저장 요청: 미리보기가 반영된 일차는 미리보기 시각을 보낸다 (없으면 시각 없음)", () => {
+    const state = previewed(moved());
+    const request = toScheduleSaveRequest(view(state)[0]);
+    expect(request.places.map((p) => [p.startTime, p.endTime])).toEqual([
+      ["07:00", "07:40"],
+      ["08:00", "08:40"],
+      ["09:00", "09:40"],
+    ]);
+    const withoutPreview = toScheduleSaveRequest(view(moved())[0]);
+    expect(withoutPreview.places.every((p) => !("startTime" in p) && !("endTime" in p))).toBe(true);
+  });
 });

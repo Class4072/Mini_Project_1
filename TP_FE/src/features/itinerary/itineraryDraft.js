@@ -19,7 +19,7 @@
  *   - 미리보기 결과가 없으면(계산 중·실패) 이동 정보(moveToNext·일자 합계·지도 구간 칩)는 숨기고,
  *     방문 시각은 "시간 미정"(timePending)
  *   - AI 동선 설명(routeDescription)은 미리보기가 있어도 숨긴다 (화면은 대신 "저장 후 다시 계산" 안내)
- *   - 저장할 때는 시각을 보내지 않는다
+ *   - 저장할 때 시각은 미리보기가 있으면 미리보기 값을, 없으면 보내지 않는다 (toScheduleSaveRequest)
  *   - 예외: 처음 일정과 장소·순서가 완전히 같으면(restoresInitial) 순서가 같으니 처음 값이 정확하다 →
  *     미리보기는 쓰지 않고 처음 일정의 시각·체류 시간·이동 정보·일자 합계·AI 동선 설명을 그대로 보이고,
  *     저장 때 시각도 보낸다
@@ -230,15 +230,17 @@ export function applyDraft(days, draft, initialDays = [], preview = EMPTY_PREVIE
  * PLAN-001 요청 본문. PLAN-001 은 그 일차 방문 장소를 통째로 바꾸므로 reason·memo 를 빼면 지워진다.
  * → 화면용 일차(applyDraftToDay 결과)의 장소에서 placeId·reason·memo 를 그대로 보낸다
  *   (toTripView 가 응답 값을 앞뒤 공백만 정리해 담은 원래 값. 표시용 라벨 아님).
- * 바뀐 일차(dirty)는 시각을 보내지 않는다 (예전 순서 기준 시각이라 틀림).
- * 안 바뀐 일차와 처음 일정 그대로 되돌린 일차(restoresInitial)는 시각도 그대로 보낸다.
+ * 시각(startTime·endTime):
+ *   - 안 바뀐 일차, 처음 일정 그대로 되돌린 일차(restoresInitial): 그대로 보낸다
+ *   - 바뀐 일차에 같은 순서의 미리보기가 반영돼 있으면(previewed): 미리보기 시각을 보낸다 (결정 0024)
+ *   - 바뀐 일차에 미리보기가 없으면(계산 중·실패): 보내지 않는다 (예전 순서 기준 시각이라 틀림)
  */
 export function toScheduleSaveRequest(viewDay) {
   return {
     scheduleId: viewDay.scheduleId,
     places: viewDay.places.map((place) => {
       const item = { placeId: place.placeId, reason: place.reason, memo: place.memo };
-      if (!viewDay.dirty || viewDay.restoresInitial) {
+      if (!viewDay.dirty || viewDay.restoresInitial || viewDay.previewed) {
         item.startTime = place.startTime;
         item.endTime = place.endTime;
       }
