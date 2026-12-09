@@ -8,6 +8,7 @@ import com.trip.core.domain.region.Region
 import com.trip.core.domain.schedule.MoveSource
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.SchedulePlace
+import com.trip.core.domain.schedule.ScheduleStop
 import com.trip.core.domain.trip.CompanionType
 import com.trip.core.domain.trip.PlacesPerDay
 import com.trip.core.domain.trip.StartTimeOption
@@ -140,9 +141,32 @@ data class DailyScheduleResponse(
     val places: List<SchedulePlaceResponse>,
 ) {
     companion object {
-        fun of(schedule: Schedule): DailyScheduleResponse {
-            val places = schedule.places.mapIndexed { index, place ->
-                SchedulePlaceResponse.of(place, isLast = index == schedule.places.lastIndex)
+        fun of(schedule: Schedule): DailyScheduleResponse =
+            build(schedule, schedule.places, schedule.routeDescription) { stop -> (stop as SchedulePlace).memo }
+
+        /**
+         * 일정 원본(TR-001로 AI가 처음 만든 일정, 이슈 #45). 날씨는 일정과 같고, 장소·시각·추천 이유·이동 정보·동선 설명은 원본 값이다.
+         * 메모는 사용자 기록이라 원본에 없다. 지금 일정에서 같은 장소의 메모를 넣어, 원본으로 되돌려 저장해도 메모가 지워지지 않게 한다.
+         */
+        fun original(schedule: Schedule): DailyScheduleResponse {
+            val memoByPlaceId =
+                schedule.places
+                    .filter { it.memo != null }
+                    .groupBy { it.place.id }
+                    .mapValues { (_, places) -> places.first().memo }
+            return build(schedule, schedule.originalPlaces, schedule.originalRouteDescription) { stop ->
+                memoByPlaceId[stop.place.id]
+            }
+        }
+
+        private fun build(
+            schedule: Schedule,
+            stops: List<ScheduleStop>,
+            routeDescription: String?,
+            memoOf: (ScheduleStop) -> String?,
+        ): DailyScheduleResponse {
+            val places = stops.mapIndexed { index, stop ->
+                SchedulePlaceResponse.of(stop, memoOf(stop), isLast = index == stops.lastIndex)
             }
             // 합계는 저장하지 않고 구간을 더한다. 일부만 있으면 실제보다 작게 보이므로 비워 둔다.
             val moves = places.dropLast(1).mapNotNull { it.moveToNext }
@@ -154,7 +178,7 @@ data class DailyScheduleResponse(
                 weatherCondition = schedule.weatherCondition,
                 temperature = schedule.temperature,
                 precipitationProbability = schedule.precipitationProb,
-                routeDescription = schedule.routeDescription,
+                routeDescription = routeDescription,
                 totalMoveMinutes = if (complete) moves.sumOf { it.durationMinutes } else null,
                 totalDistanceMeters = if (complete) moves.sumOf { it.distanceMeters } else null,
                 places = places,
@@ -184,10 +208,10 @@ data class SchedulePlaceResponse(
     val moveToNext: MoveToNextResponse? = null,
 ) {
     companion object {
-        fun of(schedulePlace: SchedulePlace, isLast: Boolean): SchedulePlaceResponse {
-            val place = schedulePlace.place
+        fun of(stop: ScheduleStop, memo: String?, isLast: Boolean): SchedulePlaceResponse {
+            val place = stop.place
             return SchedulePlaceResponse(
-                step = schedulePlace.visitOrder,
+                step = stop.visitOrder,
                 placeId = place.id,
                 placeName = place.name,
                 category = place.category,
@@ -196,12 +220,12 @@ data class SchedulePlaceResponse(
                 imageUrl = place.imageUrl,
                 latitude = place.latitude,
                 longitude = place.longitude,
-                startTime = schedulePlace.startTime,
-                endTime = schedulePlace.endTime,
-                stayTimeMinutes = stayMinutes(schedulePlace.startTime, schedulePlace.endTime),
-                reason = schedulePlace.reason,
-                memo = schedulePlace.memo,
-                moveToNext = if (isLast) null else MoveToNextResponse.of(schedulePlace),
+                startTime = stop.startTime,
+                endTime = stop.endTime,
+                stayTimeMinutes = stayMinutes(stop.startTime, stop.endTime),
+                reason = stop.reason,
+                memo = memo,
+                moveToNext = if (isLast) null else MoveToNextResponse.of(stop),
             )
         }
 
@@ -226,10 +250,10 @@ data class MoveToNextResponse(
     val backtrack: Boolean = false,
 ) {
     companion object {
-        fun of(schedulePlace: SchedulePlace): MoveToNextResponse? {
-            val minutes = schedulePlace.moveDurationMinutes ?: return null
-            val meters = schedulePlace.moveDistanceMeters ?: return null
-            val source = schedulePlace.moveSource ?: return null
+        fun of(stop: ScheduleStop): MoveToNextResponse? {
+            val minutes = stop.moveDurationMinutes ?: return null
+            val meters = stop.moveDistanceMeters ?: return null
+            val source = stop.moveSource ?: return null
             return MoveToNextResponse(minutes, meters, source)
         }
     }

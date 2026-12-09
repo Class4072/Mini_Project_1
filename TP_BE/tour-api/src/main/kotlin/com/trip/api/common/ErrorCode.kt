@@ -8,6 +8,7 @@ enum class ErrorCode(val status: HttpStatus, val message: String) {
     PLACE_NOT_FOUND(HttpStatus.BAD_REQUEST, "존재하지 않는 장소가 포함되어 있습니다."),
     TRIP_NOT_FOUND(HttpStatus.NOT_FOUND, "여행을 찾을 수 없습니다."),
     SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "일정을 찾을 수 없습니다."),
+    SCHEDULE_ORIGINAL_NOT_FOUND(HttpStatus.NOT_FOUND, "처음 만든 일정이 보관되지 않은 일정입니다."),
     SHARE_NOT_FOUND(HttpStatus.NOT_FOUND, "공유 링크를 찾을 수 없습니다."),
     SHARE_EXPIRED(HttpStatus.GONE, "만료된 공유 링크입니다."),
     AI_SERVICE_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "일정 만들기가 오래 걸려 멈췄습니다. 잠시 후 다시 시도해 주세요."),

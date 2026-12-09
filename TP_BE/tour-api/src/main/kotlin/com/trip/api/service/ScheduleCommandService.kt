@@ -12,8 +12,8 @@ import com.trip.api.dto.ScheduleSaveRequest
 import com.trip.core.domain.place.TourPlace
 import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.schedule.Schedule
-import com.trip.core.domain.schedule.SchedulePlace
 import com.trip.core.domain.schedule.ScheduleRepository
+import com.trip.core.domain.schedule.ScheduleStop
 import com.trip.core.domain.trip.Transport
 import com.trip.core.domain.trip.TripRepository
 import org.slf4j.LoggerFactory
@@ -63,9 +63,17 @@ class ScheduleCommandService(
         val previousReasonByPlaceId = schedule.places.associate { it.place.id to it.reason }
         val orderAfter = items.map { requireNotNull(it.placeId) }
         val sameOrder = orderBefore == orderAfter
-        if (!sameOrder) schedule.clearRouteDescription()
-        // 순서가 같으면 구간도 같다. 시간·메모만 고친 저장에서 길찾기(무료 쿼터)를 다시 쓰지 않도록 이전 값을 옮긴다
-        val keptMoves = if (sameOrder) completeMoves(schedule.places) else null
+        // 원본(AI 생성본)과 장소·순서가 같으면 동선 설명을 원본 값으로 되살린다 (이슈 #45). 순서만 바뀌었으면 비운다
+        val restoresOriginal = schedule.isOriginalOrder(orderAfter)
+        when {
+            restoresOriginal -> schedule.updateRouteDescription(schedule.originalRouteDescription)
+            !sameOrder -> schedule.clearRouteDescription()
+        }
+        // 순서가 같으면 구간도 같다. 시간·메모만 고친 저장에서 길찾기(무료 쿼터)를 다시 쓰지 않도록 이전 값을 옮긴다.
+        // 원본으로 되돌린 순서면 원본의 이동 정보를 쓴다
+        val keptMoves =
+            (if (sameOrder) completeMoves(schedule.places) else null)
+                ?: (if (restoresOriginal) completeMoves(schedule.originalPlaces) else null)
 
         schedule.clearPlaces()
         // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
@@ -93,8 +101,9 @@ class ScheduleCommandService(
         }
         // 새 행의 ID를 받아야 이동 정보를 저장할 때 같은 행인지 확인할 수 있다
         scheduleRepository.flush()
+        // 원본으로 되돌렸으면 원본 동선 설명을 되살렸으므로 AI 문구를 다시 만들지 않는다
         val refreshJob =
-            if (!sameOrder && items.isNotEmpty()) {
+            if (!sameOrder && !restoresOriginal && items.isNotEmpty()) {
                 DescriptionRefreshJob(
                     scheduleId = scheduleId,
                     schedulePlaceIds = schedule.places.map { it.id },
@@ -105,10 +114,11 @@ class ScheduleCommandService(
                 null
             }
         log.info(
-            "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}",
+            "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}, restoresOriginal={}",
             scheduleId,
             items.size,
             keptMoves != null,
+            restoresOriginal,
         )
         return ReplacedPlaces(RouteStops.of(schedule), movesKept = keptMoves != null, refreshJob = refreshJob)
     }
@@ -148,7 +158,7 @@ class ScheduleCommandService(
     }
 
     /** 마지막 장소를 뺀 모든 장소의 이동 정보. 하나라도 비어 있으면(V5 전 일정, 계산 실패) null */
-    private fun completeMoves(places: List<SchedulePlace>): List<RouteLeg>? = places.dropLast(1).map { place ->
+    private fun completeMoves(places: List<ScheduleStop>): List<RouteLeg>? = places.dropLast(1).map { place ->
         val distance = place.moveDistanceMeters ?: return null
         val duration = place.moveDurationMinutes ?: return null
         val source = place.moveSource ?: return null
@@ -176,6 +186,14 @@ class ScheduleCommandService(
                 legs.getOrNull(index)?.let { place.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source) }
                     ?: place.clearMoveToNext()
             }
+            // 원본과 같은 순서면 원본 행에도 기록한다. TR-001 직후 계산이 원본의 이동 정보가 된다 (이슈 #45)
+            if (schedule.isOriginalOrder(schedule.places.map { it.place.id })) {
+                schedule.originalPlaces.forEachIndexed { index, original ->
+                    legs.getOrNull(index)?.let {
+                        original.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source)
+                    } ?: original.clearMoveToNext()
+                }
+            }
         }
     }
 
@@ -184,6 +202,15 @@ class ScheduleCommandService(
         val schedule =
             scheduleRepository.findActiveById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
         return ScheduleResponse(schedule.trip.id, DailyScheduleResponse.of(schedule))
+    }
+
+    /** PLAN-001 원본: TR-001로 AI가 처음 만든 일정 (이슈 #45). V6 전에 만든 일정은 원본이 없어 404다. */
+    @Transactional(readOnly = true)
+    fun getOriginalSchedule(scheduleId: Long): ScheduleResponse {
+        val schedule =
+            scheduleRepository.findActiveById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
+        if (!schedule.hasOriginal) throw BusinessException(ErrorCode.SCHEDULE_ORIGINAL_NOT_FOUND)
+        return ScheduleResponse(schedule.trip.id, DailyScheduleResponse.original(schedule))
     }
 
     companion object {

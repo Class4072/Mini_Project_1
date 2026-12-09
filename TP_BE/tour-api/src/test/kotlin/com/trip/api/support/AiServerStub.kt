@@ -38,6 +38,9 @@ object AiServerStub {
 
     fun takeRequest(): RecordedRequest = requireNotNull(requests.poll(5, TimeUnit.SECONDS)) { "AI 서비스로 간 요청이 없습니다." }
 
+    /** 아직 꺼내지 않은 요청 수 (AI를 부르지 않았는지 확인할 때) */
+    fun pendingRequestCount(): Int = requests.size
+
     fun reset() {
         requests.clear()
         nextResponse.set(noStub())

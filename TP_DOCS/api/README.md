@@ -109,3 +109,4 @@ BE 이슈에 적을 항목: 관련 화면·기능, 메서드·경로, 요청·�
 | 2026-12-03 | TR-002·PLAN-001 응답에 `places[].memo`, PLAN-001 요청에 `places[].memo` 추가 (V3) | 이슈 #28 |
 | 2026-12-03 | AI 응답 `dailySchedules[].routeDescription`을 저장해 TR-002 `dailySchedules[].routeDescription`으로 전달 (V4). AI 쪽 필드 추가는 AI 담당 | 이슈 #30 |
 | 2026-12-03 | TR-002·PLAN-001 응답에 `places[].moveToNext`, `totalMoveMinutes`, `totalDistanceMeters` 추가 (V5) | 이슈 #27, [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md) |
+| 2026-12-09 | 처음 만든 일정(AI 생성본) 조회 `GET /api/v1/schedules/{scheduleId}/original` 추가. PLAN-001로 원본과 같은 장소·순서를 저장하면 `routeDescription`·이동 정보를 원본 값으로 되살림 (V6) | 이슈 #45, [decisions/0026](../decisions/0026-일정-원본-보관.md) |

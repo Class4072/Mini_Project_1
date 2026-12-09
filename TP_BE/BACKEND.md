@@ -80,6 +80,7 @@ flowchart TD
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
 | **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
 | **PLAN-001 최적화** 하루 동선 최적화 | `POST` | `/api/v1/schedules/{scheduleId}/optimize` | [동선 최적화 다시 하기]·AI 제안 문구 조회 |
+| **PLAN-001 원본** 처음 만든 일정 조회 | `GET` | `/api/v1/schedules/{scheduleId}/original` | [처음 일정으로 되돌리기]의 기준 (AI 생성본) |
 | **E-23 대체 추천** 대체 장소 추천 | `GET` | `/api/v1/schedules/{scheduleId}/alternatives` | 일정 편집 [대체] 화면 맞춤 장소 후보 조회 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
 | **공유 조회** (추가) | `GET` | `/api/v1/shares/{token}` | 공유 링크를 연 사람의 화면 |
@@ -196,6 +197,7 @@ flowchart TD
 - `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
 - 방문 순서가 바뀌면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다 (최대 `KAKAO_ROUTE_BUDGET_SECONDS`, 기본 10초).
 - 순서가 그대로면(시간·이유·메모만 고친 저장) 이전 이동 정보를 그대로 두고 길찾기를 부르지 않습니다. 이전 값이 비어 있으면(V5 전에 만든 일정 등) 이번에 계산합니다.
+- **원본(AI 생성본)과 같은 장소·순서로 저장하면** 동선 설명(`routeDescription`)과 이동 정보를 원본 값으로 되살리고, 길찾기와 AI 문구 재생성을 부르지 않습니다 (이슈 #45). [처음 일정으로 되돌리기] 뒤 저장이 여기에 해당합니다.
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 즉시 `null`이 되며, 저장 트랜잭션 커밋 이후 **비동기로 AI(`/api/v1/ai/reasons`)를 호출해 `routeDescription`과 변경된 장소의 `reason`을 다시 채웁니다** (이슈 #46). 사용자가 직접 수정한 `reason`과 위치가 그대로인 장소의 기존 `reason`은 유지하며, AI 응답 전 재편집이 발생하면 이전 결과는 버립니다. 시간·추천 이유·메모만 바꾸면 기존 `routeDescription`을 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
@@ -213,6 +215,16 @@ flowchart TD
   1. 첫 장소의 시작 시각은 요청 `places[0].startTime` → 기존 일정 첫 장소 `startTime` → 기본 `10:00` 순으로 유지합니다.
   2. 각 장소의 체류 시간(`stayTimeMinutes`)은 요청에 `startTime`·`endTime`이 모두 있으면 그 차이를, 없으면 기존 일정에서 해당 장소의 체류 시간을, 신규 추가 장소는 기본 `60분`을 사용합니다.
   3. 두 번째 장소부터는 `직전 장소 endTime + 직전 장소 moveToNext.durationMinutes`를 시작 시각으로 두고 체류 시간을 더해 `endTime`을 계산합니다 (`23:59` 상한).
+
+#### PLAN-001 원본 `GET /api/v1/schedules/{scheduleId}/original` — 처음 만든 일정 (AI 생성본)
+
+TR-001로 AI가 처음 만든 그날 일정을 돌려줍니다 (이슈 #45, V6). PLAN-001로 편집해도 바뀌지 않아서, 편집 화면의 [처음 일정으로 되돌리기]가 새로고침 뒤에도 같은 기준을 씁니다. 응답은 PLAN-001과 같은 `ScheduleResponse` 모양입니다.
+
+- 장소·순서·방문 시각·추천 이유·동선 설명은 AI가 처음 준 값입니다. 날씨는 지금 일정과 같습니다.
+- `moveToNext`·일자 합계는 원본 순서로 계산한 이동 정보입니다 (TR-001 직후 계산이 기록됨).
+- `memo`는 원본에 없습니다. 지금 일정에서 같은 장소의 메모를 넣어 줍니다. 원본으로 되돌려 저장해도 메모가 지워지지 않게 하려는 것입니다.
+- 원본과 같은 장소·순서를 PLAN-001로 저장하면 동선 설명과 이동 정보가 원본 값으로 돌아옵니다.
+- V6 전에 만든 일정은 원본이 없어 `404 SCHEDULE_ORIGINAL_NOT_FOUND`입니다. 없는 일정은 `404 SCHEDULE_NOT_FOUND`입니다.
 
 #### PLAN-001 최적화 `POST /api/v1/schedules/{scheduleId}/optimize` — 하루 동선 최적화 제안 (저장 안 함)
 
@@ -516,7 +528,7 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |

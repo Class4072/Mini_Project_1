@@ -36,10 +36,12 @@ erDiagram
     tour_places ||--o{ tour_place_images : "이미지"
     tour_places ||--o| tour_embeddings : "벡터 (1:1)"
     tour_places ||--o{ schedule_places : "방문 장소"
+    tour_places ||--o{ schedule_original_places : "원본 방문 장소"
 
     users ||--o{ trips : "생성"
     trips ||--|{ schedules : "일자별 일정"
     schedules ||--|{ schedule_places : "방문 순서"
+    schedules ||--o{ schedule_original_places : "원본 (V6)"
     trips ||--o{ trip_shares : "공유 링크"
     trips ||--|{ trip_regions : "고른 지역 (1~5곳)"
 
@@ -371,13 +373,17 @@ CREATE TABLE schedules (
     temperature        DOUBLE PRECISION,                    -- 일자 탭 표시용 (예: "비 16℃")
     precipitation_prob INTEGER,
     route_description  TEXT,                                -- V4: AI 동선 설명 (이슈 #30)
+    original_saved_at          TIMESTAMPTZ,                 -- V6: 원본(AI 생성본)을 보관한 시각 (NULL = 원본 없음)
+    original_route_description TEXT,                        -- V6: 원본의 AI 동선 설명
     UNIQUE (trip_id, day_number)
 );
 ```
 
 날씨는 **일정을 생성한 시점의 값을 복사해 둡니다.** 예보는 계속 바뀌므로, AI가 어떤 날씨를 보고 일정을 짰는지 남기기 위해서입니다.
 
-`route_description`(V4)은 AI가 쓴 그날 동선 설명(1~2문장)입니다. 일정 편집(PLAN-001)으로 방문 장소나 순서가 바뀌면 설명이 맞지 않으므로 백엔드가 `NULL`로 비웁니다.
+`route_description`(V4)은 AI가 쓴 그날 동선 설명(1~2문장)입니다. 일정 편집(PLAN-001)으로 방문 장소나 순서가 바뀌면 설명이 맞지 않으므로 백엔드가 `NULL`로 비웁니다. 원본과 같은 장소·순서로 저장하면 원본 값(`original_route_description`)으로 되살립니다.
+
+`original_*`(V6)는 일정 원본(4.15)의 일자 정보입니다. `original_saved_at`이 `NULL`이면 원본이 없는 일정(V6 전에 만든 일정)입니다.
 
 ### 4.10 `schedule_places` — 방문 장소 (BACKEND.md SCHEDULE_PLACE)
 
@@ -461,6 +467,32 @@ CREATE TABLE trip_regions (
 - `sort_order = 0`인 행이 대표 지역이고, `trips.region_code`와 같습니다.
 - 여행을 만들 때 같이 넣고 바꾸지 않습니다. 그래서 백엔드에는 SELECT, INSERT만 줍니다.
 - V2 전에 만든 여행은 V2가 대표 지역 한 행으로 채웁니다.
+
+### 4.15 `schedule_original_places` — 일정 원본의 방문 장소 (V6)
+
+PLAN-001은 하루 방문 장소를 통째로 덮어써서, 편집하면 AI가 처음 만든 일정으로 돌아갈 방법이 없었습니다. 그래서 V6 마이그레이션(`db/migration/V6__schedule_original.sql`, 이슈 #45)으로 원본을 따로 둡니다. 결정 배경: [decisions/0026](../decisions/0026-일정-원본-보관.md)
+
+```sql
+CREATE TABLE schedule_original_places (
+    id                    BIGSERIAL   PRIMARY KEY,
+    schedule_id           BIGINT      NOT NULL REFERENCES schedules (id) ON DELETE CASCADE,
+    place_id              BIGINT      NOT NULL REFERENCES tour_places (id),
+    visit_order           SMALLINT    NOT NULL CHECK (visit_order >= 1),
+    start_time            TIME,
+    end_time              TIME,
+    reason                TEXT,
+    move_distance_meters  INTEGER     CHECK (move_distance_meters >= 0),
+    move_duration_minutes INTEGER     CHECK (move_duration_minutes >= 0),
+    move_source           VARCHAR(10) CHECK (move_source IN ('KAKAO', 'ESTIMATE')),
+    CONSTRAINT uk_schedule_original_places_order UNIQUE (schedule_id, visit_order)
+);
+```
+
+- `schedule_places`(4.10)와 같은 모양이고 `memo`만 없습니다. 메모는 사용자 기록이라 원본에 두지 않습니다.
+- TR-001이 일정을 저장할 때 일차마다 한 번 복사하고(`schedules.original_saved_at`), 장소·순서·시각·추천 이유는 바꾸지 않습니다.
+- `move_*`는 원본과 같은 순서로 이동 정보를 계산할 때(TR-001 직후 등) 채웁니다.
+- 원본 조회는 `GET /api/v1/schedules/{scheduleId}/original`(BACKEND.md PLAN-001 원본)입니다. PLAN-001로 원본과 같은 장소·순서를 저장하면 동선 설명과 이동 정보를 원본 값으로 되살립니다.
+- V6 전에 만든 일정은 원본이 없습니다. 지금 일정이 이미 편집됐을 수 있어 마이그레이션으로 채우지 않습니다.
 
 ---
 
@@ -548,6 +580,7 @@ ORDER BY forecast_date;
 | `trips` | - | - | SELECT, INSERT, UPDATE |
 | `schedules` | - | - | SELECT, INSERT, UPDATE, DELETE |
 | `schedule_places` | SELECT | - | SELECT, INSERT, UPDATE, DELETE |
+| `schedule_original_places` | - | - | SELECT, INSERT, UPDATE |
 | `trip_shares` | - | - | SELECT, INSERT, DELETE |
 | `trip_regions` | - | - | SELECT, INSERT |
 | `batch_job_log` | SELECT, INSERT, UPDATE | - | - |
@@ -625,6 +658,10 @@ GRANT USAGE, SELECT ON SEQUENCE
 
 -- V2
 GRANT SELECT, INSERT ON trip_regions TO tp_backend;
+
+-- V6 (원본은 TR-001에서 넣고 이동 정보만 고친다. 지우는 것은 schedules의 ON DELETE CASCADE)
+GRANT SELECT, INSERT, UPDATE ON schedule_original_places TO tp_backend;
+GRANT USAGE, SELECT ON SEQUENCE schedule_original_places_id_seq TO tp_backend;
 ```
 
 - `BIGSERIAL` 컬럼에 INSERT하려면 테이블 권한과 별도로 **시퀀스 권한**(`USAGE`)이 필요합니다.
