@@ -5,6 +5,7 @@ import ErrorBoundary, { ErrorFallback } from "../../components/ErrorBoundary/Err
 import { TRIP_STATUS } from "../../features/itinerary/itineraryLabels";
 import { getRegionView } from "../../features/itinerary/regionView";
 import { useItineraryDraft } from "../../features/itinerary/useItineraryDraft";
+import { useSchedulePreview } from "../../features/itinerary/useSchedulePreview";
 import { useScheduleSave } from "../../features/itinerary/useScheduleSave";
 import { useBeforeUnload } from "../../hooks/useBeforeUnload";
 import { useTrip } from "../../features/itinerary/useTrip";
@@ -51,7 +52,11 @@ function ItineraryView({ trip }) {
     revertDay,
     restoreInitial,
     applySaved,
+    applyPreview,
   } = useItineraryDraft(trip.days);
+  // 미리보기(#41): 순서가 바뀐 일차의 시각·이동 정보를 다시 계산해 days 에 반영한다.
+  // 상태(loading·error) 표시는 다음 단계 — 지금은 결과만 반영
+  useSchedulePreview({ days, onPreviewed: applyPreview });
   const viewTrip = useMemo(() => ({ ...trip, days }), [trip, days]);
   const [dayIndex, setDayIndex] = useState(0);
   // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.

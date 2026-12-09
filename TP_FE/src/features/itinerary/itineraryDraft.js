@@ -1,24 +1,32 @@
 /*
  * 일정 편집 상태 (순서 변경·삭제·처음 일정으로 되돌리기). 저장(PLAN-001) 전까지는 화면 안에서만 바뀐다.
  *
- * state: { initialDays, baseDays, draft }
+ * state: { initialDays, baseDays, draft, preview }
  *   - initialDays: 이 화면에서 일정을 처음 받았을 때의 일정. 저장해도 바뀌지 않는다
  *     (새로고침·다른 일정으로 이동하면 그 시점이 새 "처음")
  *   - baseDays: 마지막으로 받은(조회·저장 응답) 일정. [기존 순서로 되돌리기]는 여기로 돌아간다
  *   - draft: { [일차 index]: uid[] } — baseDays 와 순서·구성이 다른 일차만 키가 있다.
  *     baseDays 와 같아지면 키를 지운다 (dirty 해제). uid 는 baseDays·initialDays 어느 쪽 장소든 가리킬 수 있다
  *     (uid = scheduleId-placeId 라 저장해도 같은 장소는 같은 uid)
+ *   - preview: { [일차 index]: { order: uid[], day: 화면용 일차 } } — 미리보기(이슈 #41) 응답.
+ *     그 일차 draft 순서와 order 가 같을 때만 쓰인다. 순서를 또 바꾸면 order 가 달라져 저절로 무시되고,
+ *     되돌리기·저장·처음 일정으로 되돌리기 때 지운다
  * applyDraft 로 화면용 일정을 새로 만든다. 상태의 일정 객체는 바꾸지 않는다.
  *
- * 바뀐 일차(dirty)의 표시 규칙 — 미리보기 API(이슈 #41) 전까지:
- *   - 이동 정보(moveToNext·일자 합계·지도 구간 칩)는 숨긴다 (저장된 순서 기준 값이 아니라서)
- *   - AI 동선 설명(routeDescription)은 숨긴다 (화면은 대신 "저장 후 다시 계산" 안내)
- *   - 방문 시각: "시간 미정"(timePending)이고 저장할 때 시각을 보내지 않는다
+ * 바뀐 일차(dirty)의 표시 규칙:
+ *   - 같은 순서의 미리보기 결과가 있으면(previewed) 장소별 방문 시각·체류 시간·이동 정보와
+ *     일자 합계(isTotalEstimate 포함)를 미리보기 값으로 보인다. uid·reason·memo 등은 draft 값 그대로
+ *   - 미리보기 결과가 없으면(계산 중·실패) 이동 정보(moveToNext·일자 합계·지도 구간 칩)는 숨기고,
+ *     방문 시각은 "시간 미정"(timePending)
+ *   - AI 동선 설명(routeDescription)은 미리보기가 있어도 숨긴다 (화면은 대신 "저장 후 다시 계산" 안내)
+ *   - 저장할 때는 시각을 보내지 않는다
  *   - 예외: 처음 일정과 장소·순서가 완전히 같으면(restoresInitial) 순서가 같으니 처음 값이 정확하다 →
- *     처음 일정의 시각·체류 시간·이동 정보·일자 합계·AI 동선 설명을 그대로 보이고, 저장 때 시각도 보낸다
+ *     미리보기는 쓰지 않고 처음 일정의 시각·체류 시간·이동 정보·일자 합계·AI 동선 설명을 그대로 보이고,
+ *     저장 때 시각도 보낸다
  */
 
 export const EMPTY_DRAFT = Object.freeze({});
+export const EMPTY_PREVIEW = Object.freeze({});
 export const TIME_PENDING_LABEL = "시간 미정";
 
 function originalOrder(day) {
@@ -96,7 +104,29 @@ export function isDayDirty(draft, dayIndex) {
 // 모든 장소에 originalStep·orderChanged·timePending, 일차에 dirty·restoresInitial 을 붙인다.
 // - originalStep·orderChanged 는 마지막 저장 순서 기준. orderChanged 는 저장된 장소끼리 앞뒤가 바뀐 경우만
 //   (삭제로 번호만 당겨진 장소·처음 일정에서 되살린 장소는 아님. 되살린 장소는 originalStep null)
-export function applyDraftToDay(day, order, initialDay) {
+// 미리보기 장소 값 중 순서에 따라 달라지는 것 (시각·체류·이동). 나머지(uid·reason·memo 등)는 draft 값
+function previewTiming(previewPlace) {
+  return {
+    startTime: previewPlace.startTime,
+    endTime: previewPlace.endTime,
+    timeRangeLabel: previewPlace.timeRangeLabel,
+    stayTimeMinutes: previewPlace.stayTimeMinutes,
+    stayLabel: previewPlace.stayLabel,
+    moveToNext: previewPlace.moveToNext,
+    timePending: false,
+  };
+}
+
+// preview 가 이 순서(order)·장소(placeId) 그대로의 결과면 그 장소 목록, 아니면 null
+function matchingPreviewPlaces(preview, order, places) {
+  if (!preview || !sameOrder(preview.order, order)) return null;
+  const previewPlaces = preview.day?.places ?? [];
+  if (previewPlaces.length !== places.length) return null;
+  const samePlaces = previewPlaces.every((p, i) => p.placeId === places[i].placeId);
+  return samePlaces ? previewPlaces : null;
+}
+
+export function applyDraftToDay(day, order, initialDay, preview) {
   if (!order) {
     return {
       ...day,
@@ -159,6 +189,23 @@ export function applyDraftToDay(day, order, initialDay) {
     };
   }
 
+  const previewPlaces = matchingPreviewPlaces(preview, order, places);
+  if (previewPlaces) {
+    return {
+      ...day,
+      dirty: true,
+      restoresInitial,
+      previewed: true,
+      places: places.map((place, index) => ({ ...place, ...previewTiming(previewPlaces[index]) })),
+      totalMoveMinutes: preview.day.totalMoveMinutes,
+      totalDistanceMeters: preview.day.totalDistanceMeters,
+      isTotalEstimate: preview.day.isTotalEstimate ?? false,
+      totalMoveLabel: preview.day.totalMoveLabel,
+      totalDistanceLabel: preview.day.totalDistanceLabel,
+      routeDescription: null,
+    };
+  }
+
   return {
     ...day,
     dirty: true,
@@ -173,8 +220,10 @@ export function applyDraftToDay(day, order, initialDay) {
   };
 }
 
-export function applyDraft(days, draft, initialDays = []) {
-  return days.map((day, index) => applyDraftToDay(day, draft[index], initialDays[index]));
+export function applyDraft(days, draft, initialDays = [], preview = EMPTY_PREVIEW) {
+  return days.map((day, index) =>
+    applyDraftToDay(day, draft[index], initialDays[index], preview[index]),
+  );
 }
 
 /*
@@ -201,7 +250,7 @@ export function toScheduleSaveRequest(viewDay) {
 // ---- 상태 전이 (useItineraryDraft 의 reducer) ----
 
 export function createEditState(days) {
-  return { initialDays: days, baseDays: days, draft: EMPTY_DRAFT };
+  return { initialDays: days, baseDays: days, draft: EMPTY_DRAFT, preview: EMPTY_PREVIEW };
 }
 
 // action:
@@ -210,9 +259,13 @@ export function createEditState(days) {
 //   { type: "revert", dayIndex }          — 마지막 저장 상태로
 //   { type: "restoreInitial", dayIndex }  — 처음 일정으로 (draft, 저장 안 함)
 //   { type: "saved", dayIndex, day }  — 저장 응답(화면용 일차)으로 그 일차를 바꾸고 draft 를 비운다
+//   { type: "previewed", dayIndex, order, day } — 미리보기 응답(화면용 일차). 지금 draft 순서가 order 일 때만
+// revert·saved·restoreInitial 은 그 일차 preview 도 지운다.
 export function editReducer(state, action) {
   const { initialDays, baseDays, draft } = state;
+  const preview = state.preview ?? EMPTY_PREVIEW;
   let nextDraft = draft;
+  let nextPreview = preview;
   switch (action.type) {
     case "move":
       nextDraft = movePlace(draft, baseDays, action.dayIndex, action.fromIndex, action.toIndex);
@@ -222,17 +275,34 @@ export function editReducer(state, action) {
       break;
     case "revert":
       nextDraft = revertDay(draft, action.dayIndex);
+      nextPreview = withoutKey(preview, action.dayIndex);
       break;
     case "restoreInitial":
       nextDraft = restoreInitialDay(draft, baseDays, initialDays, action.dayIndex);
+      nextPreview = withoutKey(preview, action.dayIndex);
       break;
     case "saved": {
       if (!baseDays[action.dayIndex]) return state;
       const days = baseDays.map((day, index) => (index === action.dayIndex ? action.day : day));
-      return { initialDays, baseDays: days, draft: revertDay(draft, action.dayIndex) };
+      return {
+        initialDays,
+        baseDays: days,
+        draft: revertDay(draft, action.dayIndex),
+        preview: withoutKey(preview, action.dayIndex),
+      };
+    }
+    case "previewed": {
+      const current = draft[action.dayIndex];
+      if (!current || !action.day || !sameOrder(current, action.order ?? [])) return state;
+      nextPreview = {
+        ...preview,
+        [action.dayIndex]: { order: [...action.order], day: action.day },
+      };
+      break;
     }
     default:
       return state;
   }
-  return nextDraft === draft ? state : { initialDays, baseDays, draft: nextDraft };
+  if (nextDraft === draft && nextPreview === preview) return state;
+  return { initialDays, baseDays, draft: nextDraft, preview: nextPreview };
 }
