@@ -3,7 +3,7 @@ import { toPlaceUids, toTripView } from "./toTripView";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
-// 실제 BE 응답 모양: 가정 필드(moveToNext, totalMoveMinutes, totalDistanceMeters, routeDescription, memo)가 없다.
+// 일정 보강 필드(moveToNext, totalMoveMinutes, totalDistanceMeters, routeDescription, memo)가 빠진 응답.
 function withoutAssumedFields(raw) {
   return {
     ...raw,
@@ -119,7 +119,7 @@ describe("toTripView", () => {
     expect(second.stayLabel).toBeNull();
   });
 
-  describe("BE 이슈 반영 전 가정 필드", () => {
+  describe("일정 보강 필드 (moveToNext·일자 합계·routeDescription·memo)", () => {
     it("있으면 표시값까지 만든다", () => {
       const day = toTripView(MOCK_TRIP).days[1];
       expect(day.routeDescription).toMatch(/^동쪽 해안의 일출 명소/);

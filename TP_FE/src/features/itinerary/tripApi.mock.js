@@ -1,7 +1,7 @@
 import { TripNotFoundError } from "./tripErrors";
 
 // 백엔드 없이 일정 화면을 볼 때 쓰는 TR-002 가짜 응답 (env.useMock 이 true 일 때 tripApi 가 사용).
-// 응답 모양은 BE TripDetailResponse 와 같고, BE 이슈 반영 전 가정 필드(toTripView.js 상단 참고)도 넣었다.
+// 응답 모양은 BE TripDetailResponse 와 같다 (moveToNext·일자 합계·routeDescription·memo 포함, toTripView.js 상단 참고).
 // 화면 확인용 특수 id: mock-failed(생성 실패), mock-generating(생성 중), mock-empty(3일차 장소 없음), mock-404(없는 일정)
 export const MOCK_DELAY_MS = 500;
 

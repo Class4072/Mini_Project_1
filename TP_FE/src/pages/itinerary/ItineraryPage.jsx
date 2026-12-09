@@ -35,7 +35,7 @@ function toStops(day) {
     lat: place.latitude,
     lng: place.longitude,
     timeLabel: place.timeRangeLabel,
-    nextMoveLabel: place.moveToNext?.durationLabel ?? null, // BE 가정 필드. 없으면 칩을 그리지 않는다
+    nextMoveLabel: place.moveToNext?.durationLabel ?? null, // 없으면(null) 칩을 그리지 않는다
   }));
 }
 
