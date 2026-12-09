@@ -78,6 +78,8 @@ flowchart TD
 | **TR-003** 여행 이름·메모 수정 | `PUT` | `/api/v1/trips/{tripId}` | 일정 화면의 제목·메모 편집 |
 | **TR-004** 여행 삭제 | `DELETE` | `/api/v1/trips/{tripId}` | 여행 삭제 |
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
+| **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
+| **PLAN-001 최적화** 하루 동선 최적화 | `POST` | `/api/v1/schedules/{scheduleId}/optimize` | [동선 최적화 다시 하기]·AI 제안 문구 조회 |
 | **E-23 대체 추천** 대체 장소 추천 | `GET` | `/api/v1/schedules/{scheduleId}/alternatives` | 일정 편집 [대체] 화면 맞춤 장소 후보 조회 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
 | **공유 조회** (추가) | `GET` | `/api/v1/shares/{token}` | 공유 링크를 연 사람의 화면 |
@@ -192,9 +194,34 @@ flowchart TD
 - `placeId`: 장소 ID. TR-002 응답이나 MAP-001·004·005 응답의 `placeId`
 - `startTime`·`endTime`·`reason`·`memo`는 생략할 수 있고, 하루 최대 20곳입니다. 빈 배열을 보내면 그날 일정을 비웁니다.
 - `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
+- 방문 순서가 바뀌면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다 (최대 `KAKAO_ROUTE_BUDGET_SECONDS`, 기본 10초).
+- 순서가 그대로면(시간·이유·메모만 고친 저장) 이전 이동 정보를 그대로 두고 길찾기를 부르지 않습니다. 이전 값이 비어 있으면(V5 전에 만든 일정 등) 이번에 계산합니다.
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
+
+#### PLAN-001 미리보기 `POST /api/v1/schedules/preview` — 일정 편집 미리보기 (저장 안 함)
+
+요청 본문은 **PLAN-001(`ScheduleSaveRequest`)과 동일**합니다(`scheduleId`, `places[]`). DB에 저장하지 않고 바뀐 순서·장소에 대한 구간 이동 정보와 방문 시각을 다시 계산해 `ScheduleResponse` 모양으로 돌려줍니다.
+
+- **이동 정보 (`moveToNext`, `totalMoveMinutes`, `totalDistanceMeters`)**:
+  - 각 장소의 `moveToNext`: `{ durationMinutes, distanceMeters, source, backtrack }` (마지막 장소는 `null`).
+  - `source`: `CAR`는 카카오모빌리티 길찾기(`KAKAO`), 키가 없거나 실패하거나 `PUBLIC_TRANSIT`·`WALK`·20m 이하 구간은 추정(`ESTIMATE`).
+  - 같은 두 장소·이동수단 구간 결과는 서버 인메모리 캐시(10분 TTL)로 재사용해 편집 중 카카오 API 호출을 절약합니다.
+  - `backtrack`: 직전 진행 방향(`A → B`) 대비 `B → C`가 되돌아가는 구간(각 200m 이상, 각도 > ~110°)이면 `true`.
+- **방문 시각 재계산 규칙 (`startTime` / `endTime`)**:
+  1. 첫 장소의 시작 시각은 요청 `places[0].startTime` → 기존 일정 첫 장소 `startTime` → 기본 `10:00` 순으로 유지합니다.
+  2. 각 장소의 체류 시간(`stayTimeMinutes`)은 요청에 `startTime`·`endTime`이 모두 있으면 그 차이를, 없으면 기존 일정에서 해당 장소의 체류 시간을, 신규 추가 장소는 기본 `60분`을 사용합니다.
+  3. 두 번째 장소부터는 `직전 장소 endTime + 직전 장소 moveToNext.durationMinutes`를 시작 시각으로 두고 체류 시간을 더해 `endTime`을 계산합니다 (`23:59` 상한).
+
+#### PLAN-001 최적화 `POST /api/v1/schedules/{scheduleId}/optimize` — 하루 동선 최적화 제안 (저장 안 함)
+
+편집 화면에서 [동선 최적화 다시 하기]를 눌렀을 때 `TP_AI`(`POST /api/v1/ai/optimize`)를 호출해 가장 짧은 방문 순서와 AI 제안 문구를 돌려줍니다. **DB에 저장하지 않으므로** FE가 제안 순서를 적용한 뒤 미리보기·저장을 이어서 진행합니다.
+
+- 요청 본문(선택): `{ "pinFirst": true, "places": [{ "placeId": 1, "fixed": false }] }`
+  - `places`를 보내면 현재 화면의 장소 순서를 기준으로 최적화하고, 생략하면 DB에 저장된 해당 일차 장소를 기준으로 최적화합니다.
+  - **고정 규칙**: `pinFirst`(기본 `true`)면 첫 번째 장소가 고정되고, 개별 항목에 `fixed: true`를 주면 해당 위치가 고정됩니다.
+- 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`. 이미 최적이면 `suggestion`은 `null`입니다.
 
 #### E-23 대체 추천 `GET /api/v1/schedules/{scheduleId}/alternatives` — 장소 대체 추천
 
@@ -308,6 +335,8 @@ flowchart TD
       "temperature": 16.0,
       "precipitationProbability": 80,
       "routeDescription": "비 예보라 실내 박물관부터 보고, 가까운 남포동에서 점심을 먹는 순서예요.",
+      "totalMoveMinutes": 23,
+      "totalDistanceMeters": 4210,
       "places": [
         {
           "step": 1,
@@ -323,7 +352,16 @@ flowchart TD
           "endTime": "11:30",
           "stayTimeMinutes": 90,
           "reason": "비를 피해 둘러보기 좋은 실내 전시",
-          "memo": "입장권 온라인 예매"
+          "memo": "입장권 온라인 예매",
+          "moveToNext": { "durationMinutes": 23, "distanceMeters": 4210, "source": "ESTIMATE" }
+        },
+        {
+          "step": 2,
+          "placeId": 7,
+          "placeName": "남포동 돼지국밥",
+          "…": "…",
+          "memo": null,
+          "moveToNext": null
         }
       ]
     }
@@ -341,10 +379,12 @@ flowchart TD
 - `isIndoor`: 실내 장소 여부 (비 오는 날 표시 등).
 - `routeDescription`: AI가 쓴 그날 동선 설명 (1~2문장). AI가 주지 않았거나, PLAN-001로 방문 장소·순서를 바꿨으면 `null`입니다 (이슈 #30).
 - `memo`(장소): 사용자가 PLAN-001로 쓴 장소 메모. 여행 전체 메모는 위의 `memo`입니다. 공유 조회에서는 둘 다 `null`입니다 (이슈 #28).
+- `moveToNext`: 이 장소에서 다음 장소까지 이동. 여행의 `transport` 기준이고, 그날 마지막 장소는 `null`입니다. `source`가 `KAKAO`면 카카오 길찾기 값(자동차는 카카오모빌리티, 대중교통·도보는 카카오맵 경로 조회), `ESTIMATE`면 키가 없거나 실패·무료 쿼터 초과로 직선거리 기반 추정한 값입니다. 계산 방식: [decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md) (이슈 #27)
+- `totalMoveMinutes`·`totalDistanceMeters`: 그날 `moveToNext`를 더한 값. 장소가 하나 이하이거나 계산되지 않은 구간이 있으면 `null`입니다. 2026-12-03(V5) 전에 만든 일정은 그 일차를 한 번 편집하기 전까지 이동 정보가 모두 `null`입니다.
 
 **`TripResponse`** (TR-003): `TripDetailResponse`에서 `dailySchedules`만 뺀 것입니다.
 
-**`ScheduleResponse`** (PLAN-001): `tripId`에 `dailySchedules[]` 한 개와 같은 필드(`scheduleId`, `dayNumber`, `date`, 날씨, `routeDescription`, `places`)가 같은 단계로 붙습니다.
+**`ScheduleResponse`** (PLAN-001): `tripId`에 `dailySchedules[]` 한 개와 같은 필드(`scheduleId`, `dayNumber`, `date`, 날씨, `routeDescription`, 이동 합계, `places`)가 같은 단계로 붙습니다.
 
 **`PlaceSummaryResponse`** (MAP-004·005): `placeId`, `name`, `category`, `address`, `latitude`, `longitude`, `isIndoor`, `imageUrl`, `distanceMeters`.
 
@@ -476,11 +516,11 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |
-| 운영 적용 | V1: 2026-11-19, V2: 2026-11-29 (BE 재배포 때 자동 적용). V3·V4(장소 메모, 동선 설명)는 아직 적용 전 — 배포 때 `FLYWAY_ENABLED=true`와 `tp_owner` 비밀번호 필요 |
+| 운영 적용 | V1: 2026-11-19, V2: 2026-11-29 (BE 재배포 때 자동 적용). V3~V5(장소 메모, 동선 설명, 구간 이동)는 아직 적용 전 — 배포 때 `FLYWAY_ENABLED=true`와 `tp_owner` 비밀번호 필요 |
 
 규칙:
 
@@ -589,7 +629,9 @@ tour-api/
 | `AI_SERVICE_BASE_URL` | `http://localhost:8000` | AI 서비스 주소 |
 | `AI_SERVICE_TIMEOUT_SECONDS` | `100` | AI 응답을 기다리는 시간. FE 타임아웃(120초)보다 짧게 둠 |
 | `SHARE_BASE_URL` | `https://trp.com/s` | 공유 링크 앞부분 (`{SHARE_BASE_URL}/{token}`) |
-| `KAKAO_MOBILITY_REST_API_KEY` | (없음) | MAP-003 길찾기. 비우면 직선거리로 추정 |
+| `KAKAO_MOBILITY_REST_API_KEY` | (없음) | 카카오 디벨로퍼스 앱 REST API 키. MAP-003 길찾기와 구간 이동 정보(자동차). 비우면 직선거리로 추정 |
+| `KAKAO_MAP_REST_API_KEY` | `KAKAO_MOBILITY_REST_API_KEY`와 같음 | 구간 이동 정보(대중교통·도보, 카카오맵 경로 조회). 앱 설정에서 카카오맵 API를 켜야 함. 무료 각 하루 1,000건, 넘으면 그날은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 비즈월렛은 연결하지 않음 |
+| `KAKAO_ROUTE_BUDGET_SECONDS` | `10` | 구간 이동 정보를 계산할 때 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). AI 타임아웃 + 이 값이 130초보다 작아야 함 |
 
 - 일정 생성 요청은 AI 응답을 기다리므로 `spring.mvc.async.request-timeout`을 130초로 둡니다 (AI 타임아웃보다 길게).
 - 맥미니 배포에서 쓰는 값은 [infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)를 봅니다.

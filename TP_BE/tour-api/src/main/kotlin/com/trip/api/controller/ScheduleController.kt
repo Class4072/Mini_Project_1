@@ -2,6 +2,8 @@ package com.trip.api.controller
 
 import com.trip.api.common.ApiResponse
 import com.trip.api.dto.PlaceSummaryResponse
+import com.trip.api.dto.ScheduleOptimizeRequest
+import com.trip.api.dto.ScheduleOptimizeResponse
 import com.trip.api.dto.ScheduleResponse
 import com.trip.api.dto.ScheduleSaveRequest
 import com.trip.api.dto.ShareCreateRequest
@@ -36,10 +38,23 @@ class ScheduleController(
     private val shareService: ShareService,
     private val exportService: ExportService,
 ) {
-    /** PLAN-001 수동 편집된 일정 저장 */
+    /** PLAN-001 수동 편집된 일정 저장. 구간 이동 정보를 다시 계산하는 동안(길찾기) 요청 스레드를 놓아준다 (suspend). */
     @PostMapping
-    fun saveSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
+    suspend fun saveSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
         ApiResponse.success(scheduleService.saveSchedule(request), "일정이 저장되었습니다.")
+
+    /** PLAN-001 편집 미리보기: 저장하지 않고 이동 정보·방문 시각을 다시 계산한다 (이슈 #41) */
+    @PostMapping("/preview")
+    suspend fun previewSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
+        ApiResponse.success(scheduleService.previewSchedule(request))
+
+    /** 하루 일정 동선 최적화 제안 (저장하지 않음, 이슈 #42) */
+    @PostMapping("/{id}/optimize")
+    suspend fun optimizeSchedule(
+        @PathVariable id: Long,
+        @Valid @RequestBody(required = false) request: ScheduleOptimizeRequest? = null,
+    ): ApiResponse<ScheduleOptimizeResponse> =
+        ApiResponse.success(scheduleService.optimizeSchedule(id, request ?: ScheduleOptimizeRequest()))
 
     /** E-23 일정 편집 장소 대체 추천 (PlaceSummaryResponse 호환, 이슈 #39) */
     @GetMapping("/{id}/alternatives")

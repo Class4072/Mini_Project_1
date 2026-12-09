@@ -54,6 +54,15 @@ kakao:
   mobility:
     base-url: https://apis-navi.kakaomobility.com
     rest-api-key: ${KAKAO_MOBILITY_REST_API_KEY:}
+    # 구간 이동 정보 계산 한 번에 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 (decisions/0018)
+    # 일정 생성은 AI(최대 100초) 뒤에 이 시간이 더해지므로 요청 타임아웃(130초) 안에 들어오게 둔다
+    route-budget-seconds: ${KAKAO_ROUTE_BUDGET_SECONDS:10}
+  map:
+    # 대중교통·도보 경로 조회 (카카오맵 REST API). 카카오 디벨로퍼스 앱 설정에서 카카오맵 API를 켜야 한다
+    # 무료: 각 하루 1,000건. 비즈월렛을 연결하지 않으면 넘어도 요금 없이 오류가 오고, 그날은 추정값을 쓴다
+    base-url: https://dapi.kakao.com
+    # 따로 안 주면 위 카카오모빌리티 키(같은 카카오 디벨로퍼스 앱 REST API 키)를 같이 쓴다
+    rest-api-key: ${KAKAO_MAP_REST_API_KEY:${KAKAO_MOBILITY_REST_API_KEY:}}
 
 logging:
   pattern:

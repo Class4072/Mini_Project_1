@@ -108,3 +108,9 @@
   box-shadow: var(--shadow-sm);
   pointer-events: none;
 }
+
+/* 되돌아가는 구간 (미리보기 backtrack). 편집 경고 색 */
+.chipBacktrack {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+}

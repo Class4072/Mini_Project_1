@@ -1,6 +1,8 @@
 import {
   formatDistance,
+  formatDistanceDiff,
   formatDuration,
+  formatDurationDiff,
   formatLongDate,
   formatNightsDays,
   formatShortDate,
@@ -35,5 +37,21 @@ describe("format", () => {
     expect(formatNightsDays("2026-10-10", "2026-10-12")).toBe("2박 3일");
     expect(formatNightsDays("2026-10-10", "2026-10-10")).toBe("당일치기");
     expect(formatNightsDays("2026-10-12", "2026-10-10")).toBeNull();
+  });
+});
+
+describe("formatDurationDiff · formatDistanceDiff", () => {
+  it("줄면 −(U+2212), 늘면 +, 같으면 '변화 없음'", () => {
+    expect(formatDurationDiff(-8)).toBe("−8분");
+    expect(formatDurationDiff(75)).toBe("+1시간 15분");
+    expect(formatDurationDiff(0)).toBe("변화 없음");
+    expect(formatDistanceDiff(-5300)).toBe("−5.3km");
+    expect(formatDistanceDiff(400)).toBe("+400m");
+    expect(formatDistanceDiff(0)).toBe("변화 없음");
+  });
+
+  it("숫자가 아니면 null", () => {
+    expect(formatDurationDiff(null)).toBeNull();
+    expect(formatDistanceDiff(Number.NaN)).toBeNull();
   });
 });

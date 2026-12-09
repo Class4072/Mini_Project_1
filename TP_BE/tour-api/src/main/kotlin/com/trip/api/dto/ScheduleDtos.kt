@@ -41,3 +41,29 @@ data class ShareCreateRequest(
 )
 
 data class ShareCreateResponse(val shareUrl: String, val token: String)
+
+/** 하루 동선 최적화 요청/응답 (이슈 #42) */
+data class ScheduleOptimizeRequest(
+    val pinFirst: Boolean = true,
+    @field:Size(max = 20, message = "하루 방문 장소는 최대 20곳까지 최적화할 수 있습니다.")
+    @field:Valid
+    val places: List<ScheduleOptimizePlaceRequest>? = null,
+)
+
+data class ScheduleOptimizePlaceRequest(
+    @field:NotNull(message = "장소 ID가 필요합니다.")
+    val placeId: Long? = null,
+    val fixed: Boolean = false,
+)
+
+data class ScheduleOptimizePlaceResponse(val step: Int, val placeId: Long, val placeName: String)
+
+data class ScheduleOptimizeResponse(
+    val scheduleId: Long,
+    val places: List<ScheduleOptimizePlaceResponse>,
+    val beforeTotalMoveMinutes: Int,
+    val beforeTotalDistanceMeters: Int,
+    val afterTotalMoveMinutes: Int,
+    val afterTotalDistanceMeters: Int,
+    val suggestion: String?,
+)

@@ -228,6 +228,7 @@ class AIDailySchedule(BaseModel):
     day: int = Field(..., description="여행 일차 (Day 1, Day 2...)")
     date: str = Field(..., description="해당 일자 (YYYY-MM-DD)")
     weatherCondition: str = Field(..., description="해당 일자의 날씨 상태")
+    routeDescription: Optional[str] = Field(None, description="해당 일차 동선 요약 설명 (1~2문장, 날씨·방문 순서 이유 포함)")
     mapViewport: Optional[MapViewport] = Field(None, description="해당 일차의 카카오맵 중심 좌표 및 뷰포트 영역")
     totalDayDistanceKm: Optional[float] = Field(None, description="해당 일차 총 이동 거리 (km)")
     totalDayTravelMinutes: Optional[int] = Field(None, description="해당 일차 총 이동 시간 (분)")
@@ -280,7 +281,9 @@ class AIRescheduleResponse(BaseModel):
 
 
 # ==============================================================================
-# 3. 일정 편집 장소 대체 추천 DTO (이슈 #39)
+# 3. 여행 정보 편집 시 추천 이유 재생성 DTO (이슈 #43)
+# ==============================================================================
+# 4. 하루 동선 최적화 DTO (이슈 #42)
 # ==============================================================================
 
 class AIAlternativesRequest(BaseModel):
@@ -312,3 +315,118 @@ class AIAlternativePlace(BaseModel):
 class AIAlternativesResponse(BaseModel):
     """일정 편집 장소 대체 추천 응답 DTO"""
     places: List[AIAlternativePlace] = Field(default_factory=list, description="추천 순으로 정렬된 대체 장소 목록")
+# ==============================================================================
+# 5. 일정 편집 장소 대체 추천 DTO (이슈 #39)
+# ==============================================================================
+
+class AIAlternativesRequest(BaseModel):
+    """일정 편집 [대체] 화면 맞춤 후보 추천 요청 DTO"""
+    latitude: float = Field(..., description="기준 위도")
+    longitude: float = Field(..., description="기준 경도")
+    category: Optional[str] = Field(None, description="필터할 장소 카테고리 (TOUR_SPOT, CULTURE, RESTAURANT, CAFE 등)")
+    weatherCondition: Optional[str] = Field("SUNNY", description="당일 날씨 상태 (SUNNY, CLOUDY, RAIN, SNOW 등)")
+    themes: Optional[List[str]] = Field(default_factory=list, description="여행 테마 코드 배열")
+    excludePlaceIds: List[int] = Field(default_factory=list, description="현재 일정에 이미 포함된 장소 ID 목록 (중복 제외)")
+    radiusMeters: int = Field(5000, ge=100, le=20000, description="탐색 반경 (m)")
+    limit: int = Field(10, ge=1, le=30, description="최대 반환 장소 수")
+
+
+class AIAlternativePlace(BaseModel):
+    """PlaceSummaryResponse 호환 대체 추천 장소 DTO"""
+    placeId: int
+    name: str
+    category: str
+    address: Optional[str] = None
+    latitude: float
+    longitude: float
+    isIndoor: bool
+    imageUrl: Optional[str] = None
+    distanceMeters: int
+    reason: Optional[str] = Field(None, description="대체 추천 사유 (날씨·카테고리·거리 반영)")
+
+
+class AIAlternativesResponse(BaseModel):
+    """일정 편집 장소 대체 추천 응답 DTO"""
+    places: List[AIAlternativePlace] = Field(default_factory=list, description="추천 순으로 정렬된 대체 장소 목록")
+
+class AIOptimizePlaceInput(BaseModel):
+    """하루 동선 최적화 대상 장소 입력"""
+    placeId: Union[str, int, UUID] = Field(..., description="장소 고유 ID")
+    placeName: str = Field(..., description="장소명")
+    latitude: float = Field(..., description="위도")
+    longitude: float = Field(..., description="경도")
+    fixed: bool = Field(False, description="위치 고정 여부 (true면 현재 순서 인덱스 고정)")
+
+
+class AIOptimizeRequest(BaseModel):
+    """하루 동선 최적화 요청 DTO"""
+    transport: Optional[str] = Field("PUBLIC_TRANSIT", description="이동 수단 (CAR, PUBLIC_TRANSIT, WALK)")
+    pinFirst: bool = Field(True, description="첫 번째 장소 고정 여부 (기본 true)")
+    places: List[AIOptimizePlaceInput] = Field(default_factory=list, description="현재 하루 방문 장소 목록")
+
+
+class AIOptimizePlaceOutput(BaseModel):
+    """최적화된 순서의 장소 응답"""
+    step: int = Field(..., description="최적화된 방문 순서 (1부터 시작)")
+    placeId: Union[str, int, UUID] = Field(..., description="장소 고유 ID")
+    placeName: str = Field(..., description="장소명")
+
+
+class AIOptimizeResponse(BaseModel):
+    """하루 동선 최적화 응답 DTO"""
+    places: List[AIOptimizePlaceOutput] = Field(default_factory=list, description="최적화된 방문 순서 목록")
+    beforeTotalMoveMinutes: int = Field(..., description="최적화 전 총 이동 시간 (분)")
+    beforeTotalDistanceMeters: int = Field(..., description="최적화 전 총 이동 거리 (m)")
+    afterTotalMoveMinutes: int = Field(..., description="최적화 후 총 이동 시간 (분)")
+    afterTotalDistanceMeters: int = Field(..., description="최적화 후 총 이동 거리 (m)")
+    suggestion: Optional[str] = Field(None, description="AI 한 문장 제안 (예: '섭지코지는 광치기해변 바로 다음 순서가 28분 더 짧아요')")
+
+
+# ==============================================================================
+# 3. 여행 정보 편집 시 추천 이유 재생성 DTO (이슈 #43)
+# ==============================================================================
+
+class AIRewritePlaceInput(BaseModel):
+    """추천 이유 재생성 대상 장소 입력"""
+    step: int = Field(..., ge=1, description="방문 순서 (1부터 시작)")
+    placeId: Union[str, int, UUID] = Field(..., description="장소 고유 ID")
+    placeName: str = Field(..., description="장소명")
+    category: Optional[str] = Field(None, description="장소 카테고리")
+
+
+class AIRewriteDayInput(BaseModel):
+    """추천 이유 재생성 대상 일차 입력"""
+    day: int = Field(..., ge=1, description="여행 일차")
+    date: Optional[str] = Field(None, description="해당 일자 (YYYY-MM-DD)")
+    weatherCondition: Optional[str] = Field("SUNNY", description="해당 일자 날씨 상태")
+    places: List[AIRewritePlaceInput] = Field(default_factory=list, description="유지할 방문 장소 목록 (순서 고정)")
+
+
+class AIRewriteReasonsRequest(BaseModel):
+    """인원·동행·이동수단 변경 시 기존 순서 유지 + 추천 이유 재생성 요청 DTO"""
+    companionType: Optional[str] = Field("FRIENDS", description="변경된 동행 유형 코드")
+    travelerCount: Optional[int] = Field(2, ge=1, le=100, description="변경된 전체 인원 수")
+    adultCount: Optional[int] = Field(None, ge=0, le=100, description="성인 인원 수")
+    childCount: Optional[int] = Field(None, ge=0, le=100, description="어린이 인원 수")
+    transport: Optional[str] = Field("PUBLIC_TRANSIT", description="변경된 이동 수단 (CAR, PUBLIC_TRANSIT, WALK)")
+    themes: Optional[List[str]] = Field(default_factory=list, description="여행 테마 코드 배열")
+    dailySchedules: List[AIRewriteDayInput] = Field(..., min_length=1, description="기존 일자별 방문 장소 목록")
+
+
+class AIRewritePlaceOutput(BaseModel):
+    """추천 이유 재생성 장소 응답"""
+    step: int
+    placeId: Union[str, int, UUID]
+    reason: str = Field(..., description="변경된 동행·인원·이동수단을 반영한 추천 이유")
+
+
+class AIRewriteDayOutput(BaseModel):
+    """추천 이유 재생성 일차 응답"""
+    day: int
+    routeDescription: str = Field(..., description="변경된 조건을 반영한 일자별 동선 설명 (1~2문장)")
+    places: List[AIRewritePlaceOutput]
+
+
+class AIRewriteReasonsResponse(BaseModel):
+    """여행 정보 편집 시 추천 이유 재생성 응답 DTO"""
+    dailySchedules: List[AIRewriteDayOutput]

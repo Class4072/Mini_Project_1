@@ -52,6 +52,7 @@ cd ~/Project/Mini_Project_1
 
 스크립트가 하는 일: `develop` 최신 받기 → 커밋 SHA 태그(`tp-*:<sha>`)로 이미지 빌드 → 같은 이미지에 `dev` 태그 → `docker compose up -d` 로 교체.
 브랜치를 원격에 push 하기 전에는 그 브랜치로 실행할 수 없습니다 (`git fetch origin <브랜치>` 단계에서 실패).
+특정 커밋까지만 배포하려면 `./scripts/deploy-macmini.sh develop <sha>` (그 커밋이 `origin/develop` 에 포함돼 있어야 하고, `git pull` 대신 `git merge --ff-only <sha>`).
 
 ## 상태 확인
 
@@ -74,6 +75,82 @@ docker compose exec batch python -m app.cli weather   # 날씨 예보를 지금 
 docker images | grep '^tp-'            # 남아 있는 태그 확인
 TAG=<이전 sha> docker compose up -d     # 빌드 없이 해당 태그로 교체
 ```
+
+## 자동 배포
+
+`scripts/autodeploy-macmini.sh` 를 launchd 가 5분마다 실행합니다. `develop` 에 새 커밋이 올라오고 그 커밋의 CI(push)가 성공하면 위의 `deploy-macmini.sh` 를 그대로 호출해 배포하고, 상태 확인에 실패하면 이전 SHA 태그로 되돌립니다.
+
+### 동작
+
+1. 실행 중인 스크립트를 `$STATE_DIR/run.sh` 로 복사해서 다시 실행합니다 (배포 중 `git pull` 이 실행 중인 파일을 덮어써도 깨지지 않게).
+2. `$STATE_DIR/lock` 으로 동시 실행을 막습니다. 60분보다 오래된 잠금은 지우고 로그를 남깁니다.
+3. 사전 조건: colima 가 실행 중이고(꺼져 있어도 켜지 않음), 저장소가 `develop` 이고 커밋 안 된 변경이 없을 것. 안 맞으면 **아무것도 바꾸지 않고** 건너뜁니다.
+4. `git fetch` 로 `origin/develop` SHA 를 받아 `$STATE_DIR/deployed_sha` 와 비교합니다. 이 파일이 없으면 지금 떠 있는 fe 컨테이너의 이미지 태그로 만듭니다.
+5. 같으면 조용히 끝납니다 (하루 한 번 "살아 있음" 로그).
+6. `$STATE_DIR/failed_sha` 와 같은 SHA 는 다시 시도하지 않습니다. 새 커밋이 오면 자연히 풀립니다.
+7. `gh run list --workflow CI --event push` 로 그 커밋의 CI 를 확인합니다. 실행 전·진행 중이면 기다리고, 성공이 아니면 `failed_sha` 에 적고 알립니다.
+8. 배포 금지 시간(03:50~05:00 KST, 04:00 배치 수집)이면 미룹니다.
+9. `deploy-macmini.sh develop <CI 확인한 sha>` 실행 (배포 후 HEAD 가 그 SHA 가 아니면 실패로 처리) → 상태 확인(아래) → 통과하면 `deployed_sha` 갱신, 알림, 오래된 `tp-*` SHA 태그 정리.
+10. 실패하면 be·ai·fe 로그 마지막 200줄을 `$STATE_DIR/fail-<sha>-<시각>.log` 로 저장하고 `TAG=<이전 sha> docker compose up -d` 로 되돌린 뒤 다시 상태 확인, `failed_sha` 기록, 알림(롤백 성공 여부 포함). 빌드 단계에서 실패해 컨테이너가 바뀌지 않았으면 되돌리지 않습니다.
+
+상태 확인(`HEALTH_TIMEOUT` 동안 `HEALTH_INTERVAL` 간격으로 재시도): compose 서비스 5개 running, ai healthy, fe·be·ai·batch 이미지 태그가 새 SHA, `curl localhost/` 200, `localhost/api/v1/map/places?regionCode=32` 200, `localhost:8000/health` 의 `status` 가 ok.
+
+### 설정값
+
+모두 환경변수로 바꿀 수 있습니다 (launchd 는 plist 의 `EnvironmentVariables`).
+
+| 변수 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `REPO_DIR` | `~/Project/Mini_Project_1` | 배포용 저장소 (사람이 작업하지 않는 clone) |
+| `BRANCH` | `develop` | 배포할 브랜치 |
+| `STATE_DIR` | `~/.local/state/tp-autodeploy` | `deployed_sha`, `failed_sha`, 잠금, 실패 로그 |
+| `LOG_FILE` | `~/Library/Logs/tp-autodeploy.log` | 실행 로그 (`2026-12-06T15:30:00+09:00 [INFO] …`) |
+| `DRY_RUN` | `0` | `1` 이면 CI·금지 시간까지 확인하고 "배포할 SHA" 만 로그에 남김 |
+| `KUMA_PUSH_URL` | (없음) | Uptime Kuma Push 주소. 비우면 알림 안 함. 토큰이 들어 있으므로 저장소에 올리지 않음. 지금은 배포 시작·성공·실패 때만 보냄 (아래 "남은 일") |
+| `HEALTH_TIMEOUT` / `HEALTH_INTERVAL` | `180` / `20` | 상태 확인 시간·간격(초) |
+| `KEEP_TAGS` | `5` | 남길 최근 SHA 태그 수 (현재·이전·`dev` 는 항상 남김) |
+| `BLACKOUT_START` / `BLACKOUT_END` | `0350` / `0500` | 배포 금지 시간 (KST, HHMM) |
+
+### 설치·해제
+
+```bash
+cd ~/Project/Mini_Project_1
+sed -e "s#__HOME__#$HOME#g" -e "s#__REPO_DIR__#$HOME/Project/Mini_Project_1#g" \
+  scripts/launchd/dev.ricebug.tp-autodeploy.plist > ~/Library/LaunchAgents/dev.ricebug.tp-autodeploy.plist
+# 알림을 쓰려면 위 파일의 EnvironmentVariables 에 KUMA_PUSH_URL 추가
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.ricebug.tp-autodeploy.plist   # 등록 (바로 한 번 실행)
+launchctl print gui/$(id -u)/dev.ricebug.tp-autodeploy | grep -E 'state|last exit'      # 상태
+launchctl kickstart gui/$(id -u)/dev.ricebug.tp-autodeploy                              # 지금 한 번 더 실행
+
+launchctl bootout gui/$(id -u)/dev.ricebug.tp-autodeploy                                # 해제
+rm ~/Library/LaunchAgents/dev.ricebug.tp-autodeploy.plist
+```
+
+템플릿은 `DRY_RUN=1` 입니다. 로그에서 "(DRY_RUN) 배포할 SHA" 가 기대대로 나오는 걸 본 뒤 `0` 으로 바꾸고 bootout → bootstrap 으로 다시 등록합니다.
+
+### 로그 위치
+
+- 실행 로그: `~/Library/Logs/tp-autodeploy.log` (`deploy-macmini.sh` 빌드 출력도 여기에 이어서 남음) → `tail -f ~/Library/Logs/tp-autodeploy.log`
+- 실패 시 컨테이너 로그: `~/.local/state/tp-autodeploy/fail-<sha>-<시각>.log`
+- 같은 상황(CI 대기, 금지 시간, 사전 조건 불일치)은 내용이 바뀔 때 한 번만 남습니다.
+
+### 수동 개입
+
+- **잠시 멈추기:** `launchctl bootout …` 로 해제하거나, 배포용 저장소에서 브랜치를 바꾸거나 파일을 고치면 그동안은 건너뜁니다 (사전 조건).
+- **수동 배포 후:** `deploy-macmini.sh` 로 직접 배포했다면 `echo <배포한 sha> > ~/.local/state/tp-autodeploy/deployed_sha` 로 맞춥니다 (안 맞추면 다음 실행에서 같은 커밋을 다시 배포할 수 있음).
+- **실패한 커밋 다시 시도:** 원인을 고친 새 커밋을 올리면 자동으로 다시 시도합니다. 같은 커밋을 다시 시도하려면 `rm ~/.local/state/tp-autodeploy/failed_sha`.
+- **잠금이 남아 있을 때:** 60분 지나면 자동으로 지워집니다. 바로 풀려면 실행 중이 아닌 걸 확인하고 `rmdir ~/.local/state/tp-autodeploy/lock`.
+
+### 주의 (자동 배포)
+
+- **롤백해도 DB 마이그레이션은 되돌아가지 않습니다.** 새 커밋의 Flyway 마이그레이션은 BE 가 뜰 때 이미 적용되므로, 이전 이미지가 바뀐 스키마에서 동작하는지는 보장되지 않습니다. 마이그레이션이 들어간 PR 은 이전 코드와 호환되게(컬럼 추가 위주) 만들고, 머지 후 로그를 확인합니다.
+- 롤백은 **현재 checkout 된(새 커밋의) `docker-compose.yml`** 로 이전 이미지를 띄웁니다. compose 파일 자체가 크게 바뀐 커밋이면 수동으로 확인합니다.
+- **CI 확인한 SHA 로만 배포합니다.** CI 를 확인한 SHA 를 `deploy-macmini.sh` 에 넘기므로, 그사이 `origin/develop` 에 새 커밋이 올라와도 그 커밋은 다음 실행에서 CI 를 확인한 뒤 배포됩니다.
+
+### 남은 일
+
+- **Uptime Kuma 알림:** Push 모니터는 주기 신호를 기대하므로, 켤 때는 매 실행 정상 시 `up`·배포 실패 시 `down` 을 보내도록 바꾸고 Kuma 간격을 10분 이상으로 잡습니다. 지금 구현은 배포 이벤트 때만 보내서 그대로 켜면 배포가 없는 동안 down 으로 보입니다.
+- **로그 파일 정리:** `~/Library/Logs/tp-autodeploy.log` 에 배포마다 `deploy-macmini.sh` 의 build 출력이 쌓이므로, newsyslog 등으로 크기·보관 기간을 정해 정리합니다.
 
 ## 주의
 
