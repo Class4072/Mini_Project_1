@@ -115,6 +115,11 @@ class Schedule(
         }
     }
 
+    /** 여행 조건 변경(이슈 #43)으로 원본과 같은 순서의 동선 설명을 다시 쓰면 원본 설명도 새 조건 것으로 바꾼다 */
+    fun updateOriginalRouteDescription(description: String?) {
+        if (hasOriginal) originalRouteDescription = description
+    }
+
     /** 방문 장소 ID 순서가 원본과 같은가. 원본이 없으면 false */
     fun isOriginalOrder(placeIds: List<Long>): Boolean = hasOriginal && _originalPlaces.map { it.place.id } == placeIds
 }

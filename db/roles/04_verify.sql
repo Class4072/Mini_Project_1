@@ -59,7 +59,7 @@ WITH expected(role, tbl, privs) AS (VALUES
     ('tp_backend', 'schedule_places',    'SELECT, INSERT, UPDATE, DELETE'),
     ('tp_backend', 'schedule_original_places', 'SELECT, INSERT, UPDATE, DELETE'),
     ('tp_backend', 'trip_shares',        'SELECT, INSERT, DELETE'),
-    ('tp_backend', 'trip_regions',       'SELECT, INSERT, UPDATE, DELETE')
+    ('tp_backend', 'trip_regions',       'SELECT, INSERT, DELETE')
 ), roles(role) AS (
     VALUES ('tp_batch'), ('tp_ai'), ('tp_backend')
 ), tables AS (

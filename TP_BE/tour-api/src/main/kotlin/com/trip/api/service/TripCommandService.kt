@@ -190,10 +190,7 @@ class TripCommandService(
      */
     @Transactional(readOnly = true)
     fun planConditionChange(tripId: Long, request: TripConditionsRequest): ConditionChangePlan {
-        val trip = findActiveTrip(tripId)
-        if (trip.status != TripStatus.COMPLETED) {
-            throw BusinessException(ErrorCode.INVALID_REQUEST, "일정이 만들어진 여행만 조건을 바꿀 수 있습니다.")
-        }
+        val trip = findCompletedTrip(tripId)
         val command =
             TripCreateCommand(
                 regionCodes = requireNotNull(request.regionCodes).map { it.trim() }.distinct(),
@@ -241,7 +238,8 @@ class TripCommandService(
      */
     @Transactional
     fun regenerateSchedules(plan: ConditionChangePlan.Regenerate, ai: AiScheduleResponse): Int {
-        val trip = findActiveTrip(plan.generating.tripId)
+        // AI를 기다리는 사이 삭제되거나 상태가 바뀌었을 수 있어 다시 확인한다
+        val trip = findCompletedTrip(plan.generating.tripId)
         val command = plan.generating.command
         trip.clearSchedules()
         // 기존 일차를 먼저 지워야 새 일차가 UNIQUE (trip_id, day_number)와 부딪히지 않는다
@@ -272,14 +270,14 @@ class TripCommandService(
 
     /**
      * TR-003 조건 2단계 (동행·인원·이동수단만 바뀐 경우): 조건을 바꾸고, AI가 다시 쓴 추천 이유·동선 설명을 넣는다.
-     * - 사용자가 고친 이유도 새로 쓴다 (decisions/0027). 메모는 그대로다.
+     * - 사용자가 고친 이유도 새로 쓴다 (decisions/0027). 메모는 그대로다. 원본과 같은 순서인 일차는 원본 문구도 바꾼다.
      * - 이동수단이 바뀌면 지금 일정과 원본의 이동 정보를 비운다 (옛 이동수단 값). 다시 계산은 호출하는 쪽이 한다.
      * - AI를 부르는 사이 다시 저장된 일차(장소 행이 바뀜)와 AI가 실패한 경우(rewritten = null)는 문구를 그대로 둔다.
      * @return 모든 일차의 문구를 새로 썼으면 true
      */
     @Transactional
     fun applyConditionRewrite(plan: ConditionChangePlan.Rewrite, rewritten: AiRewriteReasonsResponse?): Boolean {
-        val trip = findActiveTrip(plan.tripId)
+        val trip = findCompletedTrip(plan.tripId)
         trip.changeConditions(
             trip.regionCodes,
             trip.startDate,
@@ -303,9 +301,18 @@ class TripCommandService(
                 allApplied = false
                 return@forEach
             }
-            day.routeDescription?.trim()?.ifBlank { null }?.let(schedule::updateRouteDescription)
+            val description = day.routeDescription?.trim()?.ifBlank { null }
             val reasonByStep = day.places.associate { it.step to it.reason?.trim()?.ifBlank { null } }
+            description?.let(schedule::updateRouteDescription)
             schedule.places.forEach { place -> reasonByStep[place.visitOrder]?.let(place::updateReason) }
+            // 원본과 같은 순서면 원본 문구도 새 조건 것으로 바꾼다. 그대로 두면 [처음 일정으로 되돌리기]가
+            // 옛 조건 문구를 되살린다 (코드 리뷰). 순서가 다른 일차의 원본 문구는 그 순서의 새 문구가 없어 그대로 둔다
+            if (schedule.isOriginalOrder(schedule.places.map { it.place.id })) {
+                description?.let(schedule::updateOriginalRouteDescription)
+                schedule.originalPlaces.forEach { original ->
+                    reasonByStep[original.visitOrder]?.let(original::updateReason)
+                }
+            }
         }
         log.info(
             "여행 조건 변경, 문구 다시 씀 | tripId={}, transportChanged={}, allApplied={}",
@@ -373,6 +380,15 @@ class TripCommandService(
 
     private fun findActiveTrip(tripId: Long): Trip =
         tripRepository.findByIdAndDeletedAtIsNull(tripId) ?: throw BusinessException(ErrorCode.TRIP_NOT_FOUND)
+
+    // 여행 조건 변경은 일정이 만들어진 여행만 된다 (계획할 때와 적용할 때 모두 확인)
+    private fun findCompletedTrip(tripId: Long): Trip {
+        val trip = findActiveTrip(tripId)
+        if (trip.status != TripStatus.COMPLETED) {
+            throw BusinessException(ErrorCode.INVALID_REQUEST, "일정이 만들어진 여행만 조건을 바꿀 수 있습니다.")
+        }
+        return trip
+    }
 
     private fun validate(command: TripCreateCommand) {
         validatePeriod(command)

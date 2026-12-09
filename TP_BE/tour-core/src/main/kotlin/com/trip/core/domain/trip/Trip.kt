@@ -82,7 +82,7 @@ class Trip(
     var regionCode: String = regionCodes.first()
         protected set
 
-    // trip_regions. 여행을 만들 때 넣고, 여행 조건 변경으로 지역이 바뀌면 고친다 (V7부터 tp_backend가 UPDATE·DELETE 가능)
+    // trip_regions. 여행을 만들 때 넣고, 여행 조건 변경으로 지역이 바뀌면 모두 지우고 새로 넣는다 (V7부터 tp_backend가 DELETE 가능)
     @ElementCollection
     @CollectionTable(name = "trip_regions", joinColumns = [JoinColumn(name = "trip_id")])
     @OrderColumn(name = "sort_order")

@@ -1,14 +1,22 @@
 package com.trip.api.controller
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.trip.api.client.AiRewriteDayInput
+import com.trip.api.client.AiRewritePlaceInput
+import com.trip.api.client.AiRewriteReasonsRequest
+import com.trip.api.service.ScheduleDescriptionRefreshService
+import com.trip.api.service.TripConditionsSnapshot
 import com.trip.api.support.AiDay
 import com.trip.api.support.AiResponses
 import com.trip.api.support.AiServerStub
 import com.trip.api.support.AiStop
 import com.trip.api.support.IntegrationTestSupport
+import com.trip.core.domain.trip.CompanionType
+import com.trip.core.domain.trip.Transport
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
@@ -18,6 +26,9 @@ import java.time.LocalDate
 
 /** TR-003 조건: 여행 조건 변경 (이슈 #43, V7) */
 class TripConditionsApiTest : IntegrationTestSupport() {
+    @Autowired
+    private lateinit var refreshService: ScheduleDescriptionRefreshService
+
     private var aquarium = 0L
     private var restaurant = 0L
     private var mokpoPort = 0L
@@ -205,10 +216,11 @@ class TripConditionsApiTest : IntegrationTestSupport() {
         val recorded = AiServerStub.takeRequest()
         assertThat(recorded.path).isEqualTo("/api/v1/ai/reasons")
         assertThat(recorded.body.readUtf8()).contains("\"transport\":\"WALK\"").contains("비 오는 날 실내 전시")
-        // 원본 순서와 같아서 새 이동수단으로 계산한 값이 원본에도 들어간다 (옛 이동수단 값이 남지 않는다)
+        // 원본 순서와 같아서 새 이동수단으로 계산한 이동 정보와 새로 쓴 문구가 원본에도 들어간다 (옛 값이 남지 않는다)
         perform(get("/api/v1/schedules/$day1ScheduleId/original"))
             .andExpect(jsonPath("$.data.places[0].moveToNext.distanceMeters").value(afterMeters))
-            .andExpect(jsonPath("$.data.places[0].reason").value("비 오는 날 실내 전시"))
+            .andExpect(jsonPath("$.data.places[0].reason").value("WALK 기준 1번 이유"))
+            .andExpect(jsonPath("$.data.routeDescription").value("WALK 기준으로 다시 쓴 동선 설명"))
     }
 
     @Test
@@ -239,6 +251,75 @@ class TripConditionsApiTest : IntegrationTestSupport() {
                 jsonPath("$.data.dailySchedules[0].places[0].moveToNext.distanceMeters")
                     .value(beforeMove["distanceMeters"].asInt()),
             )
+    }
+
+    @Test
+    fun `문구를 다시 쓴 뒤 메모만 고쳐 저장해도 새 동선 설명이 남고 원본 문구도 새 조건 것이다`() {
+        AiServerStub.respondJson(rewriteResponse("FAMILY_WITH_KIDS"))
+        change(conditions(companionType = "FAMILY_WITH_KIDS", travelerCount = 4))
+            .andExpect(jsonPath("$.data.descriptionsRefreshed").value(true))
+
+        // 순서는 그대로(원본 순서) 두고 메모만 고쳐 저장
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to
+                        listOf(
+                            mapOf("placeId" to aquarium, "reason" to "FAMILY_WITH_KIDS 기준 1번 이유", "memo" to "유모차"),
+                            mapOf("placeId" to restaurant, "reason" to "FAMILY_WITH_KIDS 기준 2번 이유"),
+                        ),
+                ),
+            ),
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.routeDescription").value("FAMILY_WITH_KIDS 기준으로 다시 쓴 동선 설명"))
+
+        // [처음 일정으로 되돌리기]도 새 조건 문구를 준다
+        perform(get("/api/v1/schedules/$day1ScheduleId/original"))
+            .andExpect(jsonPath("$.data.routeDescription").value("FAMILY_WITH_KIDS 기준으로 다시 쓴 동선 설명"))
+            .andExpect(jsonPath("$.data.places[0].reason").value("FAMILY_WITH_KIDS 기준 1번 이유"))
+            .andExpect(jsonPath("$.data.places[0].memo").value("유모차"))
+    }
+
+    @Test
+    fun `편집 저장 뒤 비동기 문구 갱신은 그 사이 여행 조건이 바뀌었으면 늦게 온 결과를 버린다`() {
+        // 조건을 바꾼다 (AI는 실패로 답해 문구는 그대로, 조건만 바뀜)
+        change(conditions(companionType = "FAMILY_WITH_KIDS", travelerCount = 4))
+            .andExpect(jsonPath("$.data.descriptionsRefreshed").value(false))
+        val placeIds = fixtures.schedulePlaceIds(day1ScheduleId)
+        val request =
+            AiRewriteReasonsRequest(
+                companionType = "FRIENDS",
+                travelerCount = 3,
+                transport = "PUBLIC_TRANSIT",
+                dailySchedules =
+                listOf(
+                    AiRewriteDayInput(
+                        day = 1,
+                        places = listOf(AiRewritePlaceInput(step = 1, placeId = aquarium, placeName = "부산 아쿠아리움")),
+                    ),
+                ),
+            )
+        AiServerStub.respondJson(rewriteResponse("LATE"))
+
+        // 조건을 바꾸기 전(친구 3명)에 요청한 갱신이 늦게 도착한 경우 → 버린다
+        val before = TripConditionsSnapshot(CompanionType.FRIENDS, 3, Transport.PUBLIC_TRANSIT)
+        refreshService.refreshAfterEdit(day1ScheduleId, placeIds, before, emptySet(), request)
+        assertThat(AiServerStub.takeRequest().path).isEqualTo("/api/v1/ai/reasons")
+        Thread.sleep(1_000)
+        assertThat(detail()["dailySchedules"][0]["places"][0]["reason"].asText()).isEqualTo("비 오는 날 실내 전시")
+
+        // 지금 조건과 같은 갱신은 반영한다 (대조군)
+        val now = TripConditionsSnapshot(CompanionType.FAMILY_WITH_KIDS, 4, Transport.PUBLIC_TRANSIT)
+        refreshService.refreshAfterEdit(day1ScheduleId, placeIds, now, emptySet(), request)
+        val deadline = System.currentTimeMillis() + 3_000
+        var reason = ""
+        while (System.currentTimeMillis() < deadline) {
+            reason = detail()["dailySchedules"][0]["places"][0]["reason"].asText()
+            if (reason == "LATE 기준 1번 이유") break
+            Thread.sleep(100)
+        }
+        assertThat(reason).isEqualTo("LATE 기준 1번 이유")
     }
 
     @Test

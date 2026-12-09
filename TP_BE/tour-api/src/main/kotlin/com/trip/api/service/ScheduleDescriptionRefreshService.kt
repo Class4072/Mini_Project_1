@@ -27,6 +27,7 @@ class ScheduleDescriptionRefreshService(
     fun refreshAfterEdit(
         scheduleId: Long,
         expectedSchedulePlaceIds: List<Long>,
+        expectedConditions: TripConditionsSnapshot,
         preserveReasonSteps: Set<Int>,
         aiRequest: AiRewriteReasonsRequest,
     ) {
@@ -49,6 +50,10 @@ class ScheduleDescriptionRefreshService(
             val schedule = scheduleRepository.findActiveById(scheduleId) ?: return@executeWithoutResult
             if (schedule.places.map { it.id } != expectedSchedulePlaceIds) {
                 log.info("비동기 AI 문구 갱신 건너뜀 (그 사이 일정이 다시 저장됨) | scheduleId={}", scheduleId)
+                return@executeWithoutResult
+            }
+            if (TripConditionsSnapshot.of(schedule.trip) != expectedConditions) {
+                log.info("비동기 AI 문구 갱신 건너뜀 (그 사이 여행 조건이 바뀜) | scheduleId={}", scheduleId)
                 return@executeWithoutResult
             }
 
