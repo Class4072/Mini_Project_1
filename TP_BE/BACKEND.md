@@ -80,6 +80,7 @@ flowchart TD
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
 | **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
 | **PLAN-001 최적화** 하루 동선 최적화 | `POST` | `/api/v1/schedules/{scheduleId}/optimize` | [동선 최적화 다시 하기]·AI 제안 문구 조회 |
+| **E-23 대체 추천** 대체 장소 추천 | `GET` | `/api/v1/schedules/{scheduleId}/alternatives` | 일정 편집 [대체] 화면 맞춤 장소 후보 조회 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
 | **공유 조회** (추가) | `GET` | `/api/v1/shares/{token}` | 공유 링크를 연 사람의 화면 |
 | **PLAN-003** 엑셀 다운로드 | `GET` | `/api/v1/schedules/{scheduleId}/export/excel` | [엑셀 다운로드] |
@@ -221,6 +222,13 @@ flowchart TD
   - `places`를 보내면 현재 화면의 장소 순서를 기준으로 최적화하고, 생략하면 DB에 저장된 해당 일차 장소를 기준으로 최적화합니다.
   - **고정 규칙**: `pinFirst`(기본 `true`)면 첫 번째 장소가 고정되고, 개별 항목에 `fixed: true`를 주면 해당 위치가 고정됩니다.
 - 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`. 이미 최적이면 `suggestion`은 `null`입니다.
+
+#### E-23 대체 추천 `GET /api/v1/schedules/{scheduleId}/alternatives` — 장소 대체 추천
+
+일정 편집 [대체] 화면에서 기존 `MAP-004`(`PlaceSummaryResponse[]`)와 동일한 응답 모양으로 맞춤 대체 장소 목록을 돌려줍니다. BE가 해당 여행의 모든 일차에 이미 포함된 장소(`excludePlaceIds`)를 제외하고 당일 날씨·테마를 담아 `TP_AI`(`POST /api/v1/ai/alternatives`)를 호출하며, AI 호출 실패 시 `MAP-004` 주변 조회(중복 제외)로 자동 폴백합니다.
+
+- 쿼리 파라미터: `placeId`(선택, 대체할 장소 ID — 생략 시 `lat`·`lng` 또는 첫 장소 기준), `lat`·`lng`(선택), `category`(선택, 생략 시 대체 대상 장소의 카테고리), `radiusMeter`(기본 5000, 100~20000), `size`(기본 10, 1~30)
+- 응답 `data`: `PlaceSummaryResponse` 목록 (`placeId`, `name`, `category`, `address`, `latitude`, `longitude`, `isIndoor`, `imageUrl`, `distanceMeters`, `reason`)
 
 #### PLAN-002 `POST /api/v1/schedules/share` — 공유 링크 만들기
 

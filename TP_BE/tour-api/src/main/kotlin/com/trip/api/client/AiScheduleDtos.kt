@@ -89,3 +89,32 @@ data class AiOptimizeResponse(
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class AiOptimizePlaceOutput(val step: Int, val placeId: Long, val placeName: String)
+
+/** 일정 편집 장소 대체 추천 요청/응답 (TP_AI POST /api/v1/ai/alternatives, 이슈 #39) */
+data class AiAlternativesRequest(
+    val latitude: Double,
+    val longitude: Double,
+    val category: String? = null,
+    val weatherCondition: String? = "SUNNY",
+    val themes: List<String> = emptyList(),
+    val excludePlaceIds: List<Long> = emptyList(),
+    val radiusMeters: Int = 5000,
+    val limit: Int = 10,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiAlternativePlaceResponse(
+    val placeId: Long,
+    val name: String,
+    val category: String,
+    val address: String? = null,
+    val latitude: Double,
+    val longitude: Double,
+    val isIndoor: Boolean = false,
+    val imageUrl: String? = null,
+    val distanceMeters: Int,
+    val reason: String? = null,
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class AiAlternativesResponse(val places: List<AiAlternativePlaceResponse> = emptyList())

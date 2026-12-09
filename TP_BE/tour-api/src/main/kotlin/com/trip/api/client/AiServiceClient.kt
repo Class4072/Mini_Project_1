@@ -86,6 +86,39 @@ class AiServiceClient(
         }
     }
 
+    suspend fun findAlternatives(request: AiAlternativesRequest): AiAlternativesResponse {
+        val startedAt = System.nanoTime()
+        return try {
+            withTimeout(properties.timeout.toMillis()) {
+                webClient
+                    .post()
+                    .uri(ALTERNATIVES_PATH)
+                    .bodyValue(request)
+                    .retrieve()
+                    .onStatus({ it.isError }) { response ->
+                        response
+                            .bodyToMono<String>()
+                            .defaultIfEmpty("")
+                            .map { body -> AiErrorResponseException(response.statusCode().value(), body) }
+                    }.awaitBody<AiAlternativesResponse>()
+            }.also {
+                log.info("AI 대체 장소 추천 응답 수신 | durationMs={}", elapsedMillis(startedAt))
+            }
+        } catch (e: TimeoutCancellationException) {
+            log.warn("AI 대체 장소 추천 시간 초과 | timeoutSeconds={}", properties.timeoutSeconds)
+            throw BusinessException(ErrorCode.AI_SERVICE_TIMEOUT)
+        } catch (e: AiErrorResponseException) {
+            log.warn("AI 대체 장소 추천 오류 응답 | status={}, body={}", e.status, e.body.take(LOG_BODY_LIMIT))
+            throw BusinessException(ErrorCode.AI_SERVICE_ERROR)
+        } catch (e: CodecException) {
+            log.warn("AI 대체 장소 추천 응답을 읽을 수 없음 | durationMs={}", elapsedMillis(startedAt), e)
+            throw BusinessException(ErrorCode.AI_INVALID_RESPONSE)
+        } catch (e: WebClientException) {
+            log.warn("AI 대체 장소 추천 호출 실패 | durationMs={}", elapsedMillis(startedAt), e)
+            throw BusinessException(ErrorCode.AI_SERVICE_ERROR)
+        }
+    }
+
     private fun elapsedMillis(startedAt: Long): Long = (System.nanoTime() - startedAt) / 1_000_000
 
     private class AiErrorResponseException(val status: Int, val body: String) :
@@ -94,6 +127,7 @@ class AiServiceClient(
     companion object {
         const val SCHEDULE_PATH = "/api/v1/ai/schedule"
         const val OPTIMIZE_PATH = "/api/v1/ai/optimize"
+        const val ALTERNATIVES_PATH = "/api/v1/ai/alternatives"
         private const val LOG_BODY_LIMIT = 500
         private val log = LoggerFactory.getLogger(AiServiceClient::class.java)
     }

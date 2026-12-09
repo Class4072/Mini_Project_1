@@ -338,6 +338,50 @@ class ScheduleApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `대체 장소 추천은 PlaceSummaryResponse 형식으로 AI 결과를 돌려주고 실패 시 주변 장소로 폴백한다`() {
+        val museum = fixtures.place("부산 시립미술관", "HAEUNDAE", category = "CULTURE", indoor = true)
+        val aiAltResponse =
+            """
+            {
+              "places": [
+                {
+                  "placeId": $museum,
+                  "name": "부산 시립미술관",
+                  "category": "CULTURE",
+                  "address": "부산 해운대구",
+                  "latitude": 35.1664,
+                  "longitude": 129.1365,
+                  "isIndoor": true,
+                  "imageUrl": null,
+                  "distanceMeters": 950,
+                  "reason": "비 오는 날씨에 부담 없이 들르기 좋은 실내 대체 장소입니다 (거리 약 950m)."
+                }
+              ]
+            }
+            """.trimIndent()
+        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비운 뒤 alternatives 요청을 검증한다
+        AiServerStub.takeRequest()
+        AiServerStub.respondJson(aiAltResponse)
+
+        perform(get("/api/v1/schedules/$day1ScheduleId/alternatives").param("placeId", aquarium.toString()))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.length()").value(1))
+            .andExpect(jsonPath("$.data[0].placeId").value(museum))
+            .andExpect(jsonPath("$.data[0].isIndoor").value(true))
+            .andExpect(jsonPath("$.data[0].distanceMeters").value(950))
+            .andExpect(jsonPath("$.data[0].reason").value(containsString("실내 대체 장소")))
+
+        val recorded = AiServerStub.takeRequest()
+        assertThat(recorded.path).isEqualTo("/api/v1/ai/alternatives")
+
+        // AI 서비스 오류 시 MAP-004 주변 조회(중복 제외)로 폴백
+        AiServerStub.reset()
+        perform(get("/api/v1/schedules/$day1ScheduleId/alternatives").param("placeId", aquarium.toString()))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data[0].placeId").value(museum))
+    }
+
+    @Test
     fun `하루 동선 최적화는 저장하지 않고 AI 제안 순서와 비교 수치를 돌려준다`() {
         val aiOptimizeResponse =
             """
