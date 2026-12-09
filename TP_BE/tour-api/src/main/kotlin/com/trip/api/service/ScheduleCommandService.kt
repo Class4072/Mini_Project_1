@@ -63,17 +63,20 @@ class ScheduleCommandService(
         val previousReasonByPlaceId = schedule.places.associate { it.place.id to it.reason }
         val orderAfter = items.map { requireNotNull(it.placeId) }
         val sameOrder = orderBefore == orderAfter
-        // 원본(AI 생성본)과 장소·순서가 같으면 동선 설명을 원본 값으로 되살린다 (이슈 #45). 순서만 바뀌었으면 비운다
-        val restoresOriginal = schedule.isOriginalOrder(orderAfter)
+        // 다른 순서에서 원본(AI 생성본) 순서로 되돌린 저장이면 동선 설명을 원본 값으로 되살린다 (이슈 #45).
+        // 순서를 바꾸지 않은 저장(시간·이유·메모만)은 지금 설명을 그대로 둔다. 원본과 순서가 같아도 지금 설명이
+        // 더 새것일 수 있다 (여행 조건 변경으로 다시 쓴 설명 등). 순서만 바뀌었으면 비운다
+        val matchesOriginal = schedule.isOriginalOrder(orderAfter)
+        val restoresOriginal = !sameOrder && matchesOriginal
         when {
             restoresOriginal -> schedule.updateRouteDescription(schedule.originalRouteDescription)
             !sameOrder -> schedule.clearRouteDescription()
         }
         // 순서가 같으면 구간도 같다. 시간·메모만 고친 저장에서 길찾기(무료 쿼터)를 다시 쓰지 않도록 이전 값을 옮긴다.
-        // 원본으로 되돌린 순서면 원본의 이동 정보를 쓴다
+        // 지금 값이 비어 있어도 원본 순서와 같으면 원본의 이동 정보를 쓴다
         val keptMoves =
             (if (sameOrder) completeMoves(schedule.places) else null)
-                ?: (if (restoresOriginal) completeMoves(schedule.originalPlaces) else null)
+                ?: (if (matchesOriginal) completeMoves(schedule.originalPlaces) else null)
 
         schedule.clearPlaces()
         // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
