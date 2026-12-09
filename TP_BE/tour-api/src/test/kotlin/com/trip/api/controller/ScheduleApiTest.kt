@@ -354,6 +354,8 @@ class ScheduleApiTest : IntegrationTestSupport() {
               "suggestion": "달맞이길 카페은(는) 부산 아쿠아리움 바로 다음 순서가 28분 더 짧아요"
             }
             """.trimIndent()
+        // setUp()의 createTrip()이 보낸 /api/v1/ai/schedule 요청을 비운 뒤 optimize 요청을 검증한다
+        AiServerStub.takeRequest()
         AiServerStub.respondJson(aiOptimizeResponse)
 
         val request =
