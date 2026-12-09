@@ -5,16 +5,22 @@ import { formatDistanceDiff, formatDurationDiff } from "./format";
 
 const hasNumber = (value) => typeof value === "number" && Number.isFinite(value);
 
-// "이동 41분 → 33분 (−8분)" / before 합계가 없으면 "이동 33분"
+// 비교 한 줄의 조각: { name, before, after, diff }. before 합계가 없으면 before·diff 는 null.
+// 화면은 "이동 41분 → 약 33분 (−8분)" 처럼 그린다.
 function comparePart(name, afterLabel, afterValue, beforeLabel, beforeValue, formatDiff) {
   if (!afterLabel) return null;
   if (!beforeLabel || !hasNumber(beforeValue) || !hasNumber(afterValue)) {
-    return `${name} ${afterLabel}`;
+    return { name, before: null, after: afterLabel, diff: null };
   }
-  return `${name} ${beforeLabel} → ${afterLabel} (${formatDiff(afterValue - beforeValue)})`;
+  return {
+    name,
+    before: beforeLabel,
+    after: afterLabel,
+    diff: formatDiff(afterValue - beforeValue),
+  };
 }
 
-// 미리보기 일차(after)와 저장된 일차(before) 합계를 비교한 한 줄
+// 미리보기 일차(after)와 저장된 일차(before) 합계 비교 — 이동·거리 각 한 줄 (값이 없는 줄은 뺀다)
 export function previewSummary(before, after) {
   return [
     comparePart(
@@ -33,9 +39,7 @@ export function previewSummary(before, after) {
       before?.totalDistanceMeters,
       formatDistanceDiff,
     ),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter(Boolean);
 }
 
 export function countBacktracks(day) {

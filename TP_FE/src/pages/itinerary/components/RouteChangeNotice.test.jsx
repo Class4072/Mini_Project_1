@@ -5,6 +5,14 @@ import RouteChangeNotice, {
   RESTORED_TEXT,
   REWRITE_ON_SAVE_TEXT,
 } from "./RouteChangeNotice";
+import { ESTIMATE_PREFIX } from "../../../features/itinerary/toTripView";
+
+const 약 = ESTIMATE_PREFIX;
+// 비교 줄(<p>)의 글자들. 줄마다 하나
+const compareLines = () =>
+  [...document.querySelectorAll('[aria-live="polite"] p')]
+    .map((p) => p.textContent)
+    .filter((text) => /^(이동|거리) /.test(text));
 
 const before = {
   totalMoveMinutes: 41,
@@ -15,8 +23,8 @@ const before = {
 const after = (extra = {}, places = []) => ({
   totalMoveMinutes: 33,
   totalDistanceMeters: 24100,
-  totalMoveLabel: "약 33분",
-  totalDistanceLabel: "약 24.1km",
+  totalMoveLabel: `${ESTIMATE_PREFIX}33분`,
+  totalDistanceLabel: `${ESTIMATE_PREFIX}24.1km`,
   places,
   ...extra,
 });
@@ -42,12 +50,21 @@ describe("RouteChangeNotice", () => {
 
   it("미리보기: 줄면 −(U+2212), 라벨은 그대로('약' 포함), 끝에 AI 설명 안내", () => {
     renderNotice({ status: "idle", before, after: after() });
-    expect(
-      screen.getByText("이동 41분 → 약 33분 (−8분) · 거리 29.4km → 약 24.1km (−5.3km)"),
-    ).toBeInTheDocument();
+    expect(compareLines()).toEqual([
+      `이동 41분 → ${약}33분 (\u22128분)`,
+      `거리 29.4km → ${약}24.1km (\u22125.3km)`,
+    ]);
     expect(screen.getByText(REWRITE_ON_SAVE_TEXT)).toBeInTheDocument();
     expect(screen.queryByText(RECALC_ON_SAVE_TEXT)).not.toBeInTheDocument();
     expect(screen.queryByText(/되돌아가는 구간/)).not.toBeInTheDocument();
+  });
+
+  it("비교 줄은 화살표 앞뒤만 줄바꿈 가능 (양쪽은 nowrap 조각)", () => {
+    renderNotice({ before, after: after() });
+    const [moveLine] = document.querySelectorAll('[aria-live="polite"] p');
+    const pieces = moveLine.querySelectorAll("span");
+    expect([...pieces].map((el) => el.textContent)).toEqual(["이동 41분", `${약}33분 (\u22128분)`]);
+    expect(pieces[0].className).toBe(pieces[1].className);
   });
 
   it("미리보기: 늘면 +, 같으면 '변화 없음'", () => {
@@ -60,9 +77,10 @@ describe("RouteChangeNotice", () => {
         totalDistanceLabel: "29.4km",
       }),
     });
-    expect(
-      screen.getByText("이동 41분 → 56분 (+15분) · 거리 29.4km → 29.4km (변화 없음)"),
-    ).toBeInTheDocument();
+    expect(compareLines()).toEqual([
+      "이동 41분 → 56분 (+15분)",
+      "거리 29.4km → 29.4km (변화 없음)",
+    ]);
   });
 
   it("before 합계가 없으면 미리보기 값만", () => {
@@ -70,7 +88,7 @@ describe("RouteChangeNotice", () => {
       before: { totalMoveMinutes: null, totalMoveLabel: null, totalDistanceLabel: null },
       after: after(),
     });
-    expect(screen.getByText("이동 약 33분 · 거리 약 24.1km")).toBeInTheDocument();
+    expect(compareLines()).toEqual([`이동 ${약}33분`, `거리 ${약}24.1km`]);
   });
 
   it("backtrack 구간 수를 한 줄 더 보인다", () => {

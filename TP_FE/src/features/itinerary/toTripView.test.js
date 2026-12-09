@@ -1,5 +1,5 @@
 import { MOCK_TRIP } from "./tripApi.mock";
-import { toPlaceUids, toTripView } from "./toTripView";
+import { ESTIMATE_PREFIX, toPlaceUids, toTripView } from "./toTripView";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -173,6 +173,10 @@ describe("toTripView", () => {
   });
 
   describe("추정 이동값 '약' 표시 (결정 0021)", () => {
+    it("'약' 뒤는 줄바꿈 없는 공백이다", () => {
+      expect(ESTIMATE_PREFIX).toBe("약\u00A0");
+    });
+
     it("KAKAO 구간은 라벨을 그대로 쓴다", () => {
       const day = toTripView(MOCK_TRIP).days[0];
       expect(day.places[0].moveToNext).toMatchObject({
@@ -197,21 +201,21 @@ describe("toTripView", () => {
         source: "ESTIMATE",
         isEstimate: true,
         backtrack: false,
-        durationLabel: "약 23분",
-        distanceLabel: "약 15.8km",
+        durationLabel: `${ESTIMATE_PREFIX}23분`,
+        distanceLabel: `${ESTIMATE_PREFIX}15.8km`,
       });
     });
 
     it("KAKAO·ESTIMATE 가 섞인 일자는 합계에도 '약 ' 을 붙인다", () => {
       const day = toTripView(MOCK_TRIP).days[2];
       expect(day.places[0].moveToNext.durationLabel).toBe("18분");
-      expect(day.places[1].moveToNext.durationLabel).toBe("약 23분");
+      expect(day.places[1].moveToNext.durationLabel).toBe(`${ESTIMATE_PREFIX}23분`);
       expect(day).toMatchObject({
         isTotalEstimate: true,
         totalMoveMinutes: 41,
         totalDistanceMeters: 29400,
-        totalMoveLabel: "약 41분",
-        totalDistanceLabel: "약 29.4km",
+        totalMoveLabel: `${ESTIMATE_PREFIX}41분`,
+        totalDistanceLabel: `${ESTIMATE_PREFIX}29.4km`,
       });
     });
 

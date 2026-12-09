@@ -33,6 +33,18 @@
   gap: 4px;
 }
 
+/* 미리보기 비교 (이동·거리 각 한 줄) */
+.compare {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
 .body {
   margin: 0;
   font-size: 13px;

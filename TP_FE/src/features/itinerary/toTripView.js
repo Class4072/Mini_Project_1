@@ -35,7 +35,8 @@ function textOrNull(value) {
 }
 
 const MOVE_SOURCE_ESTIMATE = "ESTIMATE";
-const ESTIMATE_PREFIX = "약 ";
+// "약" 뒤는 줄바꿈 없는 공백(U+00A0): "약" 과 값이 다른 줄로 갈라지지 않게
+export const ESTIMATE_PREFIX = "약\u00A0";
 
 // 추정값이면 라벨 앞에 "약 " (결정 0021). 라벨이 없으면 그대로 null
 function withEstimatePrefix(label, isEstimate) {

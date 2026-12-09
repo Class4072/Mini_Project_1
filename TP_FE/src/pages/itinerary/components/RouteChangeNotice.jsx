@@ -10,6 +10,24 @@ export const RESTORED_TEXT = "처음 일정으로 돌아왔어요. 저장하면 
 export const RECALC_ON_SAVE_TEXT = "저장하면 이동 시간과 거리를 다시 계산해요";
 export const REWRITE_ON_SAVE_TEXT = "저장하면 AI 동선 설명을 다시 만들어요";
 
+// 비교 한 줄. 화살표 앞뒤에서만 줄이 바뀌도록 양쪽을 nowrap 조각으로 묶는다.
+function ComparePart({ part }) {
+  if (!part.before) {
+    return (
+      <p className={styles.compare}>
+        <span className={styles.nowrap}>{`${part.name} ${part.after}`}</span>
+      </p>
+    );
+  }
+  return (
+    <p className={styles.compare}>
+      <span className={styles.nowrap}>{`${part.name} ${part.before}`}</span>
+      {" → "}
+      <span className={styles.nowrap}>{`${part.after} (${part.diff})`}</span>
+    </p>
+  );
+}
+
 // 순서를 바꾼 일차에서 동선 카드 아래에 보이는 비교 패널 (시안 "동선이 바뀌었어요").
 // - status: 미리보기(#41) 상태 "idle" | "loading" | "error" (useSchedulePreview)
 // - before: 마지막으로 저장된 그 일차 (합계·라벨 비교 기준). after: 미리보기가 반영된 일차(previewed) 또는 null
@@ -30,6 +48,7 @@ export default function RouteChangeNotice({
   onRetry,
 }) {
   let lines;
+  let compare = [];
   let retryable = false;
   if (restoresInitial) {
     lines = [RESTORED_TEXT];
@@ -40,8 +59,8 @@ export default function RouteChangeNotice({
     retryable = true;
   } else if (after) {
     const backtracks = countBacktracks(after);
+    compare = previewSummary(before, after);
     lines = [
-      previewSummary(before, after),
       backtracks > 0 ? `되돌아가는 구간이 ${backtracks}곳 있어요` : null,
       REWRITE_ON_SAVE_TEXT,
     ].filter(Boolean);
@@ -58,6 +77,9 @@ export default function RouteChangeNotice({
         </h2>
       </div>
       <div className={styles.status} aria-live="polite">
+        {compare.map((part) => (
+          <ComparePart key={part.name} part={part} />
+        ))}
         {lines.map((line) => (
           <p key={line} className={styles.body}>
             {line}
