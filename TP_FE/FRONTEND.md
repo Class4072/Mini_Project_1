@@ -46,6 +46,25 @@ npm test
 
 커밋 전 `npm run lint`, `npm test`, `npm run build` 모두 통과해야 한다.
 
+### 맥북에서 맥미니 dev 서버 보기
+
+맥미니에서 띄운 dev 서버를 맥북 브라우저로 볼 때는 SSH 터널을 쓴다. 5173 포트를 바깥에 열지 않는다.
+
+```bash
+# 1. 맥미니: 작업 worktree 의 TP_FE 에서
+npm run dev
+
+# 2. 맥북: 터널 (켜 둔 채로 둔다)
+ssh -N -L 5173:localhost:5173 <맥미니 호스트>
+
+# 3. 맥북 브라우저
+open http://localhost:5173
+```
+
+- `/api` 는 맥미니의 Vite proxy 를 거쳐 맥미니에 배포된 BE(`localhost:8080`)로 간다. 로컬 코드가 아니라 배포된 develop 기준 BE 다.
+- 카카오맵 JavaScript 키의 사이트 도메인에 `http://localhost:5173` 이 등록돼 있어야 지도가 뜬다.
+- 작업이 끝나면 맥미니의 dev 서버(`Ctrl+C`)와 맥북의 터널을 모두 종료한다.
+
 ## 4. 폴더 구조
 
 ```text
