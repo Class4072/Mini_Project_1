@@ -131,6 +131,7 @@ describe("toTripView", () => {
         distanceMeters: 27000,
         source: "KAKAO",
         isEstimate: false,
+        backtrack: false,
         durationLabel: "38분",
         distanceLabel: "27km",
       });
@@ -164,6 +165,7 @@ describe("toTripView", () => {
         distanceMeters: null,
         source: null,
         isEstimate: false,
+        backtrack: false,
         durationLabel: "5분",
         distanceLabel: null,
       });
@@ -176,6 +178,7 @@ describe("toTripView", () => {
       expect(day.places[0].moveToNext).toMatchObject({
         source: "KAKAO",
         isEstimate: false,
+        backtrack: false,
         durationLabel: "8분",
         distanceLabel: "2.3km",
       });
@@ -193,6 +196,7 @@ describe("toTripView", () => {
         distanceMeters: 15800,
         source: "ESTIMATE",
         isEstimate: true,
+        backtrack: false,
         durationLabel: "약 23분",
         distanceLabel: "약 15.8km",
       });
@@ -220,6 +224,7 @@ describe("toTripView", () => {
       expect(day.places[1].moveToNext).toMatchObject({
         source: null,
         isEstimate: false,
+        backtrack: false,
         durationLabel: "23분",
         distanceLabel: "15.8km",
       });
@@ -228,6 +233,24 @@ describe("toTripView", () => {
         totalMoveLabel: "41분",
         totalDistanceLabel: "29.4km",
       });
+    });
+  });
+
+  describe("moveToNext.backtrack (PR #51 가정 필드)", () => {
+    it("backtrack 이 true 면 true", () => {
+      const raw = clone(MOCK_TRIP);
+      raw.dailySchedules[0].places[1].moveToNext.backtrack = true;
+      const [first, second] = toTripView(raw).days[0].places;
+      expect(second.moveToNext.backtrack).toBe(true);
+      expect(first.moveToNext.backtrack).toBe(false);
+    });
+
+    it("없거나 true 가 아니면 false", () => {
+      const raw = clone(MOCK_TRIP);
+      raw.dailySchedules[0].places[0].moveToNext.backtrack = "true";
+      const [first, second] = toTripView(raw).days[0].places;
+      expect(first.moveToNext.backtrack).toBe(false);
+      expect(second.moveToNext.backtrack).toBe(false);
     });
   });
 
