@@ -28,6 +28,7 @@ CREATE TABLE schedule_original_places (
     CONSTRAINT uk_schedule_original_places_order UNIQUE (schedule_id, visit_order)
 );
 
--- 6.4 권한: 원본은 TR-001에서 넣고, 이동 정보만 고친다 (지우는 것은 schedules의 ON DELETE CASCADE)
+-- 6.4 권한: 원본은 TR-001에서 넣고 이동 정보만 고친다. 지금은 일정을 지우는 기능이 없어 DELETE는 주지 않는다.
+-- 일정을 지우면 JPA가 원본 행에도 DELETE를 직접 보내므로(cascade), 그런 기능을 넣을 때 DELETE도 준다.
 GRANT SELECT, INSERT, UPDATE ON schedule_original_places TO tp_backend;
 GRANT USAGE, SELECT ON SEQUENCE schedule_original_places_id_seq TO tp_backend;

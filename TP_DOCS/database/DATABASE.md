@@ -491,7 +491,7 @@ CREATE TABLE schedule_original_places (
 - `schedule_places`(4.10)와 같은 모양이고 `memo`만 없습니다. 메모는 사용자 기록이라 원본에 두지 않습니다.
 - TR-001이 일정을 저장할 때 일차마다 한 번 복사하고(`schedules.original_saved_at`), 장소·순서·시각·추천 이유는 바꾸지 않습니다.
 - `move_*`는 원본과 같은 순서로 이동 정보를 계산할 때(TR-001 직후 등) 채웁니다.
-- 원본 조회는 `GET /api/v1/schedules/{scheduleId}/original`(BACKEND.md PLAN-001 원본)입니다. PLAN-001로 원본과 같은 장소·순서를 저장하면 동선 설명과 이동 정보를 원본 값으로 되살립니다.
+- 원본 조회는 `GET /api/v1/schedules/{scheduleId}/original`(BACKEND.md PLAN-001 원본)입니다. PLAN-001로 다른 순서에서 원본과 같은 장소·순서로 되돌려 저장하면 동선 설명과 이동 정보를 원본 값으로 되살립니다. 순서를 바꾸지 않은 저장은 지금 설명을 그대로 둡니다.
 - V6 전에 만든 일정은 원본이 없습니다. 지금 일정이 이미 편집됐을 수 있어 마이그레이션으로 채우지 않습니다.
 - 여행 조건 변경(이슈 #43)으로 지역·일자를 바꿔 일정을 다시 만들면 새 일정이 새 원본이 됩니다 (예전 원본은 일차와 함께 지워짐). 이동수단만 바뀌면 원본의 이동 정보를 비우고, 그 순서로 다시 계산될 때 채웁니다.
 
@@ -660,7 +660,7 @@ GRANT USAGE, SELECT ON SEQUENCE
 -- V2
 GRANT SELECT, INSERT ON trip_regions TO tp_backend;
 
--- V6 (원본은 TR-001에서 넣고 이동 정보만 고친다. 지우는 것은 schedules의 ON DELETE CASCADE)
+-- V6 (원본은 TR-001에서 넣고 이동 정보만 고친다. 일정을 지우면 JPA가 원본 행에도 DELETE를 보내므로, 일정을 지우는 기능을 넣을 때 DELETE도 준다)
 GRANT SELECT, INSERT, UPDATE ON schedule_original_places TO tp_backend;
 GRANT USAGE, SELECT ON SEQUENCE schedule_original_places_id_seq TO tp_backend;
 

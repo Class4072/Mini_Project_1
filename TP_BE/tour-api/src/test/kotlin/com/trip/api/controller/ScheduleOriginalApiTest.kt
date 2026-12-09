@@ -111,6 +111,18 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `원본과 순서가 같아도 순서를 바꾸지 않은 저장은 지금 동선 설명을 그대로 둔다`() {
+        // 여행 조건 변경 등으로 지금 설명이 원본보다 새것인 상황
+        fixtures.setRouteDescription(day1ScheduleId, "새 조건으로 다시 쓴 설명")
+
+        save(
+            mapOf("placeId" to aquarium, "memo" to "입장권 예매"),
+            mapOf("placeId" to restaurant),
+        ).andExpect(jsonPath("$.data.routeDescription").value("새 조건으로 다시 쓴 설명"))
+            .andExpect(jsonPath("$.data.places[0].memo").value("입장권 예매"))
+    }
+
+    @Test
     fun `원본이 없는 일정(V6 전에 만든 일정)은 404이고, 원본 순서로 저장해도 동선 설명은 비운다`() {
         fixtures.removeOriginal(day1ScheduleId)
 
