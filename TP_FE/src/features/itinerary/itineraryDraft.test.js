@@ -384,3 +384,122 @@ describe("처음 일정으로 되돌리기", () => {
     expect(view[0].restoresInitial).toBe(true);
   });
 });
+
+describe("미리보기 결과 반영 (#41)", () => {
+  const ORDER = ["1-2", "1-1", "1-3"];
+  // 미리보기 응답(화면용 일차): ORDER 순서의 시각·이동 정보·합계
+  const previewDay = {
+    ...days[0],
+    routeDescription: null,
+    totalMoveMinutes: 25,
+    totalDistanceMeters: 9000,
+    isTotalEstimate: true,
+    totalMoveLabel: "약 25분",
+    totalDistanceLabel: "약 9km",
+    places: ORDER.map((uid, index) => ({
+      ...place(1, Number(uid.slice(2))),
+      step: index + 1,
+      reason: "미리보기 응답의 이유",
+      startTime: `0${index + 7}:00`,
+      endTime: `0${index + 7}:40`,
+      timeRangeLabel: `0${index + 7}:00 – 0${index + 7}:40`,
+      stayTimeMinutes: 40,
+      stayLabel: "40분",
+      moveToNext:
+        index < 2 ? { durationMinutes: 5 + index, durationLabel: `약 ${5 + index}분` } : null,
+    })),
+  };
+  const moved = () =>
+    editReducer(createEditState(days), { type: "move", dayIndex: 0, fromIndex: 0, toIndex: 1 });
+  const previewed = (state, order = ORDER) =>
+    editReducer(state, { type: "previewed", dayIndex: 0, order, day: previewDay });
+  const view = (state) => applyDraft(state.baseDays, state.draft, state.initialDays, state.preview);
+
+  it("같은 순서의 미리보기는 시각·체류·이동 정보·일자 합계를 미리보기 값으로 보인다", () => {
+    const state = previewed(moved());
+    expect(state.preview[0].order).toEqual(ORDER);
+    const day1 = view(state)[0];
+    expect(day1).toMatchObject({
+      dirty: true,
+      restoresInitial: false,
+      previewed: true,
+      totalMoveMinutes: 25,
+      totalDistanceMeters: 9000,
+      isTotalEstimate: true,
+      totalMoveLabel: "약 25분",
+      totalDistanceLabel: "약 9km",
+      routeDescription: null,
+    });
+    expect(uids(day1)).toEqual(ORDER);
+    expect(steps(day1)).toEqual([1, 2, 3]);
+    expect(day1.places.map((p) => [p.startTime, p.endTime, p.timePending])).toEqual([
+      ["07:00", "07:40", false],
+      ["08:00", "08:40", false],
+      ["09:00", "09:40", false],
+    ]);
+    expect(day1.places[0]).toMatchObject({
+      timeRangeLabel: "07:00 – 07:40",
+      stayTimeMinutes: 40,
+      stayLabel: "40분",
+      moveToNext: { durationMinutes: 5, durationLabel: "약 5분" },
+      // 순서와 무관한 값은 draft 값 그대로
+      placeName: "장소2",
+      originalStep: 2,
+      orderChanged: true,
+    });
+    expect(day1.places[0].reason).toBeUndefined();
+    expect(day1.places[2].moveToNext).toBeNull();
+  });
+
+  it("지금 draft 순서와 다른 order 의 미리보기는 저장하지 않고, 순서를 또 바꾸면 반영되지 않는다", () => {
+    const state = moved();
+    expect(previewed(state, ["1-3", "1-2", "1-1"])).toBe(state);
+    // draft 가 없는(안 바뀐) 일차도 무시
+    const clean = createEditState(days);
+    expect(previewed(clean, ["1-1", "1-2", "1-3"])).toBe(clean);
+
+    let next = previewed(state);
+    next = editReducer(next, { type: "move", dayIndex: 0, fromIndex: 1, toIndex: 2 });
+    expect(next.preview[0]).toBeDefined(); // 지우지는 않지만
+    const day1 = view(next)[0];
+    expect(day1.previewed).toBeUndefined(); // order 가 달라 반영 안 됨
+    expect(day1.places.every((p) => p.timePending && p.moveToNext === null)).toBe(true);
+    expect(day1).toMatchObject({ totalMoveLabel: null, isTotalEstimate: false });
+  });
+
+  it("revert·saved 는 그 일차 미리보기를 지운다", () => {
+    const state = previewed(moved());
+    expect(editReducer(state, { type: "revert", dayIndex: 0 }).preview).toEqual({});
+    const saved = editReducer(state, { type: "saved", dayIndex: 0, day: days[0] });
+    expect(saved.preview).toEqual({});
+    expect(saved.draft).toEqual({});
+  });
+
+  it("restoreInitial 은 미리보기를 지우고, 처음 일정 그대로면 미리보기가 있어도 처음 값을 쓴다", () => {
+    const [p1, p2, p3] = days[0].places;
+    const savedDay = { ...days[0], places: [p2, p1, p3], totalMoveLabel: "저장본 합계" };
+    let state = editReducer(createEditState(days), { type: "saved", dayIndex: 0, day: savedDay });
+    state = editReducer(state, { type: "move", dayIndex: 0, fromIndex: 0, toIndex: 1 }); // 처음 순서
+    expect(state.draft[0]).toEqual(["1-1", "1-2", "1-3"]);
+    state = previewed(state, ["1-1", "1-2", "1-3"]);
+    const day1 = view(state)[0];
+    expect(day1.restoresInitial).toBe(true);
+    expect(day1.previewed).toBeUndefined();
+    expect(day1).toMatchObject({ totalMoveLabel: "30분", routeDescription: "AI 설명" });
+    expect(day1.places[0].startTime).toBe("11:00");
+
+    expect(editReducer(state, { type: "restoreInitial", dayIndex: 0 }).preview).toEqual({});
+  });
+
+  it("저장 요청: 미리보기가 반영된 일차는 미리보기 시각을 보낸다 (없으면 시각 없음)", () => {
+    const state = previewed(moved());
+    const request = toScheduleSaveRequest(view(state)[0]);
+    expect(request.places.map((p) => [p.startTime, p.endTime])).toEqual([
+      ["07:00", "07:40"],
+      ["08:00", "08:40"],
+      ["09:00", "09:40"],
+    ]);
+    const withoutPreview = toScheduleSaveRequest(view(moved())[0]);
+    expect(withoutPreview.places.every((p) => !("startTime" in p) && !("endTime" in p))).toBe(true);
+  });
+});

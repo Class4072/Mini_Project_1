@@ -238,3 +238,11 @@
 .moveDist {
   font-size: 11px;
 }
+
+/* 되돌아가는 구간 (미리보기 backtrack). 편집 경고 색 */
+.moveBacktrack {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-warning);
+  white-space: nowrap;
+}

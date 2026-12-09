@@ -17,6 +17,8 @@ import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS, WEATHER_LABELS } from "
  *   - dailySchedules[].places[].moveToNext: { durationMinutes, distanceMeters, source } | null (PR #37)
  *       source: "KAKAO"(카카오 길찾기) / "ESTIMATE"(직선거리 추정). 마지막 장소는 null
  *       → 타임라인 카드 사이 이동 정보, 지도 구간 칩. ESTIMATE 는 라벨 앞에 "약 " (결정 0021)
+ *       moveToNext.backtrack: 되돌아가는 구간 (미리보기 응답). backtrack 은 PR #51 머지 전 가정 필드
+ *       (결정 0015). 없으면 false
  *   - dailySchedules[].totalMoveMinutes, totalDistanceMeters
  *       → 동선 설명 카드의 이동 시간·거리. 그날 ESTIMATE 구간이 하나라도 있으면 "약 "
  *   - dailySchedules[].routeDescription → 동선 설명 카드의 AI 동선 설명 문단
@@ -33,7 +35,8 @@ function textOrNull(value) {
 }
 
 const MOVE_SOURCE_ESTIMATE = "ESTIMATE";
-const ESTIMATE_PREFIX = "약 ";
+// "약" 뒤는 줄바꿈 없는 공백(U+00A0): "약" 과 값이 다른 줄로 갈라지지 않게
+export const ESTIMATE_PREFIX = "약\u00A0";
 
 // 추정값이면 라벨 앞에 "약 " (결정 0021). 라벨이 없으면 그대로 null
 function withEstimatePrefix(label, isEstimate) {
@@ -53,6 +56,7 @@ function toMove(raw) {
     distanceMeters,
     source,
     isEstimate,
+    backtrack: raw.backtrack === true, // 가정 필드 (PR #51 머지 전)
     durationLabel: withEstimatePrefix(formatDuration(durationMinutes), isEstimate),
     distanceLabel: withEstimatePrefix(formatDistance(distanceMeters), isEstimate),
   };

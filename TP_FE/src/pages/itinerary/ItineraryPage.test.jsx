@@ -99,6 +99,7 @@ describe("ItineraryPage", () => {
       lng: 126.512,
       timeLabel: "10:00 – 10:40",
       nextMoveLabel: "8분",
+      nextMoveBacktrack: false,
     });
     expect(route.selectedStep).toBe(1);
     expect(route.expandableStep).toBeNull();

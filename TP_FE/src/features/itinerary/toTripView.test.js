@@ -1,5 +1,5 @@
 import { MOCK_TRIP } from "./tripApi.mock";
-import { toPlaceUids, toTripView } from "./toTripView";
+import { ESTIMATE_PREFIX, toPlaceUids, toTripView } from "./toTripView";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -131,6 +131,7 @@ describe("toTripView", () => {
         distanceMeters: 27000,
         source: "KAKAO",
         isEstimate: false,
+        backtrack: false,
         durationLabel: "38분",
         distanceLabel: "27km",
       });
@@ -164,6 +165,7 @@ describe("toTripView", () => {
         distanceMeters: null,
         source: null,
         isEstimate: false,
+        backtrack: false,
         durationLabel: "5분",
         distanceLabel: null,
       });
@@ -171,11 +173,16 @@ describe("toTripView", () => {
   });
 
   describe("추정 이동값 '약' 표시 (결정 0021)", () => {
+    it("'약' 뒤는 줄바꿈 없는 공백이다", () => {
+      expect(ESTIMATE_PREFIX).toBe("약\u00A0");
+    });
+
     it("KAKAO 구간은 라벨을 그대로 쓴다", () => {
       const day = toTripView(MOCK_TRIP).days[0];
       expect(day.places[0].moveToNext).toMatchObject({
         source: "KAKAO",
         isEstimate: false,
+        backtrack: false,
         durationLabel: "8분",
         distanceLabel: "2.3km",
       });
@@ -193,21 +200,22 @@ describe("toTripView", () => {
         distanceMeters: 15800,
         source: "ESTIMATE",
         isEstimate: true,
-        durationLabel: "약 23분",
-        distanceLabel: "약 15.8km",
+        backtrack: false,
+        durationLabel: `${ESTIMATE_PREFIX}23분`,
+        distanceLabel: `${ESTIMATE_PREFIX}15.8km`,
       });
     });
 
     it("KAKAO·ESTIMATE 가 섞인 일자는 합계에도 '약 ' 을 붙인다", () => {
       const day = toTripView(MOCK_TRIP).days[2];
       expect(day.places[0].moveToNext.durationLabel).toBe("18분");
-      expect(day.places[1].moveToNext.durationLabel).toBe("약 23분");
+      expect(day.places[1].moveToNext.durationLabel).toBe(`${ESTIMATE_PREFIX}23분`);
       expect(day).toMatchObject({
         isTotalEstimate: true,
         totalMoveMinutes: 41,
         totalDistanceMeters: 29400,
-        totalMoveLabel: "약 41분",
-        totalDistanceLabel: "약 29.4km",
+        totalMoveLabel: `${ESTIMATE_PREFIX}41분`,
+        totalDistanceLabel: `${ESTIMATE_PREFIX}29.4km`,
       });
     });
 
@@ -220,6 +228,7 @@ describe("toTripView", () => {
       expect(day.places[1].moveToNext).toMatchObject({
         source: null,
         isEstimate: false,
+        backtrack: false,
         durationLabel: "23분",
         distanceLabel: "15.8km",
       });
@@ -228,6 +237,24 @@ describe("toTripView", () => {
         totalMoveLabel: "41분",
         totalDistanceLabel: "29.4km",
       });
+    });
+  });
+
+  describe("moveToNext.backtrack (PR #51 가정 필드)", () => {
+    it("backtrack 이 true 면 true", () => {
+      const raw = clone(MOCK_TRIP);
+      raw.dailySchedules[0].places[1].moveToNext.backtrack = true;
+      const [first, second] = toTripView(raw).days[0].places;
+      expect(second.moveToNext.backtrack).toBe(true);
+      expect(first.moveToNext.backtrack).toBe(false);
+    });
+
+    it("없거나 true 가 아니면 false", () => {
+      const raw = clone(MOCK_TRIP);
+      raw.dailySchedules[0].places[0].moveToNext.backtrack = "true";
+      const [first, second] = toTripView(raw).days[0].places;
+      expect(first.moveToNext.backtrack).toBe(false);
+      expect(second.moveToNext.backtrack).toBe(false);
     });
   });
 

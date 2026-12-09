@@ -1,19 +1,73 @@
 import AlertIcon from "../../../components/icons/AlertIcon";
+import { countBacktracks, previewSummary } from "../../../features/itinerary/previewSummary";
+import { PREVIEW_FAILED_MESSAGE } from "../../../features/itinerary/scheduleApi";
+import { PREVIEW_STATUS } from "../../../features/itinerary/useSchedulePreview";
 import styles from "./RouteChangeNotice.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
+export const PREVIEW_LOADING_TEXT = "이동 시간을 다시 계산하고 있어요…";
+export const RESTORED_TEXT = "처음 일정으로 돌아왔어요. 저장하면 확정돼요";
+export const RECALC_ON_SAVE_TEXT = "저장하면 이동 시간과 거리를 다시 계산해요";
+export const REWRITE_ON_SAVE_TEXT = "저장하면 AI 동선 설명을 다시 만들어요";
+
+// 비교 한 줄. 화살표 앞뒤에서만 줄이 바뀌도록 양쪽을 nowrap 조각으로 묶는다.
+function ComparePart({ part }) {
+  if (!part.before) {
+    return (
+      <p className={styles.compare}>
+        <span className={styles.nowrap}>{`${part.name} ${part.after}`}</span>
+      </p>
+    );
+  }
+  return (
+    <p className={styles.compare}>
+      <span className={styles.nowrap}>{`${part.name} ${part.before}`}</span>
+      {" → "}
+      <span className={styles.nowrap}>{`${part.after} (${part.diff})`}</span>
+    </p>
+  );
+}
+
 // 순서를 바꾼 일차에서 동선 카드 아래에 보이는 비교 패널 (시안 "동선이 바뀌었어요").
-// 이동 시간 비교·AI 제안은 미리보기 API(#41·#42) 뒤에 채운다.
+// - status: 미리보기(#41) 상태 "idle" | "loading" | "error" (useSchedulePreview)
+// - before: 마지막으로 저장된 그 일차 (합계·라벨 비교 기준). after: 미리보기가 반영된 일차(previewed) 또는 null
+// - onRetry: 미리보기 실패 시 [다시 계산]
 // - onRevert: 이 일차를 마지막으로 저장된 순서로
-// - onApply: 이 일차만 바로 저장 (성공하면 저장된 순서가 새 "기존" 이 되고 패널이 사라진다)
-// - saving: 저장 중에는 두 버튼 모두 비활성
-// - restoresInitial: 처음 일정과 똑같이 되돌린 경우 (이동 정보가 정확해서 다시 계산할 필요 없음)
+// - onApply: 이 일차만 바로 저장 (성공하면 저장된 순서가 새 "기존" 이 되고 패널이 사라진다).
+//   미리보기 계산 중에도 누를 수 있다 (저장은 미리보기와 무관)
+// - saving: 저장 중에는 되돌리기·적용 버튼 비활성
+// - restoresInitial: 처음 일정과 똑같이 되돌린 경우 (이동 정보가 정확해서 다시 계산·비교하지 않음)
 export default function RouteChangeNotice({
   onRevert,
   onApply,
   saving = false,
   restoresInitial = false,
+  status = PREVIEW_STATUS.IDLE,
+  before = null,
+  after = null,
+  onRetry,
 }) {
+  let lines;
+  let compare = [];
+  let retryable = false;
+  if (restoresInitial) {
+    lines = [RESTORED_TEXT];
+  } else if (status === PREVIEW_STATUS.LOADING) {
+    lines = [PREVIEW_LOADING_TEXT];
+  } else if (status === PREVIEW_STATUS.ERROR) {
+    lines = [PREVIEW_FAILED_MESSAGE, RECALC_ON_SAVE_TEXT];
+    retryable = true;
+  } else if (after) {
+    const backtracks = countBacktracks(after);
+    compare = previewSummary(before, after);
+    lines = [
+      backtracks > 0 ? `되돌아가는 구간이 ${backtracks}곳 있어요` : null,
+      REWRITE_ON_SAVE_TEXT,
+    ].filter(Boolean);
+  } else {
+    lines = [RECALC_ON_SAVE_TEXT];
+  }
+
   return (
     <section className={styles.notice} aria-labelledby="route-change-title">
       <div className={styles.head}>
@@ -22,11 +76,26 @@ export default function RouteChangeNotice({
           동선이 바뀌었어요
         </h2>
       </div>
-      <p className={styles.body}>
-        {restoresInitial
-          ? "처음 일정으로 돌아왔어요. 저장하면 확정돼요"
-          : "저장하면 이동 시간과 거리를 다시 계산해요"}
-      </p>
+      <div className={styles.status} aria-live="polite">
+        {compare.map((part) => (
+          <ComparePart key={part.name} part={part} />
+        ))}
+        {lines.map((line) => (
+          <p key={line} className={styles.body}>
+            {line}
+          </p>
+        ))}
+      </div>
+      {retryable && (
+        <button
+          type="button"
+          onMouseDown={preventMouseFocus}
+          className={styles.retry}
+          onClick={onRetry}
+        >
+          다시 계산
+        </button>
+      )}
       <div className={styles.actions}>
         <button
           type="button"

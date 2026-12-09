@@ -14,7 +14,7 @@ import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 // 순서 변경(편집)으로 stops 가 바뀌면 마커 번호·선만 다시 그리고 범위는 그대로 둔다 (결정 0017).
 //
 // 화면은 장소를 uid 로 고르고, mapProvider 는 화면에 보이는 번호(step)로 마커를 다룬다.
-// 여기서 uid ↔ step 을 바꿔 준다. stops: [{ uid, step, name, lat, lng, timeLabel, nextMoveLabel }]
+// 여기서 uid ↔ step 을 바꿔 준다. stops: [{ uid, step, name, lat, lng, timeLabel, nextMoveLabel, nextMoveBacktrack }]
 export default function ItineraryMap({
   stops,
   selectedUid,

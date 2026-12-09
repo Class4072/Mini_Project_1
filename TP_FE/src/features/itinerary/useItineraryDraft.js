@@ -5,10 +5,15 @@ import { applyDraft, createEditState, differsFromInitial, editReducer } from "./
 // (이 화면에서 처음 받은 일정)이고, 돌려주는 days 는 편집이 반영된 화면용 일정.
 // 일차를 바꿔도 다른 일차의 draft 는 그대로 남는다.
 // changedFromInitial[i]: 그 일차 화면 순서·구성이 처음 일정과 다른가 ([처음 일정으로 되돌리기] 표시)
+// baseDays: 마지막으로 받은(조회·저장 응답) 일정
+// applyPreview(dayIndex, order, day): 미리보기(#41) 결과. 지금 순서와 같을 때만 반영된다 (useSchedulePreview)
 export function useItineraryDraft(initialDays) {
   const [state, dispatch] = useReducer(editReducer, initialDays, createEditState);
 
-  const days = useMemo(() => applyDraft(state.baseDays, state.draft, state.initialDays), [state]);
+  const days = useMemo(
+    () => applyDraft(state.baseDays, state.draft, state.initialDays, state.preview),
+    [state],
+  );
   const changedFromInitial = useMemo(
     () => days.map((day, index) => differsFromInitial(day, state.initialDays[index])),
     [days, state.initialDays],
@@ -29,9 +34,15 @@ export function useItineraryDraft(initialDays) {
     [],
   );
   const applySaved = useCallback((dayIndex, day) => dispatch({ type: "saved", dayIndex, day }), []);
+  const applyPreview = useCallback(
+    (dayIndex, order, day) => dispatch({ type: "previewed", dayIndex, order, day }),
+    [],
+  );
 
   return {
     days,
+    baseDays: state.baseDays, // 마지막으로 저장된(받은) 일정. 비교 패널의 "기존" 합계
+
     hasChanges,
     changedFromInitial,
     movePlace,
@@ -39,5 +50,6 @@ export function useItineraryDraft(initialDays) {
     revertDay,
     restoreInitial,
     applySaved,
+    applyPreview,
   };
 }
