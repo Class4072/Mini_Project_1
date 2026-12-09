@@ -17,7 +17,7 @@ class PromptBuilder:
         "3. 점심 시간(12:00~13:30)과 저녁 시간(18:00~19:30)에는 반드시 음식점이 배치되어야 하며, "
         "식사 직후에는 멀리 이동하지 않고 인근의 [카페/디저트] 또는 [산책/전시 등 컨텐츠]가 순서대로 자연스럽게 이어지도록 설계하십시오.\n"
         "4. 전체 여행 기간 동안 한 번 방문한 장소는 다른 날짜나 단계에 중복하여 재방문하지 마십시오. (각 장소 중복 방문 금지)\n"
-        "5. 각 일차(dailySchedules[])의 routeDescription에는 당일 날씨와 방문 순서의 이유를 담은 1~2문장의 자연스러운 한국어 동선 설명을 반드시 작성하십시오.\n"
+        "5. 각 일차(dailySchedules[])의 routeDescription에는 당일 날씨와 방문 순서의 이유를 담은 1~2문장의 자연스러운 한국어 동선 설명을 반드시 작성하고, routeDescription·추천 사유(reason)·날씨 총평(weatherSummary)에는 'SUNNY', 'CLOUDY', 'RAIN', 'SNOW' 같은 영문 날씨 코드를 그대로 쓰지 말고 반드시 '맑은', '흐린', '비 오는', '눈 오는' 등 자연스러운 한국어 표현만 사용하십시오.\n"
         "6. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.\n\n"
         "[JSON 스키마 규격]\n"
         "{\n"
@@ -68,13 +68,14 @@ class PromptBuilder:
         spots_count = code_mapper.get_spots_per_day(req.placesPerDay)
         start_time_str = code_mapper.START_TIME_MAP.get(req.startTime or "NORMAL", "10:00")
 
-        # 2. 날씨 정보 포매팅
+        # 2. 날씨 정보 포매팅 (영문 코드 노출 방지를 위해 한국어 날씨명 사용)
         weather_desc_lines = []
         if req.dailyWeathers:
             for w in req.dailyWeathers:
+                weather_ko = code_mapper.get_weather_korean(w.condition, as_adjective=False)
                 temp_str = f"{w.temp}℃" if w.temp is not None else "평년기온"
                 pop_str = f", 강수확률 {w.precipitationProbability}%" if w.precipitationProbability is not None else ""
-                weather_desc_lines.append(f"- {w.date}: {w.condition} (기온: {temp_str}{pop_str})")
+                weather_desc_lines.append(f"- {w.date}: {weather_ko} (기온: {temp_str}{pop_str})")
         else:
             weather_desc_lines.append("- 예보 데이터 없음 (쾌적한 일반 날씨 기준)")
 
@@ -83,11 +84,12 @@ class PromptBuilder:
         for idx, p in enumerate(candidate_places, start=1):
             meta = p.get("metadata", {})
             indoor_str = "실내" if meta.get("is_indoor") or "실내" in meta.get("weather_suitability", []) else "야외"
+            cat_ko = code_mapper.get_category_korean(p.get("category"))
             desc = p.get("description", "").strip()[:60]
             lat = round(float(p["latitude"]), 4)
             lon = round(float(p["longitude"]), 4)
             candidates_formatted.append(
-                f"{idx}. ID: {p['id']} | {p['name']} | {p['category']} | {indoor_str} | "
+                f"{idx}. ID: {p['id']} | {p['name']} | {cat_ko} | {indoor_str} | "
                 f"({lat}, {lon}) | {desc}"
             )
 
