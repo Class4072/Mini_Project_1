@@ -1,10 +1,17 @@
 package com.trip.api.service
 
+import com.trip.api.client.AiDailyWeather
+import com.trip.api.client.AiRewriteDayInput
+import com.trip.api.client.AiRewritePlaceInput
+import com.trip.api.client.AiRewriteReasonsRequest
+import com.trip.api.client.AiRewriteReasonsResponse
 import com.trip.api.client.AiSchedulePlace
+import com.trip.api.client.AiScheduleRequest
 import com.trip.api.client.AiScheduleResponse
 import com.trip.api.common.BusinessException
 import com.trip.api.common.ErrorCode
 import com.trip.api.dto.CommonResultResponse
+import com.trip.api.dto.TripConditionsRequest
 import com.trip.api.dto.TripCreateRequest
 import com.trip.api.dto.TripResponse
 import com.trip.api.dto.TripUpdateRequest
@@ -18,6 +25,7 @@ import com.trip.core.domain.trip.Theme
 import com.trip.core.domain.trip.Transport
 import com.trip.core.domain.trip.Trip
 import com.trip.core.domain.trip.TripRepository
+import com.trip.core.domain.trip.TripStatus
 import com.trip.core.domain.weather.WeatherCondition
 import com.trip.core.domain.weather.WeatherForecastRepository
 import org.slf4j.LoggerFactory
@@ -65,13 +73,7 @@ class TripCommandService(
                     startTime = command.startTime,
                 ),
             )
-        val forecasts =
-            weatherForecastRepository
-                .findAllByRegionCodeAndForecastDateBetweenOrderByForecastDateAsc(
-                    mainRegion.regionCode,
-                    command.startDate,
-                    command.endDate,
-                ).map { DailyForecast(it.forecastDate, it.conditionCode, it.temperature, it.precipitationProb) }
+        val forecasts = forecastsOf(mainRegion.regionCode, command.startDate, command.endDate)
         log.info(
             "여행 생성 요청 저장 | tripId={}, regions={}, period={}~{}, forecastDays={}",
             trip.id,
@@ -93,6 +95,19 @@ class TripCommandService(
         val trip =
             tripRepository.findByIdOrNull(generating.tripId)
                 ?: throw BusinessException(ErrorCode.TRIP_NOT_FOUND)
+        val savedCount = buildSchedules(trip, generating, ai)
+        trip.complete(
+            title = ai.tripName?.trim()?.take(TITLE_MAX_LENGTH)?.ifBlank { null },
+            weatherSummary = ai.weatherSummary?.trim()?.ifBlank { null },
+        )
+        return savedCount
+    }
+
+    /**
+     * AI 응답을 일자별 일정으로 trip에 붙인다 (TR-001, 여행 조건 변경으로 다시 만들 때).
+     * tour_places에 없는(또는 삭제된) 장소는 빼고, 하나도 남지 않으면 실패로 본다 (트랜잭션 전체가 되돌아간다).
+     */
+    private fun buildSchedules(trip: Trip, generating: GeneratingTrip, ai: AiScheduleResponse): Int {
         val aiDays = ai.dailySchedules.orEmpty().filter { it.day != null }.groupBy { it.day }
         val aiPlaces = aiDays.values.flatten().flatMap { it.places.orEmpty() }
         val placeIds = aiPlaces.mapNotNull { it.placeIdAsLong() }.toSet()
@@ -158,10 +173,6 @@ class TripCommandService(
                 "AI가 돌려준 장소를 장소 목록(tour_places)에서 찾지 못해 일정을 저장하지 못했습니다.",
             )
         }
-        trip.complete(
-            title = ai.tripName?.trim()?.take(TITLE_MAX_LENGTH)?.ifBlank { null },
-            weatherSummary = ai.weatherSummary?.trim()?.ifBlank { null },
-        )
         return savedCount
     }
 
@@ -169,6 +180,173 @@ class TripCommandService(
     fun markFailed(tripId: Long) {
         tripRepository.findByIdOrNull(tripId)?.fail()
     }
+
+    /**
+     * TR-003 조건 1단계 (이슈 #43): 지금 조건과 비교해 할 일을 정하고, 그에 필요한 재료를 모은다.
+     * - 지역·일자가 바뀌면 일정을 다시 만든다 (Regenerate). 기간 규칙(출발일은 오늘 이후 등)을 TR-001처럼 다시 본다.
+     * - 동행·인원·이동수단만 바뀌면 장소·순서는 두고 추천 이유·동선 설명을 다시 쓴다 (Rewrite).
+     * - 아무것도 안 바뀌면 그대로 (Unchanged).
+     * 취향·하루 장소 수·시작 시각은 이 API로 바꾸지 않고 여행에 저장된 값을 쓴다.
+     */
+    @Transactional(readOnly = true)
+    fun planConditionChange(tripId: Long, request: TripConditionsRequest): ConditionChangePlan {
+        val trip = findActiveTrip(tripId)
+        if (trip.status != TripStatus.COMPLETED) {
+            throw BusinessException(ErrorCode.INVALID_REQUEST, "일정이 만들어진 여행만 조건을 바꿀 수 있습니다.")
+        }
+        val command =
+            TripCreateCommand(
+                regionCodes = requireNotNull(request.regionCodes).map { it.trim() }.distinct(),
+                startDate = requireNotNull(request.startDate),
+                endDate = requireNotNull(request.endDate),
+                companionType = requireNotNull(request.companionType),
+                travelerCount = requireNotNull(request.travelerCount),
+                transport = requireNotNull(request.transport),
+                themes = trip.themes,
+                placesPerDay = trip.placesPerDay,
+                startTime = trip.startTime,
+            )
+        validateTravelers(command)
+        val regionCodes = regionResolver.resolveAll(command.regionCodes).map { it.regionCode }
+        val regenerate =
+            regionCodes != trip.regionCodes || command.startDate != trip.startDate || command.endDate != trip.endDate
+        if (regenerate) {
+            validatePeriod(command)
+            val forecasts = forecastsOf(regionCodes.first(), command.startDate, command.endDate)
+            return ConditionChangePlan.Regenerate(GeneratingTrip(tripId, command, forecasts), regionCodes)
+        }
+        val transportChanged = command.transport != trip.transport
+        if (!transportChanged &&
+            command.companionType == trip.companionType &&
+            command.travelerCount == trip.travelerCount
+        ) {
+            return ConditionChangePlan.Unchanged(tripId)
+        }
+        return ConditionChangePlan.Rewrite(
+            tripId = tripId,
+            companionType = command.companionType,
+            travelerCount = command.travelerCount,
+            transport = command.transport,
+            transportChanged = transportChanged,
+            schedulePlaceIds = trip.schedules.associate { it.id to it.places.map { place -> place.id } },
+            aiRequest = rewriteRequest(trip, command),
+        )
+    }
+
+    /**
+     * TR-003 조건 2단계 (지역·일자가 바뀐 경우): 조건을 바꾸고 기존 일차를 지운 뒤 AI 응답으로 다시 만든다.
+     * 새 일정이 새 원본이 된다 (decisions/0027). 여행 이름과 메모는 그대로 두고 날씨 요약만 새 일정 것으로 바꾼다.
+     * AI가 준 장소를 하나도 못 쓰면 실패하고 트랜잭션이 되돌아가 기존 일정이 그대로 남는다.
+     */
+    @Transactional
+    fun regenerateSchedules(plan: ConditionChangePlan.Regenerate, ai: AiScheduleResponse): Int {
+        val trip = findActiveTrip(plan.generating.tripId)
+        val command = plan.generating.command
+        trip.clearSchedules()
+        // 기존 일차를 먼저 지워야 새 일차가 UNIQUE (trip_id, day_number)와 부딪히지 않는다
+        tripRepository.flush()
+        trip.changeConditions(
+            plan.regionCodes,
+            command.startDate,
+            command.endDate,
+            command.companionType,
+            command.travelerCount,
+            command.transport,
+        )
+        val savedCount = buildSchedules(trip, plan.generating, ai)
+        trip.updateWeatherSummary(ai.weatherSummary?.trim()?.ifBlank { null })
+        log.info(
+            "여행 조건 변경, 일정 다시 만듦 | tripId={}, regions={}, period={}~{}, placesCount={}",
+            trip.id,
+            plan.regionCodes,
+            command.startDate,
+            command.endDate,
+            savedCount,
+        )
+        return savedCount
+    }
+
+    /**
+     * TR-003 조건 2단계 (동행·인원·이동수단만 바뀐 경우): 조건을 바꾸고, AI가 다시 쓴 추천 이유·동선 설명을 넣는다.
+     * - 사용자가 고친 이유도 새로 쓴다 (decisions/0027). 메모는 그대로다.
+     * - 이동수단이 바뀌면 지금 일정과 원본의 이동 정보를 비운다 (옛 이동수단 값). 다시 계산은 호출하는 쪽이 한다.
+     * - AI를 부르는 사이 다시 저장된 일차(장소 행이 바뀜)와 AI가 실패한 경우(rewritten = null)는 문구를 그대로 둔다.
+     * @return 모든 일차의 문구를 새로 썼으면 true
+     */
+    @Transactional
+    fun applyConditionRewrite(plan: ConditionChangePlan.Rewrite, rewritten: AiRewriteReasonsResponse?): Boolean {
+        val trip = findActiveTrip(plan.tripId)
+        trip.changeConditions(
+            trip.regionCodes,
+            trip.startDate,
+            trip.endDate,
+            plan.companionType,
+            plan.travelerCount,
+            plan.transport,
+        )
+        if (plan.transportChanged) {
+            trip.schedules.forEach { schedule ->
+                schedule.places.forEach { it.clearMoveToNext() }
+                schedule.originalPlaces.forEach { it.clearMoveToNext() }
+            }
+        }
+        if (rewritten == null) return plan.aiRequest.dailySchedules.isEmpty()
+        val resultByDay = rewritten.dailySchedules.associateBy { it.day }
+        var allApplied = true
+        trip.schedules.filter { it.places.isNotEmpty() }.forEach { schedule ->
+            val day = resultByDay[schedule.dayNumber]
+            if (day == null || schedule.places.map { it.id } != plan.schedulePlaceIds[schedule.id]) {
+                allApplied = false
+                return@forEach
+            }
+            day.routeDescription?.trim()?.ifBlank { null }?.let(schedule::updateRouteDescription)
+            val reasonByStep = day.places.associate { it.step to it.reason?.trim()?.ifBlank { null } }
+            schedule.places.forEach { place -> reasonByStep[place.visitOrder]?.let(place::updateReason) }
+        }
+        log.info(
+            "여행 조건 변경, 문구 다시 씀 | tripId={}, transportChanged={}, allApplied={}",
+            trip.id,
+            plan.transportChanged,
+            allApplied,
+        )
+        return allApplied
+    }
+
+    // 장소가 있는 일차만 AI에 보낸다. 사용자가 쓴 이유는 참고(existingReason)로 넘긴다
+    private fun rewriteRequest(trip: Trip, command: TripCreateCommand): AiRewriteReasonsRequest =
+        AiRewriteReasonsRequest(
+            companionType = command.companionType.name,
+            travelerCount = command.travelerCount,
+            transport = command.transport.name,
+            themes = trip.themes.map { it.name },
+            dailySchedules =
+            trip.schedules
+                .filter { it.places.isNotEmpty() }
+                .map { schedule ->
+                    AiRewriteDayInput(
+                        day = schedule.dayNumber,
+                        date = schedule.scheduleDate.toString(),
+                        weatherCondition = schedule.weatherCondition?.name ?: "SUNNY",
+                        places =
+                        schedule.places.map { place ->
+                            AiRewritePlaceInput(
+                                step = place.visitOrder,
+                                placeId = place.place.id,
+                                placeName = place.place.name,
+                                category = place.place.category.name,
+                                startTime = place.startTime?.toString(),
+                                endTime = place.endTime?.toString(),
+                                existingReason = place.reason,
+                            )
+                        },
+                    )
+                },
+        )
+
+    private fun forecastsOf(regionCode: String, start: LocalDate, end: LocalDate): List<DailyForecast> =
+        weatherForecastRepository
+            .findAllByRegionCodeAndForecastDateBetweenOrderByForecastDateAsc(regionCode, start, end)
+            .map { DailyForecast(it.forecastDate, it.conditionCode, it.temperature, it.precipitationProb) }
 
     /** TR-003 */
     @Transactional
@@ -193,6 +371,11 @@ class TripCommandService(
         tripRepository.findByIdAndDeletedAtIsNull(tripId) ?: throw BusinessException(ErrorCode.TRIP_NOT_FOUND)
 
     private fun validate(command: TripCreateCommand) {
+        validatePeriod(command)
+        validateTravelers(command)
+    }
+
+    private fun validatePeriod(command: TripCreateCommand) {
         val today = LocalDate.now(clock)
         val days = ChronoUnit.DAYS.between(command.startDate, command.endDate) + 1
         val error =
@@ -200,6 +383,14 @@ class TripCommandService(
                 command.startDate.isBefore(today) -> "출발일은 오늘($today) 이후여야 합니다."
                 command.endDate.isBefore(command.startDate) -> "도착일은 출발일과 같거나 뒤여야 합니다."
                 days > MAX_TRIP_DAYS -> "여행 기간은 최대 ${MAX_TRIP_DAYS}일입니다."
+                else -> null
+            }
+        error?.let { throw BusinessException(ErrorCode.INVALID_REQUEST, it) }
+    }
+
+    private fun validateTravelers(command: TripCreateCommand) {
+        val error =
+            when {
                 command.companionType == CompanionType.SOLO && command.travelerCount != 1 -> "혼자 여행은 인원이 1명이어야 합니다."
                 command.companionType != CompanionType.SOLO && command.travelerCount < 2 -> "동행이 있으면 인원은 2명 이상이어야 합니다."
                 else -> null
@@ -259,3 +450,42 @@ data class DailyForecast(
     val temperature: Double?,
     val precipitationProbability: Int?,
 )
+
+/** TR-001·여행 조건 변경(다시 만들기)이 AI에 보내는 일정 생성 요청 */
+fun GeneratingTrip.toAiRequest(): AiScheduleRequest = AiScheduleRequest(
+    regionCodes = command.regionCodes,
+    startDate = command.startDate,
+    endDate = command.endDate,
+    companionType = command.companionType.name,
+    travelerCount = command.travelerCount,
+    transport = command.transport.name,
+    themes = command.themes.map { it.name },
+    placesPerDay = command.placesPerDay.name,
+    startTime = command.startTime.name,
+    dailyWeathers = forecasts.map {
+        AiDailyWeather(it.date, it.condition.name, it.temperature, it.precipitationProbability)
+    },
+)
+
+/** TR-003 조건(이슈 #43): 지금 조건과 비교한 결과와, 다음 단계에 필요한 재료 */
+sealed interface ConditionChangePlan {
+    /** 바뀐 것이 없다 */
+    data class Unchanged(val tripId: Long) : ConditionChangePlan
+
+    /** 지역·일자가 바뀌어 일정을 다시 만든다. regionCodes는 region_code로 푼 값 (trip_regions에 저장) */
+    data class Regenerate(val generating: GeneratingTrip, val regionCodes: List<String>) : ConditionChangePlan
+
+    /**
+     * 동행·인원·이동수단만 바뀌어 추천 이유·동선 설명을 다시 쓴다.
+     * schedulePlaceIds: 일차별 장소 행 ID. AI를 부르는 사이 다시 저장된 일차를 알아보는 데 쓴다.
+     */
+    data class Rewrite(
+        val tripId: Long,
+        val companionType: CompanionType,
+        val travelerCount: Int,
+        val transport: Transport,
+        val transportChanged: Boolean,
+        val schedulePlaceIds: Map<Long, List<Long>>,
+        val aiRequest: AiRewriteReasonsRequest,
+    ) : ConditionChangePlan
+}

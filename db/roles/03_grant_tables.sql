@@ -75,9 +75,9 @@ BEGIN
             ('tp_backend', 'trips',              'SELECT, INSERT, UPDATE'),
             ('tp_backend', 'schedules',          'SELECT, INSERT, UPDATE, DELETE'),
             ('tp_backend', 'schedule_places',    'SELECT, INSERT, UPDATE, DELETE'),
-            ('tp_backend', 'schedule_original_places', 'SELECT, INSERT, UPDATE'),
+            ('tp_backend', 'schedule_original_places', 'SELECT, INSERT, UPDATE, DELETE'),
             ('tp_backend', 'trip_shares',        'SELECT, INSERT, DELETE'),
-            ('tp_backend', 'trip_regions',       'SELECT, INSERT')
+            ('tp_backend', 'trip_regions',       'SELECT, INSERT, UPDATE, DELETE')
         ) AS v(role, tbl, privs)
     LOOP
         CONTINUE WHEN to_regclass('public.' || g.tbl) IS NULL;
