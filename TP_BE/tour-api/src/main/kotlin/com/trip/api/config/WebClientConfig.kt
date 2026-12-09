@@ -26,6 +26,13 @@ class WebClientConfig {
         .clientConnector(connector(KAKAO_CONNECT_TIMEOUT_MILLIS, Duration.ofSeconds(5)))
         .build()
 
+    @Bean
+    fun kakaoMapWebClient(builder: WebClient.Builder, properties: KakaoMapProperties): WebClient = builder
+        .clone()
+        .baseUrl(properties.baseUrl)
+        .clientConnector(connector(KAKAO_CONNECT_TIMEOUT_MILLIS, Duration.ofSeconds(5)))
+        .build()
+
     private fun connector(connectTimeoutMillis: Int, responseTimeout: Duration) = ReactorClientHttpConnector(
         HttpClient
             .create()

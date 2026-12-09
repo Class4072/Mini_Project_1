@@ -89,6 +89,7 @@ erDiagram
         bigint schedule_id FK
         bigint place_id FK
         int visit_order
+        int move_duration_minutes
     }
     trip_regions {
         bigint trip_id PK,FK
@@ -390,6 +391,9 @@ CREATE TABLE schedule_places (
     end_time     TIME,
     reason       TEXT,                                      -- AI 추천 사유 · 날씨 팁 (화면 말풍선)
     memo         TEXT,                                      -- V3: 사용자 장소 메모 (이슈 #28)
+    move_distance_meters  INTEGER CHECK (move_distance_meters >= 0),   -- V5: 다음 장소까지 거리 (m)
+    move_duration_minutes INTEGER CHECK (move_duration_minutes >= 0),  -- V5: 다음 장소까지 시간 (분)
+    move_source           VARCHAR(10) CHECK (move_source IN ('KAKAO', 'ESTIMATE')),  -- V5
     UNIQUE (schedule_id, visit_order)
 );
 ```
@@ -397,6 +401,8 @@ CREATE TABLE schedule_places (
 체류 시간(`stayTimeMinutes`)은 `end_time - start_time`으로 계산되므로 따로 저장하지 않습니다.
 
 - `memo`(V3): 사용자가 일정 편집(PLAN-001)으로 쓰는 장소 메모입니다. AI는 채우지 않습니다. 개인 기록이라 공유 화면에서는 뺍니다.
+- `move_*`(V5): **이 장소에서 다음 장소까지** 이동입니다. 그날 마지막 장소는 `NULL`입니다. 백엔드가 일정 생성(TR-001)·편집(PLAN-001) 때 여행의 이동수단 기준으로 계산해 저장합니다 (카카오 길찾기 `KAKAO`: 자동차는 카카오모빌리티, 대중교통·도보는 카카오맵 / 쓸 수 없으면 직선거리 추정 `ESTIMATE`). 일자별 합계는 저장하지 않고 조회할 때 더합니다. 결정 배경: [decisions/0018](../decisions/0018-구간-이동-정보-계산과-저장.md)
+- V5 전에 만든 일정은 `move_*`가 `NULL`이고, 그 일차를 편집하면 채워집니다.
 
 ### 4.11 `trip_shares` — 공유 링크 (PLAN-002)
 

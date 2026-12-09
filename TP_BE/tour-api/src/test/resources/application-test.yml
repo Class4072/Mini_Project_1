@@ -13,3 +13,10 @@ ai:
 app:
   share:
     base-url: https://trp.test/s
+
+# 환경변수에 키가 있어도 테스트는 실제 카카오를 부르지 않는다 (무료 쿼터를 쓰지 않도록, 결과는 추정값)
+kakao:
+  mobility:
+    rest-api-key: ""
+  map:
+    rest-api-key: ""

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.trip.api.common.KST
 import com.trip.core.domain.place.Category
 import com.trip.core.domain.region.Region
+import com.trip.core.domain.schedule.MoveSource
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.SchedulePlace
 import com.trip.core.domain.trip.CompanionType
@@ -133,19 +134,32 @@ data class DailyScheduleResponse(
     val precipitationProbability: Int?,
     /** AI 동선 설명 (이슈 #30). 편집으로 방문 순서가 바뀌었거나 AI가 주지 않았으면 null */
     val routeDescription: String?,
+    /** 그날 구간 이동 합계 (이슈 #27). 구간이 없거나 하나라도 계산되지 않았으면 null */
+    val totalMoveMinutes: Int?,
+    val totalDistanceMeters: Int?,
     val places: List<SchedulePlaceResponse>,
 ) {
     companion object {
-        fun of(schedule: Schedule): DailyScheduleResponse = DailyScheduleResponse(
-            scheduleId = schedule.id,
-            dayNumber = schedule.dayNumber,
-            date = schedule.scheduleDate,
-            weatherCondition = schedule.weatherCondition,
-            temperature = schedule.temperature,
-            precipitationProbability = schedule.precipitationProb,
-            routeDescription = schedule.routeDescription,
-            places = schedule.places.map(SchedulePlaceResponse::of),
-        )
+        fun of(schedule: Schedule): DailyScheduleResponse {
+            val places = schedule.places.mapIndexed { index, place ->
+                SchedulePlaceResponse.of(place, isLast = index == schedule.places.lastIndex)
+            }
+            // 합계는 저장하지 않고 구간을 더한다. 일부만 있으면 실제보다 작게 보이므로 비워 둔다.
+            val moves = places.dropLast(1).mapNotNull { it.moveToNext }
+            val complete = places.size >= 2 && moves.size == places.size - 1
+            return DailyScheduleResponse(
+                scheduleId = schedule.id,
+                dayNumber = schedule.dayNumber,
+                date = schedule.scheduleDate,
+                weatherCondition = schedule.weatherCondition,
+                temperature = schedule.temperature,
+                precipitationProbability = schedule.precipitationProb,
+                routeDescription = schedule.routeDescription,
+                totalMoveMinutes = if (complete) moves.sumOf { it.durationMinutes } else null,
+                totalDistanceMeters = if (complete) moves.sumOf { it.distanceMeters } else null,
+                places = places,
+            )
+        }
     }
 }
 
@@ -166,9 +180,11 @@ data class SchedulePlaceResponse(
     val reason: String?,
     /** 사용자가 쓴 장소 메모 (이슈 #28). 공유 화면에서는 null */
     val memo: String?,
+    /** 다음 장소까지 이동 (이슈 #27). 그날 마지막 장소와 아직 계산하지 않은 장소는 null */
+    val moveToNext: MoveToNextResponse?,
 ) {
     companion object {
-        fun of(schedulePlace: SchedulePlace): SchedulePlaceResponse {
+        fun of(schedulePlace: SchedulePlace, isLast: Boolean): SchedulePlaceResponse {
             val place = schedulePlace.place
             return SchedulePlaceResponse(
                 step = schedulePlace.visitOrder,
@@ -185,6 +201,7 @@ data class SchedulePlaceResponse(
                 stayTimeMinutes = stayMinutes(schedulePlace.startTime, schedulePlace.endTime),
                 reason = schedulePlace.reason,
                 memo = schedulePlace.memo,
+                moveToNext = if (isLast) null else MoveToNextResponse.of(schedulePlace),
             )
         }
 
@@ -195,6 +212,21 @@ data class SchedulePlaceResponse(
             } else {
                 null
             }
+    }
+}
+
+/**
+ * 다음 장소까지 이동 (decisions/0018). 여행의 이동수단 기준이다.
+ * source: KAKAO(카카오 길찾기: 자동차는 카카오모빌리티, 대중교통·도보는 카카오맵) / ESTIMATE(쓸 수 없을 때 직선거리 기반 추정)
+ */
+data class MoveToNextResponse(val durationMinutes: Int, val distanceMeters: Int, val source: MoveSource) {
+    companion object {
+        fun of(schedulePlace: SchedulePlace): MoveToNextResponse? {
+            val minutes = schedulePlace.moveDurationMinutes ?: return null
+            val meters = schedulePlace.moveDistanceMeters ?: return null
+            val source = schedulePlace.moveSource ?: return null
+            return MoveToNextResponse(minutes, meters, source)
+        }
     }
 }
 
