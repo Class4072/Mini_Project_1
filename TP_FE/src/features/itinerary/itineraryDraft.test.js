@@ -328,6 +328,40 @@ describe("처음 일정으로 되돌리기", () => {
     expect(view.places[0].placeName).toBe("장소2"); // 저장본에 없는 장소는 처음 일정 값으로
   });
 
+  it("isTotalEstimate: 처음 일정 그대로면 처음 값, 순서가 바뀌어 합계를 숨기면 false", () => {
+    // 처음 일정은 추정 구간이 섞인 일자("약" 표시), 저장본은 추정 아님 → 처음 값을 따라야 한다
+    const estimatedInitial = {
+      ...initialDays[0],
+      isTotalEstimate: true,
+      totalMoveLabel: "약 30분",
+      totalDistanceLabel: "약 12km",
+    };
+    const restored = applyDraftToDay(
+      { ...savedDay, isTotalEstimate: false },
+      ["1-1", "1-2", "1-3"],
+      estimatedInitial,
+    );
+    expect(restored).toMatchObject({
+      restoresInitial: true,
+      isTotalEstimate: true,
+      totalMoveLabel: "약 30분",
+      totalDistanceLabel: "약 12km",
+    });
+
+    // 순서가 바뀌면 저장본이 추정이어도 합계를 숨기므로 false
+    const reordered = applyDraftToDay(
+      { ...savedDay, isTotalEstimate: true },
+      ["1-2", "1-1", "1-3"],
+      estimatedInitial,
+    );
+    expect(reordered).toMatchObject({
+      restoresInitial: false,
+      isTotalEstimate: false,
+      totalMoveLabel: null,
+      totalDistanceLabel: null,
+    });
+  });
+
   it("저장 요청: 처음 일정 그대로면 원래 시각을 보내고, 아니면 시각을 뺀다", () => {
     const restored = applyDraftToDay(savedDay, ["1-1", "1-2", "1-3"], initialDays[0]);
     expect(toScheduleSaveRequest(restored).places.map((p) => [p.startTime, p.endTime])).toEqual([
