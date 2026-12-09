@@ -47,7 +47,7 @@ flowchart TD
 |:---:|---|---|---|
 | `POST` | `/api/v1/ai/schedule` | 신규 맞춤형 여행 일정 생성 (`tour_db` 조회 ➡️ 동선 최적화 ➡️ LLM 빌드) | `AIScheduleResponse` |
 | `POST` | `/api/v1/ai/reschedule` | 기상 악화(우천/폭설) 대응 실시간 대체 일정 재추천 | `AIRescheduleResponse` |
-| `POST` | `/api/v1/travel/recommend` | *(Deprecated — `aidb` 레거시, 제거 예정)* 기존 추천 API | `TravelRecommendResponse` |
+| `POST` | `/api/v1/ai/reasons` | 인원·동행·이동수단 변경 시 기존 순서 유지 + 추천 이유/동선 설명 재생성 | `AIRewriteReasonsResponse` |
 | `GET` | `/health` | 서버 상태, DB 연결, 임베딩 모델 및 LLM 제공자 진단 | `dict` |
 
 ---
@@ -165,7 +165,8 @@ flowchart TD
 1. 반드시 전달받은 후보 장소 목록(Candidate Places) 내에서만 선택하십시오. (환각 금지)
 2. 날씨가 우천(RAIN)일 경우 반드시 실내 장소 및 비 풍경이 좋은 장소 위주로 배치하고, 추천 사유에 날씨 팁을 명시하십시오.
 3. 점심 시간(12:00~13:30)과 저녁 시간(18:00~19:30)에는 반드시 음식점이 배치되어야 하며, 식사 직후에는 멀리 이동하지 않고 인근의 [카페/디저트] 또는 [산책/전시 등 컨텐츠]가 순서대로 자연스럽게 이어지도록 설계하십시오.
-4. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.
+4. 각 일차(dailySchedules[])의 routeDescription에는 당일 날씨와 방문 순서의 이유를 담은 1~2문장의 자연스러운 한국어 동선 설명을 반드시 작성하십시오.
+5. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.
 
 [JSON 스키마 규격]
 {
@@ -176,6 +177,7 @@ flowchart TD
       "day": 1,
       "date": "2026-10-25",
       "weatherCondition": "RAIN",
+      "routeDescription": "비 예보에 맞춰 오전엔 실내 전시를 둘러보고, 점심 이후 인접 카페로 이동해 되돌아가는 구간 없이 일정을 마무리해요.",
       "places": [
         {
           "step": 1,
@@ -253,6 +255,7 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
       "day": 1,
       "date": "2026-11-01",
       "weatherCondition": "SUNNY",
+      "routeDescription": "맑은 날씨에 맞춰 부산역 인접 초량 이바구길 산책부터 시작해 점심과 근대건축 카페까지 도보·대중교통으로 되돌아가는 구간 없이 이어집니다.",
       "totalDayDistanceKm": 8.4,
       "totalDayTravelMinutes": 35,
       "places": [
@@ -376,6 +379,52 @@ FastAPI 엔진은 사용자의 요청 파라미터, 날씨 데이터, RoutePlann
       "distanceFromPrevKm": 4.80,
       "estimatedTravelMinutes": 18,
       "reason": "갑작스러운 RAIN 날씨에 안전하고 쾌적하게 머무를 수 있는 실내 명소로 선정되었습니다."
+    }
+  ]
+}
+```
+
+---
+
+## 7. 여행 정보 편집 시 추천 이유 재생성 (`reasons`) 명세 (이슈 #43)
+
+### 7.1. 엔드포인트: `POST /api/v1/ai/reasons`
+여행지·일자는 그대로 두고 **인원(`travelerCount`, `adultCount`, `childCount`)·동행(`companionType`)·이동수단(`transport`)**만 변경했을 때, 기존 장소와 순서는 유지하고 `reason`과 `routeDescription`만 새로 작성합니다.
+
+### 7.2. 요청 JSON (`AIRewriteReasonsRequest`)
+```json
+{
+  "companionType": "FAMILY_WITH_KIDS",
+  "travelerCount": 4,
+  "adultCount": 2,
+  "childCount": 2,
+  "transport": "CAR",
+  "themes": ["NATURE", "FOOD"],
+  "dailySchedules": [
+    {
+      "day": 1,
+      "date": "2026-12-05",
+      "weatherCondition": "SUNNY",
+      "places": [
+        { "step": 1, "placeId": 1024, "placeName": "부산 아쿠아리움", "category": "CULTURE" },
+        { "step": 2, "placeId": 2048, "placeName": "해운대 기와집 대구탕", "category": "RESTAURANT" }
+      ]
+    }
+  ]
+}
+```
+
+### 7.3. 응답 JSON (`AIRewriteReasonsResponse`)
+```json
+{
+  "dailySchedules": [
+    {
+      "day": 1,
+      "routeDescription": "자가용 이동으로 아이들과 편하게 둘러볼 수 있도록 아쿠아리움부터 인접 식당 순으로 이어집니다.",
+      "places": [
+        { "step": 1, "placeId": 1024, "reason": "주차가 편리해 아이 동반 자차 여행 첫 코스로 방문하기 좋습니다." },
+        { "step": 2, "placeId": 2048, "reason": "아쿠아리움과 가까워 아이와 함께 부담 없이 식사하기 좋은 한식당입니다." }
+      ]
     }
   ]
 }

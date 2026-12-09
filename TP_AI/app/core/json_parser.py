@@ -4,6 +4,7 @@ from typing import Dict, Any, List, Optional, Set
 from pydantic import ValidationError
 
 from app.schemas.ai import AIScheduleResponse
+from app.core.code_mapper import code_mapper
 from app.core.logger import app_logger
 
 
@@ -120,6 +121,12 @@ class ScheduleJSONParser:
         # 5. 환각(Hallucination) 검증 및 중복 장소 보정
         if strict_hallucination_check and candidate_places:
             cls.verify_candidates_integrity(schedule_response, candidate_places)
+
+        # 6. 응답 문구 내 영문 날씨 코드(SUNNY, RAIN 등) 한국어 정제 (이슈 #31)
+        schedule_response.weatherSummary = code_mapper.sanitize_korean_text(schedule_response.weatherSummary)
+        for daily in schedule_response.dailySchedules:
+            for place in daily.places:
+                place.reason = code_mapper.sanitize_korean_text(place.reason)
 
         return schedule_response
 

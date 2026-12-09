@@ -11,20 +11,33 @@ import com.trip.api.dto.ScheduleResponse
 import com.trip.api.dto.ScheduleSaveRequest
 import com.trip.core.domain.place.TourPlace
 import com.trip.core.domain.place.TourPlaceRepository
+import com.trip.core.domain.schedule.MoveSource
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.ScheduleRepository
 import com.trip.core.domain.trip.Transport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.slf4j.MDCContext
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.LocalTime
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 
+/**
+ * 일정 편집과 구간 이동 정보 계산 (이슈 #27, decisions/0018).
+ * DB 작업은 ScheduleCommandService의 짧은 트랜잭션으로 나누고, 길찾기 호출은 트랜잭션 밖에서 한다.
+ */
 @Service
 class ScheduleService(
+    private val scheduleCommandService: ScheduleCommandService,
+    private val routeLegCalculator: RouteLegCalculator,
     private val scheduleRepository: ScheduleRepository,
     private val tourPlaceRepository: TourPlaceRepository,
     private val routePreviewService: RoutePreviewService,
@@ -32,36 +45,46 @@ class ScheduleService(
 ) {
     private val readOnlyTx = TransactionTemplate(transactionManager).apply { isReadOnly = true }
 
-    /** PLAN-001 수동 편집 저장: 하루의 방문 장소를 지우고 요청 순서대로 다시 쓴다 (DATABASE.md 6.2) */
-    @Transactional
-    fun saveSchedule(request: ScheduleSaveRequest): ScheduleResponse {
-        val scheduleId = requireNotNull(request.scheduleId)
-        val items = requireNotNull(request.places)
-        validateTimeRanges(items)
-        val schedule =
-            scheduleRepository.findActiveById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-        val places = loadPlacesById(items)
-
-        // 방문 장소나 순서가 바뀌면 AI 동선 설명은 맞지 않으므로 비운다 (시간·이유·메모만 바뀌면 둔다)
-        val orderBefore = schedule.places.map { it.place.id }
-        val orderAfter = items.map { requireNotNull(it.placeId) }
-        if (orderBefore != orderAfter) schedule.clearRouteDescription()
-
-        schedule.clearPlaces()
-        // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
-        scheduleRepository.flush()
-        items.forEach { item ->
-            schedule.addPlace(
-                places.getValue(requireNotNull(item.placeId)),
-                item.startTime,
-                item.endTime,
-                item.reason?.trim()?.ifBlank { null },
-                item.memo?.trim()?.ifBlank { null },
-            )
-        }
-        log.info("일정 수정 저장 | scheduleId={}, placesCount={}", scheduleId, items.size)
-        return ScheduleResponse(schedule.trip.id, DailyScheduleResponse.of(schedule))
+    /**
+     * PLAN-001: 방문 장소를 다시 쓰고 그날 일정을 돌려준다.
+     * 순서가 바뀌었거나 이전 이동 정보가 비어 있을 때만 길찾기로 다시 계산한다 (시간·이유·메모만 고치면 그대로 둔다).
+     */
+    suspend fun saveSchedule(request: ScheduleSaveRequest): ScheduleResponse = withContext(MDCContext()) {
+        val replaced = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request) }
+        val stops = replaced.stops
+        if (!replaced.movesKept) refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
+        withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
     }
+
+    /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장한다. 여행은 이미 COMPLETED로 저장돼 있다. */
+    suspend fun refreshTripMoves(tripId: Long) = withContext(MDCContext()) {
+        refreshMoves("tripId=$tripId") {
+            withContext(Dispatchers.IO) { scheduleCommandService.findRouteStopsOfTrip(tripId) }
+        }
+    }
+
+    /**
+     * 이동 정보는 보조 정보라 읽기·계산·저장 어디서 실패해도 일정 저장은 성공으로 두고 경고만 남긴다 (화면은 그 영역을 숨긴다).
+     * 장소 목록 읽기(load)도 이 범위 안에서 한다.
+     */
+    private suspend fun refreshMoves(target: String, load: suspend () -> List<RouteStops>) {
+        try {
+            val days = load().filter { it.coordinates.size >= 2 }
+            if (days.isEmpty()) return
+            val moves =
+                coroutineScope {
+                    days.map { stops -> async { ScheduleMoves(stops, calculateLegs(stops)) } }.awaitAll()
+                }
+            withContext(Dispatchers.IO) { scheduleCommandService.saveMoves(moves) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("구간 이동 정보 계산 실패, 비워 둠 | {}", target, e)
+        }
+    }
+
+    private suspend fun calculateLegs(stops: RouteStops): List<RouteLeg> =
+        routeLegCalculator.calculate(stops.coordinates, stops.transport)
 
     /**
      * PLAN-001 편집 미리보기: DB에 저장하지 않고 구간 이동 시간·거리 및 방문 시각을 다시 계산한다 (이슈 #41).
@@ -118,7 +141,7 @@ class ScheduleService(
                         MoveToNextResponse(
                             durationMinutes = it.durationMinutes,
                             distanceMeters = it.distanceMeters,
-                            source = it.source,
+                            source = MoveSource.valueOf(it.source.name),
                             backtrack = backtrack,
                         )
                     }

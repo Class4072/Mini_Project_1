@@ -7,9 +7,19 @@ import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
 
-// 지도 위 상단 플로팅 헤더. 공유·저장·여행 정보 편집은 2단계 기능이라 자리만 두고 비활성.
+// 지도 위 상단 플로팅 헤더. 공유·여행 정보 편집은 다음 단계 기능이라 자리만 두고 비활성.
+// 순서를 바꾼 일차(day.dirty) 탭에는 작은 점과 "변경됨" 을 붙인다.
 // compact(좁은 화면): "여행 정보 편집"·"공유" 는 아이콘만. 날짜·인원 줄은 CSS 로 말줄임, 저장은 항상 보인다.
-export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, compact = false }) {
+// 저장: 바뀐 일차가 있으면(canSave) 활성, 저장 중(saving)에는 "저장 중…" 비활성.
+export default function ItineraryHeader({
+  trip,
+  selectedDayIndex,
+  onSelectDay,
+  compact = false,
+  canSave = false,
+  saving = false,
+  onSave,
+}) {
   const tabRefs = useRef([]);
   // 탭 키보드: ←/→ 로 이전·다음 일차(끝에서 반대쪽으로), Home/End 로 처음·마지막. 고르면서 포커스도 옮긴다.
   const handleTabKeyDown = (event) => {
@@ -71,6 +81,7 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
           >
             {trip.days.map((day, index) => {
               const selected = index === selectedDayIndex;
+              const label = `${day.dayNumber}일차${day.shortDateLabel ? ` · ${day.shortDateLabel}` : ""}`;
               return (
                 <button
                   key={day.scheduleId ?? day.dayNumber}
@@ -83,9 +94,11 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
                   aria-selected={selected}
                   tabIndex={selected ? 0 : -1}
                   className={[styles.tab, selected && styles.tabSelected].filter(Boolean).join(" ")}
+                  aria-label={day.dirty ? `${label}, 변경됨` : undefined}
                   onClick={() => onSelectDay(index)}
                 >
-                  {day.dayNumber}일차{day.shortDateLabel ? ` · ${day.shortDateLabel}` : ""}
+                  {label}
+                  {day.dirty && <span className={styles.dirtyDot} aria-hidden="true" />}
                 </button>
               );
             })}
@@ -108,10 +121,11 @@ export default function ItineraryHeader({ trip, selectedDayIndex, onSelectDay, c
         type="button"
         onMouseDown={preventMouseFocus}
         className={styles.saveButton}
-        disabled
-        title={NEXT_STEP_HINT}
+        disabled={!canSave || saving}
+        title={canSave ? undefined : "바뀐 내용이 없어요"}
+        onClick={onSave}
       >
-        저장
+        {saving ? "저장 중…" : "저장"}
       </button>
     </header>
   );

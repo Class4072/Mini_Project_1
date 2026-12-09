@@ -29,9 +29,9 @@ class ScheduleController(
     private val shareService: ShareService,
     private val exportService: ExportService,
 ) {
-    /** PLAN-001 수동 편집된 일정 저장 */
+    /** PLAN-001 수동 편집된 일정 저장. 구간 이동 정보를 다시 계산하는 동안(길찾기) 요청 스레드를 놓아준다 (suspend). */
     @PostMapping
-    fun saveSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
+    suspend fun saveSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
         ApiResponse.success(scheduleService.saveSchedule(request), "일정이 저장되었습니다.")
 
     /** PLAN-001 편집 미리보기: 저장하지 않고 이동 정보·방문 시각을 다시 계산한다 (이슈 #41) */
