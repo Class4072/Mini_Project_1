@@ -5,6 +5,7 @@ from app.config import settings
 from app.core.logger import app_logger
 from app.api.deps import get_db
 from app.core.route_planner import route_planner
+from app.core.llm_client import llm_client
 from app.services.ai_schedule_service import ai_schedule_service
 from app.schemas.ai import (
     AIScheduleRequest,
@@ -14,6 +15,8 @@ from app.schemas.ai import (
     AIOptimizeRequest,
     AIOptimizeResponse,
     AIOptimizePlaceOutput,
+    AIRewriteReasonsRequest,
+    AIRewriteReasonsResponse,
 )
 
 router = APIRouter()
@@ -52,39 +55,6 @@ async def generate_schedule(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=error_detail,
         )
-
-
-@router.post(
-    "/optimize",
-    response_model=AIOptimizeResponse,
-    status_code=status.HTTP_200_OK,
-    summary="하루 일정 동선 최적화 (이슈 #42)",
-    description=(
-        "하루 방문 장소 목록을 받아 이동 시간과 거리가 가장 짧은 순서를 제안합니다. "
-        "저장하지 않고 최적화 전후 이동 시간·거리 및 한 문장 제안(suggestion)을 반환합니다."
-    ),
-)
-async def optimize_day_schedule(req: AIOptimizeRequest):
-    result = route_planner.optimize_day_route(
-        places=req.places,
-        transport=req.transport,
-        pin_first=req.pinFirst,
-    )
-    return AIOptimizeResponse(
-        places=[
-            AIOptimizePlaceOutput(
-                step=idx,
-                placeId=p.placeId,
-                placeName=p.placeName,
-            )
-            for idx, p in enumerate(result["places"], start=1)
-        ],
-        beforeTotalMoveMinutes=result["before_min"],
-        beforeTotalDistanceMeters=result["before_m"],
-        afterTotalMoveMinutes=result["after_min"],
-        afterTotalDistanceMeters=result["after_m"],
-        suggestion=result["suggestion"],
-    )
 
 
 @router.post(
@@ -152,4 +122,35 @@ async def optimize_day_schedule(req: AIOptimizeRequest):
         afterTotalDistanceMeters=result["after_m"],
         suggestion=result["suggestion"],
     )
+
+
+@router.post(
+    "/reasons",
+    response_model=AIRewriteReasonsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="여행 정보 편집 시 추천 이유 재생성 (이슈 #43)",
+    description=(
+        "인원·동행·이동수단만 변경된 경우 기존 장소와 방문 순서는 그대로 유지하고, "
+        "각 장소의 추천 이유(reason)와 일자별 동선 설명(routeDescription)만 다시 생성합니다."
+    ),
+)
+async def rewrite_reasons(req: AIRewriteReasonsRequest):
+    try:
+        return await llm_client.rewrite_reasons(req)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    except Exception as e:
+        app_logger.exception(f"❌ [추천 이유 재생성 시스템 오류] {e}")
+        error_detail = (
+            f"추천 이유 재생성 중 시스템 오류가 발생했습니다: {str(e)}"
+            if settings.DEBUG
+            else "추천 이유 재생성 처리 중 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=error_detail,
+        )
 

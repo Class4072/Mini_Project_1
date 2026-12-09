@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import MinusIcon from "../../../components/icons/MinusIcon";
 import PlusIcon from "../../../components/icons/PlusIcon";
 import { createMap, loadMapSdk } from "../../../features/map/mapProvider";
@@ -11,10 +11,14 @@ import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 //   실제로 창 크기가 바뀐 경우(layoutKey) 중 사용자가 지도를 직접 움직이지 않았을 때
 // - 선택 마커 보이게 하기(panIntoView): 사용자가 카드·마커·펼치기 버튼으로 고를 때마다(panRequest)
 // - getInsets(): 지도 위 패널이 가리는 여백(실측)
+// 순서 변경(편집)으로 stops 가 바뀌면 마커 번호·선만 다시 그리고 범위는 그대로 둔다 (결정 0017).
+//
+// 화면은 장소를 uid 로 고르고, mapProvider 는 화면에 보이는 번호(step)로 마커를 다룬다.
+// 여기서 uid ↔ step 을 바꿔 준다. stops: [{ uid, step, name, lat, lng, timeLabel, nextMoveLabel }]
 export default function ItineraryMap({
   stops,
-  selectedStep,
-  expandableStep,
+  selectedUid,
+  expandableUid,
   emptyView,
   viewKey,
   layoutKey,
@@ -27,6 +31,29 @@ export default function ItineraryMap({
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const [status, setStatus] = useState("loading"); // 'loading' | 'ready' | 'error'
+
+  // 마커 클릭 콜백을 순서가 바뀌어도 같은 함수로 두려고 최신 stops 를 ref 로 본다.
+  const stopsRef = useRef(stops);
+  useEffect(() => {
+    stopsRef.current = stops; // 아래 effect 들보다 먼저 실행되도록 맨 앞에 둔다
+  }, [stops]);
+  const stepOf = (uid) => stops.find((stop) => stop.uid === uid)?.step ?? null;
+  const selectedStep = stepOf(selectedUid);
+  const expandableStep = stepOf(expandableUid);
+  const handleMarkerClick = useCallback(
+    (step) => {
+      const uid = stopsRef.current.find((stop) => stop.step === step)?.uid;
+      if (uid !== undefined) onMarkerClick?.(uid);
+    },
+    [onMarkerClick],
+  );
+  const handleExpand = useCallback(
+    (step) => {
+      const uid = stopsRef.current.find((stop) => stop.step === step)?.uid;
+      if (uid !== undefined) onExpand?.(uid);
+    },
+    [onExpand],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -54,8 +81,14 @@ export default function ItineraryMap({
       mapRef.current.clearRoute();
       return;
     }
-    mapRef.current.setRoute({ stops, selectedStep, expandableStep, onMarkerClick, onExpand });
-  }, [status, stops, selectedStep, expandableStep, onMarkerClick, onExpand]);
+    mapRef.current.setRoute({
+      stops,
+      selectedStep,
+      expandableStep,
+      onMarkerClick: handleMarkerClick,
+      onExpand: handleExpand,
+    });
+  }, [status, stops, selectedStep, expandableStep, handleMarkerClick, handleExpand]);
 
   const frameDay = () => {
     if (stops.length === 0) mapRef.current.setView(emptyView);
@@ -79,9 +112,12 @@ export default function ItineraryMap({
   }, [status, layoutKey]);
 
   // 사용자가 장소를 고를 때마다: 그 마커가 패널에 가려지면 지도를 옮긴다 (드래그한 뒤에도 동작)
+  // 요청(panRequest)이 새로 왔을 때만. 순서만 바뀐 경우에는 옮기지 않는다.
   useEffect(() => {
     if (status !== "ready" || !panRequest) return;
-    mapRef.current.panIntoView(panRequest.step, getInsets());
+    const step = stopsRef.current.find((stop) => stop.uid === panRequest.uid)?.step;
+    if (step === undefined) return;
+    mapRef.current.panIntoView(step, getInsets());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, panRequest]);
 

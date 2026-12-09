@@ -8,8 +8,11 @@ function indoorLabel(isIndoor) {
   return null;
 }
 
+const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
+
 // 선택한 장소 정보. 접으면 닫히고, 지도 마커 옆 이름표가 펼치기 버튼으로 바뀐다(ItineraryPage).
-export default function PlacePopup({ place, onCollapse }) {
+// 아래 [다른 장소로 바꾸기](자리만, 이슈 #39) · [일정에서 삭제](onRemove, 저장 전까지 되돌리기로 복구).
+export default function PlacePopup({ place, onCollapse, onRemove, removeDisabled = false }) {
   const meta = [
     place.timeRangeLabel,
     place.stayLabel && `체류 ${place.stayLabel}`,
@@ -48,6 +51,26 @@ export default function PlacePopup({ place, onCollapse }) {
           <p className={styles.reasonText}>{place.reason}</p>
         </div>
       )}
+      <div className={styles.actions}>
+        <button
+          type="button"
+          onMouseDown={preventMouseFocus}
+          className={styles.action}
+          disabled
+          title={NEXT_STEP_HINT}
+        >
+          다른 장소로 바꾸기
+        </button>
+        <button
+          type="button"
+          onMouseDown={preventMouseFocus}
+          className={[styles.action, styles.danger].join(" ")}
+          disabled={removeDisabled}
+          onClick={() => onRemove?.(place.uid)}
+        >
+          일정에서 삭제
+        </button>
+      </div>
     </section>
   );
 }

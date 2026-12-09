@@ -168,6 +168,81 @@ class CodeMapper:
                 pass
         return 10
 
+    # 7. 날씨 코드 -> 자연어 한국어 매핑 (이슈 #31)
+    WEATHER_ADJECTIVE_MAP: Dict[str, str] = {
+        "SUNNY": "맑은",
+        "CLEAR": "맑은",
+        "CLOUDY": "흐린",
+        "PARTLY_CLOUDY": "구름 많은",
+        "OVERCAST": "흐린",
+        "RAIN": "비 오는",
+        "RAINY": "비 오는",
+        "SHOWER": "소나기가 내리는",
+        "SNOW": "눈 오는",
+        "SNOWY": "눈 오는",
+        "TYPHOON": "강풍이 부는",
+    }
+
+    WEATHER_NOUN_MAP: Dict[str, str] = {
+        "SUNNY": "맑음",
+        "CLEAR": "맑음",
+        "CLOUDY": "흐림",
+        "PARTLY_CLOUDY": "구름 많음",
+        "OVERCAST": "흐림",
+        "RAIN": "비",
+        "RAINY": "비",
+        "SHOWER": "소나기",
+        "SNOW": "눈",
+        "SNOWY": "눈",
+        "TYPHOON": "강풍·태풍",
+    }
+
+    CATEGORY_KOREAN_MAP: Dict[str, str] = {
+        "TOUR_SPOT": "관광 명소",
+        "CULTURE": "문화·전시 공간",
+        "FESTIVAL": "축제·행사",
+        "LEISURE": "레저·체험",
+        "ACCOMMODATION": "숙소",
+        "SHOPPING": "쇼핑 스팟",
+        "RESTAURANT": "맛집",
+        "CAFE": "카페·디저트",
+    }
+
+    @classmethod
+    def get_weather_korean(cls, condition: Optional[str], as_adjective: bool = True) -> str:
+        """영문 날씨 코드('SUNNY', 'RAIN' 등)를 자연스러운 한국어 표현으로 변환"""
+        if not condition:
+            return "맑은" if as_adjective else "맑음"
+        clean = str(condition).strip()
+        upper = clean.upper()
+        mapping = cls.WEATHER_ADJECTIVE_MAP if as_adjective else cls.WEATHER_NOUN_MAP
+        if upper in mapping:
+            return mapping[upper]
+        for code, ko in mapping.items():
+            if code in upper:
+                return ko
+        return clean
+
+    @classmethod
+    def get_category_korean(cls, category: Optional[str]) -> str:
+        """카테고리 코드('RESTAURANT', 'CAFE' 등)를 한국어 표현으로 변환"""
+        if not category:
+            return "명소"
+        clean = str(category).strip()
+        return cls.CATEGORY_KOREAN_MAP.get(clean.upper(), clean)
+
+    @classmethod
+    def sanitize_korean_text(cls, text: Optional[str]) -> str:
+        """문장 내에 남아있는 영문 날씨 코드(SUNNY, RAIN 등)를 한국어 표현으로 치환"""
+        if not text:
+            return ""
+        import re
+
+        pattern = re.compile(
+            r"\b(" + "|".join(sorted(cls.WEATHER_ADJECTIVE_MAP.keys(), key=len, reverse=True)) + r")\b",
+            re.IGNORECASE,
+        )
+        return pattern.sub(lambda m: cls.WEATHER_ADJECTIVE_MAP[m.group(1).upper()], text)
 
 
 code_mapper = CodeMapper()
