@@ -11,6 +11,10 @@ from app.schemas.ai import (
     AIScheduleResponse,
     AIDailySchedule,
     AISchedulePlace,
+    AIRewriteReasonsRequest,
+    AIRewriteReasonsResponse,
+    AIRewriteDayOutput,
+    AIRewritePlaceOutput,
 )
 from app.core.logger import app_logger
 from app.core.prompt_builder import prompt_builder
@@ -379,6 +383,102 @@ class LLMClient:
             weatherSummary=weather_summary,
             dailySchedules=daily_schedules,
         )
+
+    async def rewrite_reasons(self, req: AIRewriteReasonsRequest) -> AIRewriteReasonsResponse:
+        """인원·동행·이동수단 변경 시 기존 순서 유지 + 추천 이유/동선 설명 재생성 (이슈 #43)"""
+        fallback = self.build_fallback_reasons(req)
+        if settings.LLM_PROVIDER.lower() == "mock":
+            return fallback
+
+        try:
+            raw_text = await self._call_provider_raw(
+                system_prompt=prompt_builder.REWRITE_REASONS_SYSTEM_PROMPT,
+                user_prompt=prompt_builder.build_rewrite_reasons_prompt(req),
+                timeout_sec=45.0,
+            )
+            cleaned = schedule_parser.clean_json_string(raw_text)
+            try:
+                data = json.loads(cleaned)
+            except json.JSONDecodeError:
+                data = json.loads(schedule_parser.repair_json_syntax(cleaned))
+
+            parsed = AIRewriteReasonsResponse.model_validate(data)
+            parsed_days = {d.day: d for d in parsed.dailySchedules}
+
+            merged_days: List[AIRewriteDayOutput] = []
+            for fb_day in fallback.dailySchedules:
+                llm_day = parsed_days.get(fb_day.day)
+                if not llm_day:
+                    merged_days.append(fb_day)
+                    continue
+
+                by_id = {str(p.placeId).strip(): p.reason.strip() for p in llm_day.places if p.reason and p.reason.strip()}
+                by_step = {p.step: p.reason.strip() for p in llm_day.places if p.reason and p.reason.strip()}
+
+                merged_places = [
+                    AIRewritePlaceOutput(
+                        step=fb_p.step,
+                        placeId=fb_p.placeId,
+                        reason=by_id.get(str(fb_p.placeId).strip()) or by_step.get(fb_p.step) or fb_p.reason,
+                    )
+                    for fb_p in fb_day.places
+                ]
+                route_desc = (
+                    llm_day.routeDescription.strip()
+                    if llm_day.routeDescription and llm_day.routeDescription.strip()
+                    else fb_day.routeDescription
+                )
+                merged_days.append(
+                    AIRewriteDayOutput(
+                        day=fb_day.day,
+                        routeDescription=route_desc,
+                        places=merged_places,
+                    )
+                )
+            return AIRewriteReasonsResponse(dailySchedules=merged_days)
+        except Exception as e:
+            app_logger.warning(f"⚠️ [추천 이유 재생성 Fallback] LLM 오류로 규칙 기반 설명을 반환합니다: {e}")
+            return fallback
+
+    def build_fallback_reasons(self, req: AIRewriteReasonsRequest) -> AIRewriteReasonsResponse:
+        """LLM 호출 실패/타임아웃 시 변경된 동행·인원·이동수단을 반영한 안전한 추천 이유 생성"""
+        total_cnt = req.travelerCount or ((req.adultCount or 0) + (req.childCount or 0)) or 2
+        companion_name, _ = code_mapper.get_companion_info(req.companionType, total_cnt)
+        transport_label = {
+            "CAR": "자차",
+            "PUBLIC_TRANSIT": "대중교통",
+            "WALK": "도보",
+        }.get((req.transport or "PUBLIC_TRANSIT").upper(), "대중교통")
+
+        child_note = f"(어린이 {req.childCount}명 포함) " if req.childCount and req.childCount > 0 else ""
+
+        day_outputs: List[AIRewriteDayOutput] = []
+        for day_item in req.dailySchedules:
+            place_outputs = [
+                AIRewritePlaceOutput(
+                    step=p.step,
+                    placeId=p.placeId,
+                    reason=(
+                        f"{companion_name} {total_cnt}인 {child_note}일정에서 {transport_label} 이동으로 "
+                        f"편안하게 즐기기 좋은 {p.placeName} 코스입니다."
+                    ),
+                )
+                for p in day_item.places
+            ]
+            cond = (day_item.weatherCondition or "SUNNY").upper()
+            weather_phrase = "비 예보와" if ("RAIN" in cond or "비" in cond) else "날씨와"
+            route_desc = (
+                f"{weather_phrase} {companion_name} {total_cnt}인 {transport_label} 이동 조건에 맞춰 "
+                f"기존 방문 순서를 유지하며 동선 흐름을 정리했습니다."
+            )
+            day_outputs.append(
+                AIRewriteDayOutput(
+                    day=day_item.day,
+                    routeDescription=route_desc,
+                    places=place_outputs,
+                )
+            )
+        return AIRewriteReasonsResponse(dailySchedules=day_outputs)
 
     @staticmethod
     def _build_fallback_place_reason(

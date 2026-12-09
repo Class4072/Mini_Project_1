@@ -1,6 +1,6 @@
 from typing import List, Dict, Any, Optional
 
-from app.schemas.ai import AIScheduleRequest
+from app.schemas.ai import AIScheduleRequest, AIRewriteReasonsRequest
 from app.core.code_mapper import code_mapper
 
 
@@ -133,6 +133,58 @@ class PromptBuilder:
             ])
 
         return "\n".join(prompt_parts)
+
+    REWRITE_REASONS_SYSTEM_PROMPT = (
+        "당신은 대한민국 최고의 AI 여행 플래너 \"Trp Engine\"입니다.\n"
+        "사용자가 인원·동행 유형·이동 수단을 수정했을 때, 기존 방문 장소와 순서는 절대 바꾸지 않고 "
+        "각 장소의 추천 이유(reason)와 일자별 동선 설명(routeDescription)만 새로운 조건에 맞게 자연스러운 한국어로 다시 작성해야 합니다.\n\n"
+        "[작성 원칙]\n"
+        "1. 전달받은 day, step, placeId를 그대로 유지하고 장소를 추가·삭제·재배치하지 마십시오.\n"
+        "2. reason에는 변경된 동행(예: 아이 동반, 부모님, 친구 등)·인원·이동 수단(자차/대중교통/도보)에 어울리는 팁을 1문장으로 작성하십시오.\n"
+        "3. routeDescription에는 당일 날씨와 변경된 이동 수단·동행 조건을 반영한 1~2문장의 한국어 동선 요약을 작성하십시오.\n"
+        "4. 설명이나 마크다운 없이 반드시 순수한 JSON 형식만 반환하십시오.\n\n"
+        "[JSON 스키마 규격]\n"
+        "{\n"
+        '  "dailySchedules": [\n'
+        "    {\n"
+        '      "day": 1,\n'
+        '      "routeDescription": "자가용 이동으로 아이와 함께 편하게 둘러보는 1일차 코스입니다.",\n'
+        '      "places": [\n'
+        '        { "step": 1, "placeId": 1024, "reason": "주차가 편리해 아이와 자차로 방문하기 좋은 실내 명소입니다." }\n'
+        "      ]\n"
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+
+    @classmethod
+    def build_rewrite_reasons_prompt(cls, req: AIRewriteReasonsRequest) -> str:
+        """인원·동행·이동수단 변경에 따른 추천 이유 재생성 User Prompt"""
+        total_cnt = req.travelerCount or ((req.adultCount or 0) + (req.childCount or 0)) or 2
+        companion_name, companion_tags = code_mapper.get_companion_info(req.companionType, total_cnt)
+        transport_desc = code_mapper.TRANSPORT_MAP.get(req.transport or "PUBLIC_TRANSIT", req.transport or "대중교통")
+        themes_desc = code_mapper.get_theme_descriptions(req.themes) if req.themes else "종합"
+
+        count_detail = f"총 {total_cnt}명"
+        if req.adultCount is not None or req.childCount is not None:
+            count_detail += f" (성인 {req.adultCount or 0}명, 어린이 {req.childCount or 0}명)"
+
+        lines = [
+            "### [변경된 여행 조건]",
+            f"- 동행 유형: {companion_name} ({', '.join(companion_tags)})",
+            f"- 인원 구성: {count_detail}",
+            f"- 이동 수단: {transport_desc}",
+            f"- 여행 테마: {themes_desc}",
+            "",
+            "### [기존 일정 (순서·ID 고정)]",
+        ]
+        for day_item in req.dailySchedules:
+            lines.append(f"Day {day_item.day} (날씨: {day_item.weatherCondition or 'SUNNY'}):")
+            for p in day_item.places:
+                cat = p.category or "명소"
+                lines.append(f"  - step {p.step} | placeId: {p.placeId} | {p.placeName} ({cat})")
+
+        return "\n".join(lines)
 
 
 prompt_builder = PromptBuilder()
