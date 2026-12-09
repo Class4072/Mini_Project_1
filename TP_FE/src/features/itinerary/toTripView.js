@@ -12,13 +12,13 @@ import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS, WEATHER_LABELS } from "
  * TR-002 응답(TripDetailResponse) → 일정 화면용 객체.
  * 응답 필드 이름은 camelCase 그대로 두고, 화면 표시용 값(…Label)만 덧붙인다.
  *
- * ── BE 이슈 반영 전 가정 필드 ─────────────────────────────────────
- * 아래 필드는 아직 BE 응답에 없다. BE 에 이슈로 요청할 예정이며, 지금은 mock 데이터에만 값이 있다.
- * 실제 응답에 없으면 null 로 두고 화면은 그 영역만 숨긴다. 가짜 값을 만들지 않는다.
- *   - dailySchedules[].places[].moveToNext: { durationMinutes, distanceMeters } | null
- *       → 타임라인 카드 사이 이동 정보, 지도 구간 칩
+ * ── 일정 보강 필드 (TR-002·PLAN-001 응답, TP_DOCS/api/README.md) ─────────
+ * 값이 없으면(null) 화면은 그 영역만 숨긴다. 가짜 값을 만들지 않는다.
+ *   - dailySchedules[].places[].moveToNext: { durationMinutes, distanceMeters, source } | null (PR #37)
+ *       source: "KAKAO"(카카오 길찾기) / "ESTIMATE"(직선거리 추정). 마지막 장소는 null
+ *       → 타임라인 카드 사이 이동 정보, 지도 구간 칩. ESTIMATE 는 라벨 앞에 "약 " (결정 0021)
  *   - dailySchedules[].totalMoveMinutes, totalDistanceMeters
- *       → 동선 설명 카드의 이동 시간·거리
+ *       → 동선 설명 카드의 이동 시간·거리. 그날 ESTIMATE 구간이 하나라도 있으면 "약 "
  *   - dailySchedules[].routeDescription → 동선 설명 카드의 AI 동선 설명 문단
  *   - dailySchedules[].places[].memo → 타임라인 카드 메모
  * ──────────────────────────────────────────────────────────────────
@@ -32,17 +32,29 @@ function textOrNull(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-// 가정 필드: moveToNext
+const MOVE_SOURCE_ESTIMATE = "ESTIMATE";
+const ESTIMATE_PREFIX = "약 ";
+
+// 추정값이면 라벨 앞에 "약 " (결정 0021). 라벨이 없으면 그대로 null
+function withEstimatePrefix(label, isEstimate) {
+  return isEstimate && label ? `${ESTIMATE_PREFIX}${label}` : label;
+}
+
+// moveToNext: { durationMinutes, distanceMeters, source }
 function toMove(raw) {
   if (!raw || typeof raw !== "object") return null;
   const durationMinutes = finiteOrNull(raw.durationMinutes);
   const distanceMeters = finiteOrNull(raw.distanceMeters);
   if (durationMinutes === null && distanceMeters === null) return null;
+  const source = textOrNull(raw.source);
+  const isEstimate = source === MOVE_SOURCE_ESTIMATE;
   return {
     durationMinutes,
     distanceMeters,
-    durationLabel: formatDuration(durationMinutes),
-    distanceLabel: formatDistance(distanceMeters),
+    source,
+    isEstimate,
+    durationLabel: withEstimatePrefix(formatDuration(durationMinutes), isEstimate),
+    distanceLabel: withEstimatePrefix(formatDistance(distanceMeters), isEstimate),
   };
 }
 
@@ -80,8 +92,8 @@ function toPlace(raw, isLast, uid) {
     stayTimeMinutes,
     stayLabel: formatDuration(stayTimeMinutes),
     reason: textOrNull(raw.reason),
-    memo: textOrNull(raw.memo), // 가정 필드
-    moveToNext: isLast ? null : toMove(raw.moveToNext), // 가정 필드. 마지막 장소는 다음 구간이 없다
+    memo: textOrNull(raw.memo),
+    moveToNext: isLast ? null : toMove(raw.moveToNext), // 마지막 장소는 다음 구간이 없다
   };
 }
 
@@ -96,8 +108,13 @@ function toWeatherLabel(condition, temperature) {
 export function toDayView(raw) {
   const sorted = [...(raw.places ?? [])].sort((a, b) => a.step - b.step);
   const uids = toPlaceUids(raw.scheduleId ?? raw.dayNumber, sorted);
-  const totalMoveMinutes = finiteOrNull(raw.totalMoveMinutes); // 가정 필드
-  const totalDistanceMeters = finiteOrNull(raw.totalDistanceMeters); // 가정 필드
+  const places = sorted.map((place, index) =>
+    toPlace(place, index === sorted.length - 1, uids[index]),
+  );
+  const totalMoveMinutes = finiteOrNull(raw.totalMoveMinutes);
+  const totalDistanceMeters = finiteOrNull(raw.totalDistanceMeters);
+  // 그날 추정 구간이 하나라도 있으면 합계도 추정값이다
+  const isTotalEstimate = places.some((place) => place.moveToNext?.isEstimate === true);
   return {
     scheduleId: raw.scheduleId,
     dayNumber: raw.dayNumber,
@@ -108,12 +125,13 @@ export function toDayView(raw) {
     temperature: finiteOrNull(raw.temperature),
     precipitationProbability: finiteOrNull(raw.precipitationProbability),
     weatherLabel: toWeatherLabel(raw.weatherCondition, raw.temperature),
-    places: sorted.map((place, index) => toPlace(place, index === sorted.length - 1, uids[index])),
+    places,
     totalMoveMinutes,
     totalDistanceMeters,
-    totalMoveLabel: formatDuration(totalMoveMinutes),
-    totalDistanceLabel: formatDistance(totalDistanceMeters),
-    routeDescription: textOrNull(raw.routeDescription), // 가정 필드
+    isTotalEstimate,
+    totalMoveLabel: withEstimatePrefix(formatDuration(totalMoveMinutes), isTotalEstimate),
+    totalDistanceLabel: withEstimatePrefix(formatDistance(totalDistanceMeters), isTotalEstimate),
+    routeDescription: textOrNull(raw.routeDescription),
   };
 }
 
