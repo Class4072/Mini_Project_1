@@ -191,7 +191,8 @@ flowchart TD
 - `placeId`: 장소 ID. TR-002 응답이나 MAP-001·004·005 응답의 `placeId`
 - `startTime`·`endTime`·`reason`·`memo`는 생략할 수 있고, 하루 최대 20곳입니다. 빈 배열을 보내면 그날 일정을 비웁니다.
 - `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
-- 저장하면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다 (최대 `KAKAO_ROUTE_BUDGET_SECONDS`, 기본 10초).
+- 방문 순서가 바뀌면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다 (최대 `KAKAO_ROUTE_BUDGET_SECONDS`, 기본 10초).
+- 순서가 그대로면(시간·이유·메모만 고친 저장) 이전 이동 정보를 그대로 두고 길찾기를 부르지 않습니다. 이전 값이 비어 있으면(V5 전에 만든 일정 등) 이번에 계산합니다.
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.

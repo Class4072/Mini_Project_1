@@ -21,10 +21,14 @@ class ScheduleService(
     private val scheduleCommandService: ScheduleCommandService,
     private val routeLegCalculator: RouteLegCalculator,
 ) {
-    /** PLAN-001: 방문 장소를 다시 쓰고, 바뀐 순서로 이동 정보를 다시 계산해서 그날 일정을 돌려준다 */
+    /**
+     * PLAN-001: 방문 장소를 다시 쓰고 그날 일정을 돌려준다.
+     * 순서가 바뀌었거나 이전 이동 정보가 비어 있을 때만 길찾기로 다시 계산한다 (시간·이유·메모만 고치면 그대로 둔다).
+     */
     suspend fun saveSchedule(request: ScheduleSaveRequest): ScheduleResponse = withContext(MDCContext()) {
-        val stops = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request) }
-        refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
+        val replaced = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request) }
+        val stops = replaced.stops
+        if (!replaced.movesKept) refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
         withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
     }
 

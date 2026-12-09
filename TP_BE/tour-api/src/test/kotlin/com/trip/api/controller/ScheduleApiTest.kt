@@ -179,6 +179,51 @@ class ScheduleApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `순서를 그대로 두고 메모만 고치면 이동 정보를 다시 계산하지 않고 그대로 옮긴다`() {
+        // 테스트는 카카오 키가 없어 다시 계산하면 ESTIMATE가 된다. 알아볼 수 있는 값을 넣어 두고 남는지 본다
+        fixtures.setMove(day1ScheduleId, visitOrder = 1, meters = 1_234, minutes = 7, source = "KAKAO")
+
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to
+                        listOf(
+                            mapOf("placeId" to aquarium, "memo" to "입장권 예매"),
+                            mapOf("placeId" to restaurant),
+                        ),
+                ),
+            ),
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[0].moveToNext.distanceMeters").value(1_234))
+            .andExpect(jsonPath("$.data.places[0].moveToNext.durationMinutes").value(7))
+            .andExpect(jsonPath("$.data.places[0].moveToNext.source").value("KAKAO"))
+            .andExpect(jsonPath("$.data.places[1].moveToNext").value(nullValue()))
+            .andExpect(jsonPath("$.data.totalMoveMinutes").value(7))
+            .andExpect(jsonPath("$.data.totalDistanceMeters").value(1_234))
+
+        perform(get("/api/v1/trips/$tripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].moveToNext.source").value("KAKAO"))
+    }
+
+    @Test
+    fun `순서는 그대로여도 이동 정보가 비어 있으면 이번 저장에서 계산한다`() {
+        fixtures.clearMoves(day1ScheduleId)
+
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to day1ScheduleId,
+                    "places" to listOf(mapOf("placeId" to aquarium), mapOf("placeId" to restaurant)),
+                ),
+            ),
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[0].moveToNext.source").value("ESTIMATE"))
+            .andExpect(jsonPath("$.data.places[0].moveToNext.distanceMeters").isNumber)
+            .andExpect(jsonPath("$.data.totalMoveMinutes").isNumber)
+    }
+
+    @Test
     fun `장소 메모는 500자까지 받는다`() {
         perform(
             post("/api/v1/schedules").jsonBody(

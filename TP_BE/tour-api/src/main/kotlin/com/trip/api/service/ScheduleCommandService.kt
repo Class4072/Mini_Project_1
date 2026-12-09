@@ -8,6 +8,7 @@ import com.trip.api.dto.ScheduleResponse
 import com.trip.api.dto.ScheduleSaveRequest
 import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.schedule.Schedule
+import com.trip.core.domain.schedule.SchedulePlace
 import com.trip.core.domain.schedule.ScheduleRepository
 import com.trip.core.domain.trip.Transport
 import com.trip.core.domain.trip.TripRepository
@@ -24,11 +25,12 @@ class ScheduleCommandService(
 ) {
     /**
      * PLAN-001 수동 편집 저장: 하루의 방문 장소를 지우고 요청 순서대로 다시 쓴다 (DATABASE.md 6.2).
-     * 새로 쓴 장소의 이동 정보는 비어 있고, 돌려준 RouteStops로 ScheduleService가 다시 계산한다.
      * 방문 장소나 순서가 바뀌면 AI 동선 설명은 맞지 않으므로 비운다 (시간·이유·메모만 바뀌면 둔다).
+     * 이동 정보: 순서가 그대로이고 이전 값이 다 있으면 새 행에 그대로 옮긴다 (movesKept).
+     * 아니면 비워 두고, 돌려준 RouteStops로 ScheduleService가 다시 계산한다.
      */
     @Transactional
-    fun replacePlaces(request: ScheduleSaveRequest): RouteStops {
+    fun replacePlaces(request: ScheduleSaveRequest): ReplacedPlaces {
         val scheduleId = requireNotNull(request.scheduleId)
         val items = requireNotNull(request.places)
         items.forEachIndexed { index, item ->
@@ -55,7 +57,10 @@ class ScheduleCommandService(
 
         val orderBefore = schedule.places.map { it.place.id }
         val orderAfter = items.map { requireNotNull(it.placeId) }
-        if (orderBefore != orderAfter) schedule.clearRouteDescription()
+        val sameOrder = orderBefore == orderAfter
+        if (!sameOrder) schedule.clearRouteDescription()
+        // 순서가 같으면 구간도 같다. 시간·메모만 고친 저장에서 길찾기(무료 쿼터)를 다시 쓰지 않도록 이전 값을 옮긴다
+        val keptMoves = if (sameOrder) completeMoves(schedule.places) else null
 
         schedule.clearPlaces()
         // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
@@ -69,10 +74,26 @@ class ScheduleCommandService(
                 item.memo?.trim()?.ifBlank { null },
             )
         }
+        keptMoves?.forEachIndexed { index, leg ->
+            schedule.places[index].updateMoveToNext(leg.distanceMeters, leg.durationMinutes, leg.source)
+        }
         // 새 행의 ID를 받아야 이동 정보를 저장할 때 같은 행인지 확인할 수 있다
         scheduleRepository.flush()
-        log.info("일정 수정 저장 | scheduleId={}, placesCount={}", scheduleId, items.size)
-        return RouteStops.of(schedule)
+        log.info(
+            "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}",
+            scheduleId,
+            items.size,
+            keptMoves != null,
+        )
+        return ReplacedPlaces(RouteStops.of(schedule), movesKept = keptMoves != null)
+    }
+
+    /** 마지막 장소를 뺀 모든 장소의 이동 정보. 하나라도 비어 있으면(V5 전 일정, 계산 실패) null */
+    private fun completeMoves(places: List<SchedulePlace>): List<RouteLeg>? = places.dropLast(1).map { place ->
+        val distance = place.moveDistanceMeters ?: return null
+        val duration = place.moveDurationMinutes ?: return null
+        val source = place.moveSource ?: return null
+        RouteLeg(distance, duration, source)
     }
 
     /** TR-001 뒤: 여행의 일차마다 이동을 계산할 장소 목록 */
@@ -127,6 +148,9 @@ data class RouteStops(
         )
     }
 }
+
+/** PLAN-001 저장 결과. movesKept면 이전 이동 정보를 옮겼으므로 다시 계산하지 않아도 된다 */
+data class ReplacedPlaces(val stops: RouteStops, val movesKept: Boolean)
 
 /** 하루 동선과 계산한 구간들 (구간 수 = 장소 수 - 1) */
 data class ScheduleMoves(val stops: RouteStops, val legs: List<RouteLeg>)
