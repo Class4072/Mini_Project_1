@@ -82,4 +82,27 @@ class Fixtures(private val jdbc: JdbcTemplate) {
             true
 
     fun count(table: String): Int = jdbc.queryForObject("SELECT count(*) FROM $table", Int::class.java) ?: 0
+
+    /** 방문 장소의 다음 장소까지 이동 정보를 직접 바꾼다 (값을 옮겼는지 다시 계산했는지 구분하는 테스트용) */
+    fun setMove(scheduleId: Long, visitOrder: Int, meters: Int, minutes: Int, source: String) {
+        jdbc.update(
+            "UPDATE schedule_places SET move_distance_meters = ?, move_duration_minutes = ?, move_source = ? " +
+                "WHERE schedule_id = ? AND visit_order = ?",
+            meters,
+            minutes,
+            source,
+            scheduleId,
+            visitOrder,
+        )
+    }
+
+    /** V5 전에 만든 일정처럼 이동 정보를 비운다 */
+    fun clearMoves(scheduleId: Long) {
+        jdbc.update(
+            "UPDATE schedule_places " +
+                "SET move_distance_meters = NULL, move_duration_minutes = NULL, move_source = NULL " +
+                "WHERE schedule_id = ?",
+            scheduleId,
+        )
+    }
 }

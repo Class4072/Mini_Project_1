@@ -29,6 +29,7 @@ class TestJSONParserAndHallucination:
               "day": 1,
               "date": "2026-11-01",
               "weatherCondition": "SUNNY",
+              "routeDescription": "맑은 날씨에 맞춰 해운대 해변 산책 중심으로 일정을 구성했습니다.",
               "places": [
                 {
                   "step": 1,
@@ -52,6 +53,7 @@ class TestJSONParserAndHallucination:
         schedule = schedule_parser.parse_and_validate(raw_text, self.candidate_places)
         assert schedule.tripName == "부산 감성 힐링 1일 코스"
         assert len(schedule.dailySchedules) == 1
+        assert schedule.dailySchedules[0].routeDescription == "맑은 날씨에 맞춰 해운대 해변 산책 중심으로 일정을 구성했습니다."
         assert schedule.dailySchedules[0].places[0].placeName == "해운대 해수욕장"
 
     def test_broken_json_syntax_error(self):
@@ -77,6 +79,7 @@ class TestJSONParserAndHallucination:
               "day": 1,
               "date": "2026-11-01",
               "weatherCondition": "SUNNY",
+              "routeDescription": "맑은 날씨에 맞춰 해운대 해변 산책 중심으로 일정을 구성했습니다.",
               "places": [
                 {
                   "step": 1,
@@ -111,6 +114,7 @@ class TestJSONParserAndHallucination:
               "day": 1,
               "date": "2026-11-01",
               "weatherCondition": "SUNNY",
+              "routeDescription": "맑은 날씨에 맞춰 해운대 해변 산책 중심으로 일정을 구성했습니다.",
               "places": [
                 {
                   "step": 1,

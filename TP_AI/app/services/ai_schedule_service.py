@@ -343,7 +343,7 @@ class AIScheduleService:
                     longitude=spot["longitude"],
                     distanceFromPrevKm=round(leg_dist, 2),
                     estimatedTravelMinutes=travel_min,
-                    reason=f"갑작스러운 {req.newWeatherCondition} 날씨에 안전하고 쾌적하게 머무를 수 있는 {'실내 ' if spot['is_indoor'] else ''}명소로 선정되었습니다.",
+                    reason=f"갑작스러운 {code_mapper.get_weather_korean(req.newWeatherCondition, as_adjective=False)} 날씨에 안전하고 쾌적하게 머무를 수 있는 {'실내 ' if spot['is_indoor'] else ''}명소로 선정되었습니다.",
                 )
             )
 
@@ -351,8 +351,9 @@ class AIScheduleService:
             curr_lon = spot["longitude"]
             curr_time_min = end_min
 
+        weather_ko_noun = code_mapper.get_weather_korean(req.newWeatherCondition, as_adjective=False)
         return AIRescheduleResponse(
-            message=f"갑작스러운 {req.newWeatherCondition} 예보에 따라 현재 위치 반경 {req.radiusKm}km 내 대체 코스로 동선이 재조정되었습니다.",
+            message=f"갑작스러운 {weather_ko_noun} 예보에 따라 현재 위치 반경 {req.radiusKm}km 내 대체 코스로 동선이 재조정되었습니다.",
             newCondition=req.newWeatherCondition,
             recommendedPlaces=result_places,
             totalDistanceKm=round(curr_dist_total, 2),

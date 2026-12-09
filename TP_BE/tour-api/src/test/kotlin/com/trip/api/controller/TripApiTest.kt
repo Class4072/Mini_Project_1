@@ -103,6 +103,55 @@ class TripApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `일정을 만들면 AI 동선 설명과 다음 장소까지 이동 정보, 일자별 이동 합계를 함께 저장한다`() {
+        // 위도 0.018도 ≈ 직선 2,001m, 0.0005도 ≈ 56m
+        val first = fixtures.place("첫 장소", "HAEUNDAE", latitude = 35.1000, longitude = 129.1000)
+        val second = fixtures.place("둘째 장소", "HAEUNDAE", latitude = 35.1180, longitude = 129.1000)
+        val third = fixtures.place("셋째 장소", "HAEUNDAE", latitude = 35.1185, longitude = 129.1000)
+        val alone = fixtures.place("혼자인 장소", "HAEUNDAE")
+        val description = "남쪽에서 북쪽으로 올라가며 되돌아가는 구간이 없어요."
+        AiServerStub.respondJson(
+            AiResponses.schedule(
+                AiDay(
+                    "SUNNY",
+                    listOf(AiStop(first), AiStop(second), AiStop(third)),
+                    routeDescription = "  $description  ",
+                ),
+                AiDay("RAIN", listOf(AiStop(alone)), routeDescription = " "),
+            ),
+        )
+
+        // 대중교통: 1km 넘으면 20km/h + 대기 10분, 가까우면 걷는다고 본다 (decisions/0018). 카카오 키가 없어 모두 추정값
+        val created =
+            perform(post("/api/v1/trips").jsonBody(tripRequest(transport = "PUBLIC_TRANSIT")))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(description))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[0].moveToNext.durationMinutes").value(18))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[0].moveToNext.source").value("ESTIMATE"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[1].moveToNext.durationMinutes").value(2))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[2].moveToNext").value(nullValue()))
+                .andExpect(jsonPath("$.data.dailySchedules[0].totalMoveMinutes").value(20))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[0].memo").value(nullValue()))
+                // 장소가 하나뿐인 날은 구간이 없고, 빈 설명은 저장하지 않는다
+                .andExpect(jsonPath("$.data.dailySchedules[1].routeDescription").value(nullValue()))
+                .andExpect(jsonPath("$.data.dailySchedules[1].places[0].moveToNext").value(nullValue()))
+                .andExpect(jsonPath("$.data.dailySchedules[1].totalMoveMinutes").value(nullValue()))
+                .andExpect(jsonPath("$.data.dailySchedules[1].totalDistanceMeters").value(nullValue()))
+                .data()
+
+        val day1 = created["dailySchedules"][0]
+        val legMeters = (0..1).map { day1["places"][it]["moveToNext"]["distanceMeters"].asInt() }
+        assertThat(legMeters[0]).isBetween(2_590, 2_615) // 2,001m × 1.3
+        assertThat(legMeters[1]).isBetween(70, 75)
+        assertThat(day1["totalDistanceMeters"].asInt()).isEqualTo(legMeters.sum())
+
+        // 다시 읽어도 저장된 값이 나온다
+        perform(get("/api/v1/trips/${created["tripId"].asLong()}"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].totalMoveMinutes").value(20))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(description))
+    }
+
+    @Test
     fun `AI가 오류를 돌려주면 502로 응답하고 여행은 FAILED로 남는다`() {
         AiServerStub.respond(MockResponse().setResponseCode(500).setBody("""{"detail":"LLM 오류"}"""))
 
