@@ -187,7 +187,12 @@ class Trip(
         _schedules.clear()
     }
 
-    fun updateWeatherSummary(weatherSummary: String?) {
+    /**
+     * 일정을 다시 만들었을 때(이슈 #43) AI가 새로 준 이름·날씨 요약으로 바꾼다. 이름은 예전 일정에 맞춘 것이라
+     * 사용자가 바꾼 이름이어도 바꾼다 (TR-003으로 다시 고칠 수 있다). 이름이 비어 오면 지금 이름을 둔다.
+     */
+    fun applyRegeneratedInfo(title: String?, weatherSummary: String?) {
+        if (title != null) this.title = title
         this.weatherSummary = weatherSummary
     }
 }

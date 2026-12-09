@@ -100,7 +100,9 @@ class TripConditionsApiTest : IntegrationTestSupport() {
 
     @Test
     fun `지역을 바꾸면 AI로 일정을 다시 만들고 새 일정이 새 원본이 된다`() {
-        val before = detail()
+        // 사용자가 이름과 메모를 바꿔 둔다
+        perform(put("/api/v1/trips/$tripId").jsonBody(mapOf("title" to "우리 부산 여행", "memo" to "KTX 9시")))
+            .andExpect(status().isOk)
         AiServerStub.respondJson(
             AiResponses.schedule(
                 AiDay("SUNNY", listOf(AiStop(mokpoPort, "10:00", "11:30"), AiStop(mokpoMarket, "12:00", "13:00"))),
@@ -116,8 +118,9 @@ class TripConditionsApiTest : IntegrationTestSupport() {
                 .andExpect(jsonPath("$.data.regions.length()").value(1))
                 .andExpect(jsonPath("$.data.dailySchedules[0].places[0].placeId").value(mokpoPort))
                 .andExpect(jsonPath("$.data.dailySchedules[0].places[1].placeId").value(mokpoMarket))
-                // 이름과 메모는 사용자 것이라 그대로 둔다
-                .andExpect(jsonPath("$.data.title").value(before["title"].asText()))
+                // 이름은 예전 지역에 맞춘 것이라 AI가 새로 지은 이름으로 바꾸고, 메모는 그대로 둔다
+                .andExpect(jsonPath("$.data.title").value("목포 하루"))
+                .andExpect(jsonPath("$.data.memo").value("KTX 9시"))
                 .andExpect(jsonPath("$.data.dailySchedules[0].places[0].moveToNext.source").value("ESTIMATE"))
                 .data()
 

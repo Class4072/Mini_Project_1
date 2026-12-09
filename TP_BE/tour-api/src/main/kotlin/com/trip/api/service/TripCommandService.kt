@@ -235,7 +235,8 @@ class TripCommandService(
 
     /**
      * TR-003 조건 2단계 (지역·일자가 바뀐 경우): 조건을 바꾸고 기존 일차를 지운 뒤 AI 응답으로 다시 만든다.
-     * 새 일정이 새 원본이 된다 (decisions/0027). 여행 이름과 메모는 그대로 두고 날씨 요약만 새 일정 것으로 바꾼다.
+     * 새 일정이 새 원본이 된다 (decisions/0027). 여행 이름·날씨 요약은 AI가 새로 준 값으로 바꾸고(이름이 비어 오면 그대로),
+     * 메모는 그대로 둔다. 예전 이름은 예전 지역·일자에 맞춘 것이라 남기면 틀린 이름이 된다.
      * AI가 준 장소를 하나도 못 쓰면 실패하고 트랜잭션이 되돌아가 기존 일정이 그대로 남는다.
      */
     @Transactional
@@ -254,7 +255,10 @@ class TripCommandService(
             command.transport,
         )
         val savedCount = buildSchedules(trip, plan.generating, ai)
-        trip.updateWeatherSummary(ai.weatherSummary?.trim()?.ifBlank { null })
+        trip.applyRegeneratedInfo(
+            title = ai.tripName?.trim()?.take(TITLE_MAX_LENGTH)?.ifBlank { null },
+            weatherSummary = ai.weatherSummary?.trim()?.ifBlank { null },
+        )
         log.info(
             "여행 조건 변경, 일정 다시 만듦 | tripId={}, regions={}, period={}~{}, placesCount={}",
             trip.id,
