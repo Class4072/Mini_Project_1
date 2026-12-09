@@ -1,7 +1,7 @@
 import { TripNotFoundError } from "./tripErrors";
 
 // 백엔드 없이 일정 화면을 볼 때 쓰는 TR-002 가짜 응답 (env.useMock 이 true 일 때 tripApi 가 사용).
-// 응답 모양은 BE TripDetailResponse 와 같고, BE 이슈 반영 전 가정 필드(toTripView.js 상단 참고)도 넣었다.
+// 응답 모양은 BE TripDetailResponse 와 같다 (moveToNext·일자 합계·routeDescription·memo 포함, toTripView.js 상단 참고).
 // 화면 확인용 특수 id: mock-failed(생성 실패), mock-generating(생성 중), mock-empty(3일차 장소 없음), mock-404(없는 일정)
 export const MOCK_DELAY_MS = 500;
 
@@ -29,7 +29,12 @@ function minutesBetween(start, end) {
   return toMin(end) - toMin(start);
 }
 
-const move = (durationMinutes, distanceMeters) => ({ durationMinutes, distanceMeters });
+// source: "KAKAO"(카카오 길찾기) / "ESTIMATE"(직선거리 추정, 화면에 "약 " 표시 — 결정 0021)
+const move = (durationMinutes, distanceMeters, source = "KAKAO") => ({
+  durationMinutes,
+  distanceMeters,
+  source,
+});
 
 export const MOCK_TRIP = {
   tripId: 1,
@@ -138,7 +143,7 @@ export const MOCK_TRIP = {
         place(2, 3002, "오설록 티뮤지엄", "CULTURE", true, 33.3059, 126.2895, "11:50", "13:00", {
           reason: "실내 전시와 카페를 함께 즐길 수 있어요.",
           memo: "메모 · 녹차 아이스크림",
-          moveToNext: move(23, 15800),
+          moveToNext: move(23, 15800, "ESTIMATE"), // 3일차는 KAKAO·ESTIMATE 섞인 일자
         }),
         place(3, 3003, "제주항공우주박물관", "CULTURE", true, 33.3044, 126.3896, "13:30", "15:00", {
           reason: "비 오는 날 아이·어른 모두 즐길 수 있는 실내 전시예요.",

@@ -1,5 +1,5 @@
 // 실제 TR-002 응답 형태 픽스처 (2026-12 개발 서버 tripId 5 응답에서 2일·하루 3곳으로 줄임).
-// BE 이슈 반영 전 가정 필드(moveToNext, memo, totalMoveMinutes, totalDistanceMeters, routeDescription)가 없다.
+// 일정 보강 필드(moveToNext, memo, totalMoveMinutes, totalDistanceMeters, routeDescription)가 BE 에 반영되기 전 응답이라 없다 (값이 없을 때 화면 확인용).
 // 장소 정보는 TourAPI 공개 데이터다.
 export const REAL_TRIP_RESPONSE = {
   success: true,
