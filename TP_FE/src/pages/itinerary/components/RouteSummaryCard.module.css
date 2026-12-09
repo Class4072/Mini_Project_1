@@ -51,6 +51,15 @@
   outline-offset: 2px;
 }
 
+.staleNote {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-sub);
+  color: var(--color-ink-soft);
+  font-size: 13px;
+}
+
 .description {
   display: flex;
   flex-direction: column;
@@ -127,4 +136,28 @@
 
 .collapsedSummary {
   color: var(--color-ink-soft);
+}
+
+/* 텍스트 버튼: 처음 일정으로 되돌리기 */
+.restoreButton {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--color-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.restoreButton:disabled {
+  color: var(--color-ink-soft);
+  cursor: not-allowed;
+}
+
+.restoreButton:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
 }

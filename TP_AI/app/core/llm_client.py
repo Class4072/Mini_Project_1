@@ -188,6 +188,12 @@ class LLMClient:
                     expected_days=expected_days,
                 )
 
+                for daily in parsed_schedule.dailySchedules:
+                    if not (daily.routeDescription and daily.routeDescription.strip()):
+                        daily.routeDescription = self.build_daily_route_description(
+                            daily.weatherCondition, daily.places
+                        )
+
                 app_logger.info(
                     f"✅ [성공] 일정 파싱 및 환각 검증 통과! (총 {len(parsed_schedule.dailySchedules)}일차 일정 구성 완료)"
                 )
@@ -225,6 +231,32 @@ class LLMClient:
             req=req,
             candidate_places=candidate_places,
             structured_routes=structured_routes,
+        )
+
+    @staticmethod
+    def build_daily_route_description(
+        weather_condition: str,
+        day_places: List[AISchedulePlace],
+    ) -> str:
+        """일차별 날씨와 방문 순서를 요약한 1~2문장 한국어 동선 설명 생성"""
+        cond_upper = (weather_condition or "").upper()
+        if "RAIN" in cond_upper or "비" in cond_upper:
+            weather_phrase = "비 예보에 맞춰 실내·인접 동선 위주로"
+        elif "SNOW" in cond_upper or "눈" in cond_upper:
+            weather_phrase = "눈 소식에 맞춰 이동 부담이 적은 코스로"
+        else:
+            weather_phrase = "맑은 날씨를 즐기며 이동 효율이 좋은 순서로"
+
+        if not day_places:
+            return f"{weather_phrase} 하루 일정을 구성했습니다."
+        if len(day_places) == 1:
+            return f"{weather_phrase} {day_places[0].placeName} 중심으로 여유롭게 둘러보는 일정입니다."
+
+        first_name = day_places[0].placeName
+        last_name = day_places[-1].placeName
+        return (
+            f"{weather_phrase} {first_name}부터 시작해 {last_name}까지 자연스럽게 이어지는 동선입니다. "
+            f"인접 장소 위주로 배치해 되돌아가는 구간을 줄였습니다."
         )
 
     def build_fallback_schedule(
@@ -327,6 +359,9 @@ class LLMClient:
                     day=day_idx,
                     date=curr_date.strftime("%Y-%m-%d"),
                     weatherCondition=weather_condition,
+                    routeDescription=self.build_daily_route_description(
+                        weather_condition, day_places
+                    ),
                     totalDayDistanceKm=round(total_day_dist, 2),
                     places=day_places,
                 )
