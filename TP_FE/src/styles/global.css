@@ -19,6 +19,7 @@
   --color-map-water: #dceaf3;
   --color-sunday: #b4442b;
   --color-danger: #b3261e;
+  --color-warning: #b45309; /* 편집 경고(동선이 바뀌었어요) 아이콘·테두리 */
 
   /* 모서리 */
   --radius-sm: 10px;
