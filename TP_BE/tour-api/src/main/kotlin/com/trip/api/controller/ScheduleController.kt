@@ -34,6 +34,11 @@ class ScheduleController(
     suspend fun saveSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
         ApiResponse.success(scheduleService.saveSchedule(request), "일정이 저장되었습니다.")
 
+    /** PLAN-001 편집 미리보기: 저장하지 않고 이동 정보·방문 시각을 다시 계산한다 (이슈 #41) */
+    @PostMapping("/preview")
+    suspend fun previewSchedule(@Valid @RequestBody request: ScheduleSaveRequest): ApiResponse<ScheduleResponse> =
+        ApiResponse.success(scheduleService.previewSchedule(request))
+
     /** PLAN-002 읽기 전용 공유 URL 생성 */
     @PostMapping("/share")
     fun createShare(@Valid @RequestBody request: ShareCreateRequest): ApiResponse<ShareCreateResponse> =

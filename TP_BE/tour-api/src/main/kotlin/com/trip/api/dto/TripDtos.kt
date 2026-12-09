@@ -135,8 +135,8 @@ data class DailyScheduleResponse(
     /** AI 동선 설명 (이슈 #30). 편집으로 방문 순서가 바뀌었거나 AI가 주지 않았으면 null */
     val routeDescription: String?,
     /** 그날 구간 이동 합계 (이슈 #27). 구간이 없거나 하나라도 계산되지 않았으면 null */
-    val totalMoveMinutes: Int?,
-    val totalDistanceMeters: Int?,
+    val totalMoveMinutes: Int? = null,
+    val totalDistanceMeters: Int? = null,
     val places: List<SchedulePlaceResponse>,
 ) {
     companion object {
@@ -181,7 +181,7 @@ data class SchedulePlaceResponse(
     /** 사용자가 쓴 장소 메모 (이슈 #28). 공유 화면에서는 null */
     val memo: String?,
     /** 다음 장소까지 이동 (이슈 #27). 그날 마지막 장소와 아직 계산하지 않은 장소는 null */
-    val moveToNext: MoveToNextResponse?,
+    val moveToNext: MoveToNextResponse? = null,
 ) {
     companion object {
         fun of(schedulePlace: SchedulePlace, isLast: Boolean): SchedulePlaceResponse {
@@ -219,7 +219,12 @@ data class SchedulePlaceResponse(
  * 다음 장소까지 이동 (decisions/0018). 여행의 이동수단 기준이다.
  * source: KAKAO(카카오 길찾기: 자동차는 카카오모빌리티, 대중교통·도보는 카카오맵) / ESTIMATE(쓸 수 없을 때 직선거리 기반 추정)
  */
-data class MoveToNextResponse(val durationMinutes: Int, val distanceMeters: Int, val source: MoveSource) {
+data class MoveToNextResponse(
+    val durationMinutes: Int,
+    val distanceMeters: Int,
+    val source: MoveSource,
+    val backtrack: Boolean = false,
+) {
     companion object {
         fun of(schedulePlace: SchedulePlace): MoveToNextResponse? {
             val minutes = schedulePlace.moveDurationMinutes ?: return null

@@ -78,6 +78,7 @@ flowchart TD
 | **TR-003** 여행 이름·메모 수정 | `PUT` | `/api/v1/trips/{tripId}` | 일정 화면의 제목·메모 편집 |
 | **TR-004** 여행 삭제 | `DELETE` | `/api/v1/trips/{tripId}` | 여행 삭제 |
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
+| **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
 | **공유 조회** (추가) | `GET` | `/api/v1/shares/{token}` | 공유 링크를 연 사람의 화면 |
 | **PLAN-003** 엑셀 다운로드 | `GET` | `/api/v1/schedules/{scheduleId}/export/excel` | [엑셀 다운로드] |
@@ -196,6 +197,20 @@ flowchart TD
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 맞지 않으므로 `null`이 됩니다. 시간·추천 이유·메모만 바꾸면 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
+
+#### PLAN-001 미리보기 `POST /api/v1/schedules/preview` — 일정 편집 미리보기 (저장 안 함)
+
+요청 본문은 **PLAN-001(`ScheduleSaveRequest`)과 동일**합니다(`scheduleId`, `places[]`). DB에 저장하지 않고 바뀐 순서·장소에 대한 구간 이동 정보와 방문 시각을 다시 계산해 `ScheduleResponse` 모양으로 돌려줍니다.
+
+- **이동 정보 (`moveToNext`, `totalMoveMinutes`, `totalDistanceMeters`)**:
+  - 각 장소의 `moveToNext`: `{ durationMinutes, distanceMeters, source, backtrack }` (마지막 장소는 `null`).
+  - `source`: `CAR`는 카카오모빌리티 길찾기(`KAKAO`), 키가 없거나 실패하거나 `PUBLIC_TRANSIT`·`WALK`·20m 이하 구간은 추정(`ESTIMATE`).
+  - 같은 두 장소·이동수단 구간 결과는 서버 인메모리 캐시(10분 TTL)로 재사용해 편집 중 카카오 API 호출을 절약합니다.
+  - `backtrack`: 직전 진행 방향(`A → B`) 대비 `B → C`가 되돌아가는 구간(각 200m 이상, 각도 > ~110°)이면 `true`.
+- **방문 시각 재계산 규칙 (`startTime` / `endTime`)**:
+  1. 첫 장소의 시작 시각은 요청 `places[0].startTime` → 기존 일정 첫 장소 `startTime` → 기본 `10:00` 순으로 유지합니다.
+  2. 각 장소의 체류 시간(`stayTimeMinutes`)은 요청에 `startTime`·`endTime`이 모두 있으면 그 차이를, 없으면 기존 일정에서 해당 장소의 체류 시간을, 신규 추가 장소는 기본 `60분`을 사용합니다.
+  3. 두 번째 장소부터는 `직전 장소 endTime + 직전 장소 moveToNext.durationMinutes`를 시작 시각으로 두고 체류 시간을 더해 `endTime`을 계산합니다 (`23:59` 상한).
 
 #### PLAN-002 `POST /api/v1/schedules/share` — 공유 링크 만들기
 
