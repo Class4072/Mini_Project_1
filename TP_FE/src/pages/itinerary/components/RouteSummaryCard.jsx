@@ -5,7 +5,7 @@ import WeatherIcon from "../../../components/icons/WeatherIcon";
 import styles from "./RouteSummaryCard.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
-// 왼쪽 위 동선 설명 카드. 이동 시간·거리·AI 설명은 BE 가정 필드라 값이 있을 때만 보여준다.
+// 왼쪽 위 동선 설명 카드. 이동 시간·거리·AI 설명은 값이 있을 때만 보여준다 (없으면 null).
 // 순서를 바꾼 일차(day.dirty)는 이 값들이 비어 있고, 대신 "저장 후 다시 계산" 한 줄을 보인다.
 // [처음 일정으로 되돌리기]: 그 일차가 이 화면에서 처음 받은 일정과 순서·구성이 다를 때만(canRestoreInitial).
 // 누르면 처음 일정으로 되돌린 draft 가 된다(저장은 하지 않음).

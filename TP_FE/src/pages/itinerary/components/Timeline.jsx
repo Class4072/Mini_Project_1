@@ -169,7 +169,7 @@ const SortableTimelineItem = memo(function SortableTimelineItem({
 });
 
 // 하단 가로 타임라인. 손잡이를 끌어(또는 키보드로) 같은 일차 안에서 순서를 바꾼다.
-// 카드 사이 이동 정보는 BE 가정 필드(moveToNext)가 있을 때만, 드래그 중에는 모두 숨긴다.
+// 카드 사이 이동 정보는 moveToNext 가 있을 때만, 드래그 중에는 모두 숨긴다.
 // onMove(fromIndex, toIndex): 화면 안 순서만 바뀐다 (저장은 헤더 [저장] / 비교 패널 [이대로 적용]).
 // disabled: 저장 중에는 순서를 바꿀 수 없다.
 export default function Timeline({

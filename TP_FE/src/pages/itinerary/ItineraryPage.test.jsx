@@ -227,7 +227,7 @@ describe("ItineraryPage", () => {
     expect(screen.getAllByLabelText(/^다음 장소까지 이동/)).toHaveLength(3);
   });
 
-  it("BE 가정 필드가 없으면 그 영역만 숨긴다", async () => {
+  it("일정 보강 필드(이동 정보·합계·AI 설명·메모)가 없으면 그 영역만 숨긴다", async () => {
     const raw = clone(MOCK_TRIP);
     raw.dailySchedules.forEach((day) => {
       delete day.routeDescription;
@@ -762,7 +762,7 @@ describe("ItineraryPage", () => {
       expect(lastRoute().stops[0].timeLabel).toBeNull();
     });
 
-    it("실제 응답 형태(가정 필드 없음) 픽스처로 화면 전체를 그린다", async () => {
+    it("실제 응답 형태(일정 보강 필드 없음) 픽스처로 화면 전체를 그린다", async () => {
       await renderReady(REAL_TRIP_RESPONSE.data);
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
         "제주 맞춤 여행 3일 코스",
