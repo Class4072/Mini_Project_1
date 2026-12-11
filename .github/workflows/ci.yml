@@ -124,7 +124,18 @@ jobs:
           # 기본값은 기본 브랜치(main)에서만 캐시를 저장한다 → develop push 에서도 저장하도록
           cache-read-only: ${{ github.ref != 'refs/heads/develop' }}
       # ktlint 와 테스트를 Gradle 한 번에 (Testcontainers 테스트는 러너의 Docker 사용)
+      # 끝에 모듈별 테스트 개수를 찍고, 건너뛴 테스트가 있으면 실패한다 (build.gradle.kts, 이슈 #47)
       - run: ./gradlew ktlintCheck test
+      # 실패하면 테스트 리포트를 내려받아 볼 수 있게 올린다
+      - name: 테스트 리포트 업로드 (실패 시)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: be-test-reports
+          path: |
+            TP_BE/*/build/reports/tests/test
+            TP_BE/*/build/test-results/test
+          retention-days: 7
       # 이미지 빌드: develop push 는 항상(캐시 저장), PR 은 이미지 관련 파일이 바뀐 경우만
       - uses: docker/setup-buildx-action@v3
         if: github.event_name != 'pull_request' || needs.changes.outputs.be_image == 'true'

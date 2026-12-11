@@ -26,7 +26,7 @@ GIT_BACKEND_REPO="https://github.com/<ORGANIZATION_OR_USER>/trp-backend"
 
 Trp 백엔드 서버는 **Kotlin과 Spring Boot**를 기반으로 개발된 멀티모듈 애플리케이션으로, 프론트엔드(React/Kakao Maps)의 여행 요청을 처리하고, 회원/일정/장소 데이터를 관리하며, **기상청 날씨 데이터 매핑 후 AI 마이크로서비스에 일정을 위임·오케스트레이션**하여 최종 응답을 제공합니다.
 
-- **기반 기술**: Kotlin (1.9+), Spring Boot (3.x), Java (17+ LTS), Spring Data JPA, QueryDSL, Kotlin Coroutines
+- **기반 기술**: Kotlin (1.9+), Spring Boot (3.x), Java (21 LTS, [decisions/0025](../TP_DOCS/decisions/0025-JDK-21로-통일.md)), Spring Data JPA, QueryDSL, Kotlin Coroutines
 - **설계 철학 (Thin Backend & Clean Architecture)**:
   - 3-Tier Layered Architecture (`Controller` ➡️ `Service` ➡️ `Repository`)
   - AI 내부 로직(임베딩, 프롬프트, 벡터 검색)은 AI 서비스에 위임하고, 백엔드는 비즈니스 오케스트레이션 및 데이터 영속화에 집중
@@ -575,6 +575,8 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 - 통합 테스트는 Docker로 `pgvector/pgvector:pg16` 컨테이너를 띄우고, 운영과 같이 Flyway는 `tp_owner`, 앱은 `tp_backend`로 접속합니다. 그래서 권한이 모자라면 테스트가 실패합니다.
 - `TEST_DB_URL`이 있으면 컨테이너 대신 그 DB를 씁니다 (`db/roles` 스크립트로 계정을 만들어 둔 DB).
 - **Docker도 `TEST_DB_URL`도 없으면 통합 테스트는 실패가 아니라 '건너뜀'으로 끝납니다.** 테스트 결과에서 건너뛴 개수를 꼭 확인합니다.
+  - 테스트가 끝나면 모듈마다 `테스트 결과 [:tour-api:test]: 전체 N개, 통과 N, 실패 0, 건너뜀 0` 한 줄이 찍힙니다 (이슈 #47).
+  - CI(`CI=true`)에서는 건너뛴 테스트가 하나라도 있으면 빌드가 실패합니다. 테스트가 실패하면 CI 실행 화면의 `be-test-reports` artifact로 리포트를 받을 수 있습니다.
 
 ---
 

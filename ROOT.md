@@ -111,7 +111,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **Frontend** | TypeScript, React, Vite | TypeScript 5.x / React 18+ | Kakao Maps 마커/동선 렌더링 및 반응형 UI 구현 |
 | | Zustand, TanStack Query | 최신 안정 버전 | 여행 일정 상태 관리 및 서버 데이터 비동기 캐싱 |
-| **Backend** | Kotlin, Spring Boot | Java 17+ / Spring Boot 3.x | 멀티모듈 기반 안정적인 REST API 및 비즈니스 로직 |
+| **Backend** | Kotlin, Spring Boot | Java 21 / Spring Boot 3.x | 멀티모듈 기반 안정적인 REST API 및 비즈니스 로직 |
 | | Spring Data JPA | Spring Boot 호환 버전 | RDBMS 엔티티 매핑 및 영속성 관리 |
 | **Batch** | Python | Python 3.x | 비동기 기반 공공데이터(TourAPI·기상청) 대용량 수집 |
 | | asyncio, httpx, SQLAlchemy | 최신 안정 버전 | 논블로킹 HTTP 통신 및 pgvector 대량 적재 |
