@@ -110,6 +110,13 @@ class Fixtures(private val jdbc: JdbcTemplate) {
         )
     }
 
+    /** 일정의 장소 행 ID (방문 순서대로) */
+    fun schedulePlaceIds(scheduleId: Long): List<Long> = jdbc.queryForList(
+        "SELECT id FROM schedule_places WHERE schedule_id = ? ORDER BY visit_order",
+        Long::class.java,
+        scheduleId,
+    )
+
     /** 지금 일정의 동선 설명을 직접 바꾼다 (원본과 다른 설명을 만들어 두는 테스트용) */
     fun setRouteDescription(scheduleId: Long, description: String) {
         jdbc.update("UPDATE schedules SET route_description = ? WHERE id = ?", description, scheduleId)

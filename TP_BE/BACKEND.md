@@ -76,6 +76,7 @@ flowchart TD
 | **TR-001** 일정 생성 (AI) | `POST` | `/api/v1/trips` | 메인 질문 흐름의 [일정 만들기] |
 | **TR-002** 여행·일정 조회 | `GET` | `/api/v1/trips/{tripId}` | 일정 화면 `/itinerary/:id` |
 | **TR-003** 여행 이름·메모 수정 | `PUT` | `/api/v1/trips/{tripId}` | 일정 화면의 제목·메모 편집 |
+| **TR-003 조건** 여행 조건 변경 | `PUT` | `/api/v1/trips/{tripId}/conditions` | 일정 화면 [여행 정보 편집] (지역·일자·동행·인원·이동수단) |
 | **TR-004** 여행 삭제 | `DELETE` | `/api/v1/trips/{tripId}` | 여행 삭제 |
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
 | **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
@@ -169,6 +170,34 @@ flowchart TD
 - PUT이라 보낸 값으로 바꿉니다. `memo`를 빼거나 비우면 메모가 지워지므로, 제목만 바꿀 때도 기존 메모를 같이 보냅니다.
 
 응답 `data`: `TripResponse` (일정 목록 없이 여행 정보만).
+
+#### TR-003 조건 `PUT /api/v1/trips/{tripId}/conditions` — 여행 조건 변경
+
+일정 화면 [여행 정보 편집]에서 지역·일자·동행·인원·이동수단을 바꿉니다 (이슈 #43, [decisions/0027](../TP_DOCS/decisions/0027-여행-조건-변경.md)). 바꾸지 않는 값도 지금 값으로 **통째로** 보냅니다. 검증 규칙은 TR-001과 같습니다.
+
+```json
+{
+  "regionCodes": ["6"],
+  "startDate": "2026-12-20",
+  "endDate": "2026-12-21",
+  "companionType": "FAMILY_WITH_KIDS",
+  "travelerCount": 4,
+  "transport": "WALK"
+}
+```
+
+BE가 지금 조건과 비교해 할 일을 고르고, 응답 `data`는 TR-002 여행 상세에 아래 두 필드를 더한 모양입니다.
+
+| `change` | 언제 | 하는 일 |
+| :--- | :--- | :--- |
+| `REGENERATED` | 지역이나 일자가 바뀜 | TR-001처럼 AI로 일정을 **다시 만듭니다.** 요청이 AI 응답까지 기다리므로(최대 약 2분) FE는 생성 중 화면(F-25)을 씁니다. 일차·장소 ID가 새로 생기고, 새 일정이 새 원본(PLAN-001 원본)이 됩니다. 여행 이름·날씨 요약은 AI가 새로 준 값으로 바뀝니다(사용자가 바꾼 이름도 바뀌며, TR-003으로 다시 고칠 수 있음). 메모는 그대로입니다. |
+| `REWRITTEN` | 동행·인원·이동수단만 바뀜 | 장소·순서·시각·메모는 그대로 두고 **추천 이유와 동선 설명을 AI로 다시 씁니다** (사용자가 고친 이유도 새로 씀). 이동수단이 바뀌면 이동 정보도 다시 계산합니다. 지금 순서가 원본과 같은 일차는 원본 문구도 새 조건 문구로 바꿉니다. |
+| `UNCHANGED` | 바뀐 것이 없음 | 아무것도 하지 않습니다 (AI를 부르지 않음). |
+
+- `descriptionsRefreshed`: 추천 이유·동선 설명을 새 조건으로 다시 썼는지입니다. `REWRITTEN`인데 `false`면 AI가 실패했거나 그 사이 편집된 일차가 있어 일부 문구가 옛 조건 그대로입니다 (조건과 이동 정보는 바뀌었음).
+- 다시 만들다 AI가 실패하면 `502 AI_SERVICE_ERROR` 등 TR-001과 같은 오류이고, **여행과 일정은 바뀌지 않습니다** (조건 변경과 일정 교체는 AI 응답을 받은 뒤 한 번에 합니다).
+- 일정이 만들어진(`COMPLETED`) 여행만 바꿀 수 있습니다. 다시 만들 때는 출발일이 오늘 이후여야 하는 등 TR-001의 기간 규칙을 다시 보고, 문구만 다시 쓸 때는 인원 규칙만 봅니다.
+- 취향·하루 장소 수·시작 시각은 이 API로 바꾸지 않습니다.
 
 #### TR-004 `DELETE /api/v1/trips/{tripId}` — 여행 삭제
 
@@ -528,7 +557,7 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`, `V7__trip_conditions_update.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |

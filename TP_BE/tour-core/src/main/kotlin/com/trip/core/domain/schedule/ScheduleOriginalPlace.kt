@@ -20,7 +20,8 @@ import java.time.LocalTime
 /**
  * 일정 원본(TR-001로 AI가 처음 만든 일정)의 방문 장소 (V6, DATABASE.md 4.15, 이슈 #45).
  * PLAN-001이 일정을 통째로 덮어써도 남아서 [처음 일정으로 되돌리기]의 기준이 된다.
- * 장소·순서·시각·추천 이유는 처음 값 그대로 두고, 이동 정보만 그 순서로 계산될 때 채운다.
+ * 장소·순서·시각은 처음 값 그대로 둔다. 이동 정보는 그 순서로 계산될 때 채우고, 추천 이유는 여행 조건 변경(이슈 #43)으로
+ * 같은 순서의 문구를 다시 쓸 때만 바꾼다.
  */
 @Entity
 @DynamicUpdate
@@ -39,9 +40,13 @@ class ScheduleOriginalPlace(
     override val startTime: LocalTime?,
     @Column(name = "end_time")
     override val endTime: LocalTime?,
-    @Column(name = "reason")
-    override val reason: String?,
+    reason: String?,
 ) : ScheduleStop {
+    /** 추천 이유. 여행 조건 변경으로 같은 순서의 문구를 다시 쓰면 새 조건 문구로 바꾼다 (이슈 #43) */
+    @Column(name = "reason")
+    override var reason: String? = reason
+        protected set
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long = 0L
@@ -64,6 +69,10 @@ class ScheduleOriginalPlace(
         moveDistanceMeters = distanceMeters
         moveDurationMinutes = durationMinutes
         moveSource = source
+    }
+
+    fun updateReason(newReason: String?) {
+        reason = newReason
     }
 
     fun clearMoveToNext() {

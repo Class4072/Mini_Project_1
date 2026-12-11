@@ -28,19 +28,11 @@ import java.time.temporal.ChronoUnit
 @Table(name = "trips")
 class Trip(
     regionCodes: List<String>,
-    @Column(name = "start_date", nullable = false)
-    val startDate: LocalDate,
-    @Column(name = "end_date", nullable = false)
-    val endDate: LocalDate,
-    @Enumerated(EnumType.STRING)
-    @Column(name = "companion_type", nullable = false)
-    val companionType: CompanionType,
-    @JdbcTypeCode(SqlTypes.SMALLINT)
-    @Column(name = "traveler_count", nullable = false)
-    val travelerCount: Int,
-    @Enumerated(EnumType.STRING)
-    @Column(name = "transport", nullable = false)
-    val transport: Transport,
+    startDate: LocalDate,
+    endDate: LocalDate,
+    companionType: CompanionType,
+    travelerCount: Int,
+    transport: Transport,
     themes: List<Theme>,
     @Enumerated(EnumType.STRING)
     @Column(name = "places_per_day", nullable = false)
@@ -60,16 +52,42 @@ class Trip(
         require(regionCodes.isNotEmpty()) { "여행 지역이 없습니다." }
     }
 
+    // ---- 여행 조건. 여행 조건 변경(이슈 #43)으로 바꿀 수 있다 (changeConditions) ----
+
+    @Column(name = "start_date", nullable = false)
+    var startDate: LocalDate = startDate
+        protected set
+
+    @Column(name = "end_date", nullable = false)
+    var endDate: LocalDate = endDate
+        protected set
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "companion_type", nullable = false)
+    var companionType: CompanionType = companionType
+        protected set
+
+    @JdbcTypeCode(SqlTypes.SMALLINT)
+    @Column(name = "traveler_count", nullable = false)
+    var travelerCount: Int = travelerCount
+        protected set
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "transport", nullable = false)
+    var transport: Transport = transport
+        protected set
+
     /** 대표 지역 (요청의 첫 지역) */
     @Column(name = "region_code", nullable = false)
-    val regionCode: String = regionCodes.first()
+    var regionCode: String = regionCodes.first()
+        protected set
 
-    // trip_regions. 여행을 만들 때 같이 넣고 바꾸지 않는다 (tp_backend는 INSERT만 가능)
+    // trip_regions. 여행을 만들 때 넣고, 여행 조건 변경으로 지역이 바뀌면 모두 지우고 새로 넣는다 (V7부터 tp_backend가 DELETE 가능)
     @ElementCollection
     @CollectionTable(name = "trip_regions", joinColumns = [JoinColumn(name = "trip_id")])
     @OrderColumn(name = "sort_order")
     @Column(name = "region_code", nullable = false)
-    private val regionCodeList: MutableList<String> = regionCodes.toMutableList()
+    private var regionCodeList: MutableList<String> = regionCodes.toMutableList()
 
     /** 고른 지역 전부 (첫 번째가 대표 지역) */
     val regionCodes: List<String>
@@ -136,5 +154,45 @@ class Trip(
     /** TR-004: 행은 남기고 deleted_at만 채운다 (trips에는 DELETE 권한이 없다) */
     fun delete(now: Instant) {
         this.deletedAt = now
+    }
+
+    /**
+     * 여행 조건을 바꾼다 (이슈 #43). 지역은 바뀐 경우에만 trip_regions를 다시 쓴다.
+     * 일정을 어떻게 맞출지(다시 만들기, 문구만 다시 쓰기)는 호출하는 쪽이 정한다.
+     */
+    fun changeConditions(
+        regionCodes: List<String>,
+        startDate: LocalDate,
+        endDate: LocalDate,
+        companionType: CompanionType,
+        travelerCount: Int,
+        transport: Transport,
+    ) {
+        require(regionCodes.isNotEmpty()) { "여행 지역이 없습니다." }
+        if (regionCodes != this.regionCodes) {
+            // 목록을 새것으로 바꿔 끼우면 Hibernate가 기존 행을 모두 지우고 새로 넣는다.
+            // 제자리에서 고치면 순서만 바뀐 경우 UNIQUE (trip_id, region_code)와 부딪힌다
+            regionCodeList = regionCodes.toMutableList()
+            regionCode = regionCodes.first()
+        }
+        this.startDate = startDate
+        this.endDate = endDate
+        this.companionType = companionType
+        this.travelerCount = travelerCount
+        this.transport = transport
+    }
+
+    /** 일정을 다시 만들 때 기존 일차를 모두 지운다 (방문 장소·원본도 함께 지워진다) */
+    fun clearSchedules() {
+        _schedules.clear()
+    }
+
+    /**
+     * 일정을 다시 만들었을 때(이슈 #43) AI가 새로 준 이름·날씨 요약으로 바꾼다. 이름은 예전 일정에 맞춘 것이라
+     * 사용자가 바꾼 이름이어도 바꾼다 (TR-003으로 다시 고칠 수 있다). 이름이 비어 오면 지금 이름을 둔다.
+     */
+    fun applyRegeneratedInfo(title: String?, weatherSummary: String?) {
+        if (title != null) this.title = title
+        this.weatherSummary = weatherSummary
     }
 }

@@ -67,6 +67,7 @@ class ScheduleService(
             refreshService.refreshAfterEdit(
                 job.scheduleId,
                 job.schedulePlaceIds,
+                job.conditions,
                 job.preserveReasonSteps,
                 job.aiRequest,
             )

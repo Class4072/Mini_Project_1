@@ -14,7 +14,9 @@ import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.ScheduleRepository
 import com.trip.core.domain.schedule.ScheduleStop
+import com.trip.core.domain.trip.CompanionType
 import com.trip.core.domain.trip.Transport
+import com.trip.core.domain.trip.Trip
 import com.trip.core.domain.trip.TripRepository
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -115,6 +117,7 @@ class ScheduleCommandService(
                 DescriptionRefreshJob(
                     scheduleId = scheduleId,
                     schedulePlaceIds = schedule.places.map { it.id },
+                    conditions = TripConditionsSnapshot.of(schedule.trip),
                     preserveReasonSteps = preserveReasonSteps,
                     aiRequest = buildRewriteRequest(schedule, items, places),
                 )
@@ -254,9 +257,20 @@ data class ReplacedPlaces(val stops: RouteStops, val movesKept: Boolean, val ref
 data class DescriptionRefreshJob(
     val scheduleId: Long,
     val schedulePlaceIds: List<Long>,
+    val conditions: TripConditionsSnapshot,
     val preserveReasonSteps: Set<Int>,
     val aiRequest: AiRewriteReasonsRequest,
 )
+
+/**
+ * AI 문구에 들어가는 여행 조건 (동행·인원·이동수단). 비동기 문구 갱신은 요청할 때의 조건으로 문구를 받으므로,
+ * 그 사이 여행 조건 변경(이슈 #43)이 적용됐으면 늦게 온 결과를 버린다 (코드 리뷰).
+ */
+data class TripConditionsSnapshot(val companionType: CompanionType, val travelerCount: Int, val transport: Transport) {
+    companion object {
+        fun of(trip: Trip) = TripConditionsSnapshot(trip.companionType, trip.travelerCount, trip.transport)
+    }
+}
 
 /** 하루 동선과 계산한 구간들 (구간 수 = 장소 수 - 1) */
 data class ScheduleMoves(val stops: RouteStops, val legs: List<RouteLeg>)

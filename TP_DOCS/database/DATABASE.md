@@ -465,7 +465,7 @@ CREATE TABLE trip_regions (
 ```
 
 - `sort_order = 0`인 행이 대표 지역이고, `trips.region_code`와 같습니다.
-- 여행을 만들 때 같이 넣고 바꾸지 않습니다. 그래서 백엔드에는 SELECT, INSERT만 줍니다.
+- 여행을 만들 때 같이 넣습니다. 여행 조건 변경(TR-003 조건, 이슈 #43)으로 지역이 바뀌면 행을 모두 지우고 새로 넣습니다 (V7부터 백엔드에 DELETE도 줌. 제자리에서 고치지 않아 UPDATE는 주지 않음).
 - V2 전에 만든 여행은 V2가 대표 지역 한 행으로 채웁니다.
 
 ### 4.15 `schedule_original_places` — 일정 원본의 방문 장소 (V6)
@@ -489,10 +489,13 @@ CREATE TABLE schedule_original_places (
 ```
 
 - `schedule_places`(4.10)와 같은 모양이고 `memo`만 없습니다. 메모는 사용자 기록이라 원본에 두지 않습니다.
-- TR-001이 일정을 저장할 때 일차마다 한 번 복사하고(`schedules.original_saved_at`), 장소·순서·시각·추천 이유는 바꾸지 않습니다.
+- TR-001이 일정을 저장할 때 일차마다 한 번 복사하고(`schedules.original_saved_at`), 편집 저장(PLAN-001)으로는 장소·순서·시각·추천 이유를 바꾸지 않습니다. 여행 조건 변경 때만 아래처럼 바뀝니다.
 - `move_*`는 원본과 같은 순서로 이동 정보를 계산할 때(TR-001 직후 등) 채웁니다.
 - 원본 조회는 `GET /api/v1/schedules/{scheduleId}/original`(BACKEND.md PLAN-001 원본)입니다. PLAN-001로 다른 순서에서 원본과 같은 장소·순서로 되돌려 저장하면 동선 설명·이동 정보와 이번에 고치지 않은 추천 이유를 원본 값으로 되살립니다. 순서를 바꾸지 않은 저장은 지금 설명을 그대로 둡니다.
 - V6 전에 만든 일정은 원본이 없습니다. 지금 일정이 이미 편집됐을 수 있어 마이그레이션으로 채우지 않습니다.
+- 여행 조건 변경(이슈 #43)으로 지역·일자를 바꿔 일정을 다시 만들면 새 일정이 새 원본이 됩니다 (예전 원본은 일차와 함께 지워짐).
+- 동행·인원·이동수단만 바꿔 문구를 다시 쓰면, 지금 순서가 원본과 같은 일차는 원본의 추천 이유·동선 설명도 새 조건 문구로 바꿉니다. 순서가 다른 일차의 원본 문구는 그대로입니다.
+- 이동수단이 바뀌면 원본의 이동 정보를 비우고, 원본 순서로 다시 계산될 때 채웁니다. 순서를 바꿔 둔 일차는 원본 순서로 되돌려 저장할 때 채워져서, 그 전까지 원본 조회의 `moveToNext`가 비어 있습니다.
 
 ---
 
@@ -580,9 +583,9 @@ ORDER BY forecast_date;
 | `trips` | - | - | SELECT, INSERT, UPDATE |
 | `schedules` | - | - | SELECT, INSERT, UPDATE, DELETE |
 | `schedule_places` | SELECT | - | SELECT, INSERT, UPDATE, DELETE |
-| `schedule_original_places` | - | - | SELECT, INSERT, UPDATE |
+| `schedule_original_places` | - | - | SELECT, INSERT, UPDATE, DELETE |
 | `trip_shares` | - | - | SELECT, INSERT, DELETE |
-| `trip_regions` | - | - | SELECT, INSERT |
+| `trip_regions` | - | - | SELECT, INSERT, DELETE |
 | `batch_job_log` | SELECT, INSERT, UPDATE | - | - |
 | `api_call_quota` | SELECT, INSERT, UPDATE | - | - |
 
@@ -662,6 +665,10 @@ GRANT SELECT, INSERT ON trip_regions TO tp_backend;
 -- V6 (원본은 TR-001에서 넣고 이동 정보만 고친다. 일정을 지우면 JPA가 원본 행에도 DELETE를 보내므로, 일정을 지우는 기능을 넣을 때 DELETE도 준다)
 GRANT SELECT, INSERT, UPDATE ON schedule_original_places TO tp_backend;
 GRANT USAGE, SELECT ON SEQUENCE schedule_original_places_id_seq TO tp_backend;
+
+-- V7 (여행 조건 변경: 지역을 바꾸면 여행 지역 행을 다시 쓰고, 일정을 다시 만들면 원본 행도 지운다)
+GRANT DELETE ON trip_regions TO tp_backend;
+GRANT DELETE ON schedule_original_places TO tp_backend;
 ```
 
 - `BIGSERIAL` 컬럼에 INSERT하려면 테이블 권한과 별도로 **시퀀스 권한**(`USAGE`)이 필요합니다.
