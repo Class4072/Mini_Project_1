@@ -14,7 +14,7 @@
 | Job | PR 에서 하는 일 |
 | :--- | :--- |
 | FE | `npm ci` → `lint` → `test` → `build` (+ 이미지 빌드: Dockerfile·nginx·package*.json 변경 시) |
-| BE | `./gradlew ktlintCheck test` (Testcontainers 가 러너의 Docker 사용) (+ 이미지: Dockerfile·*.gradle.kts·gradle/ 변경 시) |
+| BE | `./gradlew ktlintCheck test` (Testcontainers 가 러너의 Docker 사용). 끝에 모듈별 테스트 개수를 찍고 건너뛴 테스트가 있으면 실패, 실패하면 `be-test-reports` artifact 업로드 (이슈 #47) (+ 이미지: Dockerfile·*.gradle.kts·gradle/ 변경 시) |
 | AI | `compileall` 문법 검사 (+ 이미지: Dockerfile·requirements.txt 변경 시) |
 | BATCH | `compileall` 문법 검사 (+ 이미지: Dockerfile·requirements*.txt 변경 시) |
 
