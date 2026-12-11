@@ -26,7 +26,7 @@ GIT_BACKEND_REPO="https://github.com/<ORGANIZATION_OR_USER>/trp-backend"
 
 Trp 백엔드 서버는 **Kotlin과 Spring Boot**를 기반으로 개발된 멀티모듈 애플리케이션으로, 프론트엔드(React/Kakao Maps)의 여행 요청을 처리하고, 회원/일정/장소 데이터를 관리하며, **기상청 날씨 데이터 매핑 후 AI 마이크로서비스에 일정을 위임·오케스트레이션**하여 최종 응답을 제공합니다.
 
-- **기반 기술**: Kotlin (1.9+), Spring Boot (3.x), Java (17+ LTS), Spring Data JPA, QueryDSL, Kotlin Coroutines
+- **기반 기술**: Kotlin (1.9+), Spring Boot (3.x), Java (21 LTS, [decisions/0025](../TP_DOCS/decisions/0025-JDK-21로-통일.md)), Spring Data JPA, QueryDSL, Kotlin Coroutines
 - **설계 철학 (Thin Backend & Clean Architecture)**:
   - 3-Tier Layered Architecture (`Controller` ➡️ `Service` ➡️ `Repository`)
   - AI 내부 로직(임베딩, 프롬프트, 벡터 검색)은 AI 서비스에 위임하고, 백엔드는 비즈니스 오케스트레이션 및 데이터 영속화에 집중
