@@ -106,7 +106,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.change").value("UNCHANGED"))
             .andExpect(jsonPath("$.data.descriptionsRefreshed").value(true))
             .andExpect(jsonPath("$.data.dailySchedules[0].scheduleId").value(day1ScheduleId))
-        assertThat(AiServerStub.pendingRequestCount()).isZero()
+        assertThat(AiServerStub.requestCount).isZero()
     }
 
     @Test
@@ -347,7 +347,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
         change(conditions(regionCodes = listOf("NOWHERE")))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("REGION_NOT_FOUND"))
-        assertThat(AiServerStub.pendingRequestCount()).isZero()
+        assertThat(AiServerStub.requestCount).isZero()
     }
 
     @Test
