@@ -31,21 +31,21 @@ class SchedulePlace(
     val schedule: Schedule,
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "place_id", nullable = false)
-    val place: TourPlace,
+    override val place: TourPlace,
     @JdbcTypeCode(SqlTypes.SMALLINT)
     @Column(name = "visit_order", nullable = false)
-    val visitOrder: Int,
+    override val visitOrder: Int,
     @Column(name = "start_time")
-    val startTime: LocalTime?,
+    override val startTime: LocalTime?,
     @Column(name = "end_time")
-    val endTime: LocalTime?,
+    override val endTime: LocalTime?,
     reason: String?,
     /** 사용자가 쓴 장소 메모 (V3). AI는 채우지 않는다. */
     @Column(name = "memo")
     val memo: String? = null,
-) {
+) : ScheduleStop {
     @Column(name = "reason")
-    var reason: String? = reason
+    override var reason: String? = reason
         protected set
 
     @Id
@@ -55,16 +55,16 @@ class SchedulePlace(
 
     // 다음 장소까지 이동 (V5). 그날 마지막 장소와 아직 계산하지 않은 장소는 비어 있다.
     @Column(name = "move_distance_meters")
-    var moveDistanceMeters: Int? = null
+    override var moveDistanceMeters: Int? = null
         protected set
 
     @Column(name = "move_duration_minutes")
-    var moveDurationMinutes: Int? = null
+    override var moveDurationMinutes: Int? = null
         protected set
 
     @Enumerated(EnumType.STRING)
     @Column(name = "move_source")
-    var moveSource: MoveSource? = null
+    override var moveSource: MoveSource? = null
         protected set
 
     fun updateReason(newReason: String?) {
