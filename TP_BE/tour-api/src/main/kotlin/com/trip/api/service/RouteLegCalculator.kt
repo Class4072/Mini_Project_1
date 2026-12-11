@@ -16,9 +16,12 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlin.time.toKotlinDuration
@@ -41,6 +44,14 @@ class RouteLegCalculator(
 ) {
     // 여행 하나에 구간이 수십 개라도 카카오에 한꺼번에 보내지 않는다 (서버 전체에서 동시에 이 개수까지)
     private val kakaoPermits = Semaphore(MAX_CONCURRENT_KAKAO_CALLS)
+
+    // 같은 구간(좌표·이동수단)의 카카오 결과를 잠깐 기억한다 (이슈 #61). 편집 미리보기는 순서를 바꿀 때마다 부르고,
+    // 미리보기한 순서를 저장하면 같은 구간을 다시 묻기 때문이다 (무료 쿼터 절약, 응답 시간 단축).
+    private val kakaoCache = ConcurrentHashMap<LegKey, CachedRoute>()
+
+    private data class LegKey(val from: Coordinate, val to: Coordinate, val transport: Transport)
+
+    private class CachedRoute(val route: RouteSummary, val expiresAt: TimeMark)
 
     /**
      * 방문 순서대로 놓인 좌표 n개 → 구간 n-1개 (i번째 구간 = i번째 장소에서 다음 장소까지).
@@ -69,16 +80,30 @@ class RouteLegCalculator(
         transport: Transport,
         deadline: TimeMark,
     ): RouteSummary? {
+        val key = LegKey(from, to, transport)
+        kakaoCache[key]?.takeIf { it.expiresAt.hasNotPassedNow() }?.let { return it.route }
         val remaining = -deadline.elapsedNow()
         if (!remaining.isPositive()) return null
-        return try {
-            withTimeoutOrNull(remaining) { kakaoPermits.withPermit { callKakao(from, to, transport) } }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            log.warn("카카오 길찾기 처리 중 오류, 이 구간은 추정값으로 | error={}", e.toString())
-            null
+        val route =
+            try {
+                withTimeoutOrNull(remaining) { kakaoPermits.withPermit { callKakao(from, to, transport) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("카카오 길찾기 처리 중 오류, 이 구간은 추정값으로 | error={}", e.toString())
+                null
+            }
+        if (route != null) remember(key, route)
+        return route
+    }
+
+    // 카카오 결과만 기억한다. 실패·추정은 기억하지 않아 다음 호출에서 다시 카카오를 물어본다.
+    private fun remember(key: LegKey, route: RouteSummary) {
+        if (kakaoCache.size >= MAX_CACHED_LEGS) {
+            kakaoCache.entries.removeIf { it.value.expiresAt.hasPassedNow() }
+            if (kakaoCache.size >= MAX_CACHED_LEGS) kakaoCache.clear()
         }
+        kakaoCache[key] = CachedRoute(route, TimeSource.Monotonic.markNow() + CACHE_TTL)
     }
 
     private suspend fun callKakao(from: Coordinate, to: Coordinate, transport: Transport): RouteSummary? =
@@ -101,6 +126,8 @@ class RouteLegCalculator(
     companion object {
         private const val MAX_CONCURRENT_KAKAO_CALLS = 4
         private const val MIN_ROUTE_METERS = 20.0
+        private const val MAX_CACHED_LEGS = 1_000
+        private val CACHE_TTL = 10.minutes
         private val log = LoggerFactory.getLogger(RouteLegCalculator::class.java)
     }
 }
@@ -146,4 +173,31 @@ object MoveEstimator {
     private const val WALK_METERS_PER_SECOND = 4_000.0 / 3_600 // 걷기 4km/h
     private const val TRANSIT_WALK_LIMIT_METERS = 1_000.0
     private const val TRANSIT_WAIT_SECONDS = 10 * 60 // 정류장까지 걷기·기다리기·갈아타기
+}
+
+/** 동선 모양 판별 (편집 미리보기, 이슈 #41·#61) */
+object RouteShape {
+    /**
+     * A → B → C 순서에서 B → C가 직전 진행 방향(A → B)과 반대쪽으로 꺾여 되돌아가는 구간인가.
+     * 두 구간이 모두 200m 이상이고, 진행 방향이 약 110° 넘게 꺾이면(cosθ < -0.35) 되돌아감으로 본다.
+     */
+    fun isBacktrack(prev: Coordinate, curr: Coordinate, next: Coordinate): Boolean {
+        if (Geo.distanceMeters(prev, curr) < BACKTRACK_MIN_METERS ||
+            Geo.distanceMeters(curr, next) < BACKTRACK_MIN_METERS
+        ) {
+            return false
+        }
+        val abLat = curr.lat - prev.lat
+        val abLng = curr.lng - prev.lng
+        val bcLat = next.lat - curr.lat
+        val bcLng = next.lng - curr.lng
+        val magAB = sqrt(abLat * abLat + abLng * abLng)
+        val magBC = sqrt(bcLat * bcLat + bcLng * bcLng)
+        if (magAB == 0.0 || magBC == 0.0) return false
+        val cosTheta = (abLat * bcLat + abLng * bcLng) / (magAB * magBC)
+        return cosTheta < BACKTRACK_COS_THRESHOLD
+    }
+
+    private const val BACKTRACK_MIN_METERS = 200.0
+    private const val BACKTRACK_COS_THRESHOLD = -0.35
 }

@@ -206,8 +206,8 @@ flowchart TD
 
 - **이동 정보 (`moveToNext`, `totalMoveMinutes`, `totalDistanceMeters`)**:
   - 각 장소의 `moveToNext`: `{ durationMinutes, distanceMeters, source, backtrack }` (마지막 장소는 `null`).
-  - `source`: `CAR`는 카카오모빌리티 길찾기(`KAKAO`), 키가 없거나 실패하거나 `PUBLIC_TRANSIT`·`WALK`·20m 이하 구간은 추정(`ESTIMATE`).
-  - 같은 두 장소·이동수단 구간 결과는 서버 인메모리 캐시(10분 TTL)로 재사용해 편집 중 카카오 API 호출을 절약합니다.
+  - 계산은 **저장(PLAN-001)과 같습니다** ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md), 이슈 #61). 자동차는 카카오모빌리티, 대중교통·도보는 카카오맵 경로(`KAKAO`)이고, 키가 없거나 실패·시간 초과·20m 미만 구간은 추정(`ESTIMATE`)입니다. 분은 초를 올림합니다. 그래서 미리보기한 순서를 저장하면 같은 값이 저장됩니다.
+  - 같은 구간(두 지점 좌표·이동수단)의 카카오 결과는 서버 메모리에 10분 동안 기억합니다(최대 1,000건, 추정·실패는 기억하지 않음). 편집 중 같은 구간을 다시 묻지 않고, 미리보기한 순서를 저장할 때도 카카오를 다시 부르지 않습니다.
   - `backtrack`: 직전 진행 방향(`A → B`) 대비 `B → C`가 되돌아가는 구간(각 200m 이상, 각도 > ~110°)이면 `true`.
 - **방문 시각 재계산 규칙 (`startTime` / `endTime`)**:
   1. 첫 장소의 시작 시각은 요청 `places[0].startTime` → 기존 일정 첫 장소 `startTime` → 기본 `10:00` 순으로 유지합니다.

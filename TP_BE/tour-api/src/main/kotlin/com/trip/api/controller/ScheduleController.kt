@@ -19,7 +19,6 @@ import jakarta.validation.constraints.Min
 import org.springframework.http.ContentDisposition
 import org.springframework.http.HttpHeaders
 import org.springframework.http.ResponseEntity
-import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -29,8 +28,11 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.nio.charset.StandardCharsets
 
-/** 일정 및 내보내기 API (BACKEND.md 3.2) */
-@Validated
+/**
+ * 일정 및 내보내기 API (BACKEND.md 3.2).
+ * 파라미터 검증(@Min 등)은 Spring MVC 내장 검증으로 400을 낸다. 클래스에 @Validated를 붙이면 내장 검증이 꺼지고
+ * AOP 검증(ConstraintViolationException → 500)으로 바뀌므로 붙이지 않는다 (이슈 #61).
+ */
 @RestController
 @RequestMapping("/api/v1/schedules")
 class ScheduleController(
