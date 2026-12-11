@@ -51,6 +51,20 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
         post("/api/v1/schedules").jsonBody(mapOf("scheduleId" to day1ScheduleId, "places" to places.toList())),
     ).andExpect(status().isOk)
 
+    private fun currentReasons(): List<String?> = perform(get("/api/v1/trips/$tripId"))
+        .andExpect(status().isOk)
+        .data()["dailySchedules"][0]["places"]
+        .map { it["reason"].asText(null) }
+
+    /** 비동기 반영을 기다린다 (최대 3초) */
+    private fun waitUntil(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 3_000
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "3초 안에 비동기 결과가 반영되지 않았습니다." }
+            Thread.sleep(50)
+        }
+    }
+
     @Test
     fun `원본은 편집해도 AI가 처음 만든 순서·시각·추천 이유·동선 설명·이동 정보 그대로다`() {
         // 순서를 바꾸고 카페를 더하고, 아쿠아리움에 메모를 단다
@@ -105,9 +119,52 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.totalMoveMinutes").value(7))
 
         Thread.sleep(500) // 비동기 재생성을 불렀다면 그 사이 요청이 들어온다
-        assertThat(AiServerStub.pendingRequestCount()).isZero()
+        assertThat(AiServerStub.requestCount).isZero()
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
+    }
+
+    @Test
+    fun `순서를 바꿔 AI가 이유를 다시 쓴 뒤 원본 순서로 되돌려 저장하면 고치지 않은 이유도 원본 이유로 돌아온다`() {
+        // 1) 순서를 바꿔 저장 → 비동기 AI가 중간 순서 기준으로 이유를 다시 쓴다
+        AiServerStub.respondJson(
+            """
+            {
+              "dailySchedules": [
+                {
+                  "day": 1,
+                  "routeDescription": "중간 순서 동선 설명",
+                  "places": [
+                    {"step": 1, "placeId": $restaurant, "reason": "중간 순서 대구탕 이유"},
+                    {"step": 2, "placeId": $aquarium, "reason": "중간 순서 아쿠아리움 이유"}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        save(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium))
+        waitUntil { currentReasons() == listOf("중간 순서 대구탕 이유", "중간 순서 아쿠아리움 이유") }
+        AiServerStub.reset()
+
+        // 2) FE처럼 지금 이유를 그대로 보내며 원본 순서로 되돌려 저장
+        save(
+            mapOf("placeId" to aquarium, "reason" to "중간 순서 아쿠아리움 이유"),
+            mapOf("placeId" to restaurant, "reason" to "중간 순서 대구탕 이유"),
+        ).andExpect(jsonPath("$.data.routeDescription").value(startsWith("비가 와서")))
+            .andExpect(jsonPath("$.data.places[0].reason").value("비 오는 날 실내 전시"))
+            .andExpect(jsonPath("$.data.places[1].reason").value("아쿠아리움 근처 점심"))
+    }
+
+    @Test
+    fun `원본 순서로 되돌리면서 이번에 직접 고친 이유는 그대로 둔다`() {
+        save(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium))
+
+        save(
+            mapOf("placeId" to aquarium, "reason" to "내가 고친 아쿠아리움 이유"),
+            mapOf("placeId" to restaurant),
+        ).andExpect(jsonPath("$.data.places[0].reason").value("내가 고친 아쿠아리움 이유"))
+            .andExpect(jsonPath("$.data.places[1].reason").value("아쿠아리움 근처 점심"))
     }
 
     @Test

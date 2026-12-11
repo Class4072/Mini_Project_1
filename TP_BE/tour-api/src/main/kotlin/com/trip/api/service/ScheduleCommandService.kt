@@ -93,11 +93,16 @@ class ScheduleCommandService(
             if (userEditedReason || keptSameSpot) {
                 preserveReasonSteps.add(index + 1)
             }
+            // 원본 순서로 되돌린 저장이면 이번에 고치지 않은 이유(지금 값 그대로이거나 비어 있음)도 원본 이유로 되살린다.
+            // FE는 지금 이유를 그대로 보내므로, 안 그러면 동선 설명만 원본이고 이유는 중간 순서로 AI가 다시 쓴 문구로 남는다.
+            // (앞선 저장에서 사용자가 고친 이유와 AI가 다시 쓴 이유는 구분할 수 없어 둘 다 원본 이유로 돌아간다)
+            val reason =
+                if (restoresOriginal && !userEditedReason) schedule.originalPlaces[index].reason else trimmedReason
             schedule.addPlace(
                 places.getValue(pid),
                 item.startTime,
                 item.endTime,
-                trimmedReason,
+                reason,
                 item.memo?.trim()?.ifBlank { null },
             )
         }
