@@ -71,6 +71,9 @@ subprojects {
             exceptionFormat = TestExceptionFormat.SHORT
         }
         val failOnSkipped = System.getenv("CI") == "true"
+        // CI 값이 바뀌면 다시 돌게 한다. 입력이 아니면 CI 없이 한 번 돌린 뒤 CI=true로 돌릴 때
+        // UP-TO-DATE로 건너뜀 검사 없이 통과한다
+        inputs.property("failOnSkipped", failOnSkipped)
         val skipped = AtomicLong()
         afterSuite(
             KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
