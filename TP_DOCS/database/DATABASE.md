@@ -381,7 +381,7 @@ CREATE TABLE schedules (
 
 날씨는 **일정을 생성한 시점의 값을 복사해 둡니다.** 예보는 계속 바뀌므로, AI가 어떤 날씨를 보고 일정을 짰는지 남기기 위해서입니다.
 
-`route_description`(V4)은 AI가 쓴 그날 동선 설명(1~2문장)입니다. 일정 편집(PLAN-001)으로 방문 장소나 순서가 바뀌면 설명이 맞지 않으므로 백엔드가 `NULL`로 비웁니다. 원본과 같은 장소·순서로 저장하면 원본 값(`original_route_description`)으로 되살립니다.
+`route_description`(V4)은 AI가 쓴 그날 동선 설명(1~2문장)입니다. 일정 편집(PLAN-001)으로 방문 장소나 순서가 바뀌면 설명이 맞지 않으므로 백엔드가 `NULL`로 비웁니다. 다른 순서에서 원본과 같은 장소·순서로 되돌려 저장하면 원본 값(`original_route_description`)으로 되살립니다.
 
 `original_*`(V6)는 일정 원본(4.15)의 일자 정보입니다. `original_saved_at`이 `NULL`이면 원본이 없는 일정(V6 전에 만든 일정)입니다.
 
