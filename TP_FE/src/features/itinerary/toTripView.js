@@ -7,6 +7,7 @@ import {
   formatTime,
 } from "./format";
 import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS, WEATHER_LABELS } from "./itineraryLabels";
+import { hasAnyForecast, toDayWeather } from "./dayWeather";
 
 /*
  * TR-002 응답(TripDetailResponse) → 일정 화면용 객체.
@@ -23,6 +24,10 @@ import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS, WEATHER_LABELS } from "
  *       → 동선 설명 카드의 이동 시간·거리. 그날 ESTIMATE 구간이 하나라도 있으면 "약 "
  *   - dailySchedules[].routeDescription → 동선 설명 카드의 AI 동선 설명 문단
  *   - dailySchedules[].places[].memo → 타임라인 카드 메모
+ *
+ * ── 날씨 (dayWeather.js) ─────────────────────────────────────────
+ *   - dailySchedules[].weather: toDayWeather 결과 (예보 / 예보 전 / null). 타임라인 일차 머리 칩
+ *   - weatherSummary: 예보가 붙은 일차가 하나도 없으면 null (AI 가 예보 없이도 "예보 반영" 문구를 쓴다)
  * ──────────────────────────────────────────────────────────────────
  */
 
@@ -129,6 +134,7 @@ export function toDayView(raw) {
     temperature: finiteOrNull(raw.temperature),
     precipitationProbability: finiteOrNull(raw.precipitationProbability),
     weatherLabel: toWeatherLabel(raw.weatherCondition, raw.temperature),
+    weather: toDayWeather(raw),
     places,
     totalMoveMinutes,
     totalDistanceMeters,
@@ -155,9 +161,8 @@ function toDateRangeLabel(startDate, endDate) {
 }
 
 export function toTripView(raw) {
-  const days = [...(raw.dailySchedules ?? [])]
-    .sort((a, b) => a.dayNumber - b.dayNumber)
-    .map(toDayView);
+  const rawDays = raw.dailySchedules ?? [];
+  const days = [...rawDays].sort((a, b) => a.dayNumber - b.dayNumber).map(toDayView);
   return {
     tripId: raw.tripId,
     status: raw.status,
@@ -172,6 +177,7 @@ export function toTripView(raw) {
     travelerLabel: Number.isFinite(raw.travelerCount) ? `${raw.travelerCount}명` : null,
     transport: raw.transport,
     transportLabel: TRANSPORT_LABELS[raw.transport] ?? null,
+    weatherSummary: hasAnyForecast(rawDays) ? textOrNull(raw.weatherSummary) : null,
     days,
   };
 }

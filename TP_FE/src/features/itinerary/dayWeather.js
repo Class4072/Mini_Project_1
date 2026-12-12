@@ -1,0 +1,85 @@
+import { WEATHER_LABELS } from "./itineraryLabels";
+
+/*
+ * 일차 날씨(DailyScheduleResponse 의 weatherCondition·temperature·precipitationProbability) → 화면용 날씨.
+ *
+ * 예보/예상 구분 (BE 에 구분 필드가 없어서 값으로 판별한다):
+ *   - BE 는 기상청 단기예보(weather_forecast)가 있는 날만 기온·강수확률을 채우고,
+ *     없는 날은 AI 가 가정한 weatherCondition 만 넣는다 (TripCommandService).
+ *   - 그래서 기온 또는 강수확률이 있으면 "예보", 둘 다 없으면 "예보 전"(예보 범위 밖)으로 본다.
+ * temperature 는 그날 최고기온이다 (기상청 TMX, 없으면 09~21시 TMP 중 최댓값, BATCH.md 5장).
+ * 상태가 없거나 4종(SUNNY·CLOUDY·RAIN·SNOW) 밖이면 null (화면은 그리지 않는다).
+ */
+
+// 강수확률은 이 값(%) 이상일 때만 보인다 (기상청 값은 10% 단위)
+export const PRECIPITATION_SHOW_MIN = 30;
+export const FORECAST_PENDING_LABEL = "예보 전";
+export const FORECAST_PENDING_DESCRIPTION = "예보 범위 밖이라 날씨 정보가 아직 없어요";
+export const WEATHER_ALERT_LABELS = { RAIN: "비 예보", SNOW: "눈 예보" };
+
+function finiteOrNull(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+// 기온·강수확률 중 하나라도 있으면 기상청 예보가 붙은 날이다
+export function isForecastDay(raw) {
+  return (
+    finiteOrNull(raw?.temperature) !== null || finiteOrNull(raw?.precipitationProbability) !== null
+  );
+}
+
+// "최고 19°". 반올림해서 -0 이 되면 0 으로 ("최고 -0°" 방지)
+export function formatMaxTemperature(value) {
+  const temp = finiteOrNull(value);
+  if (temp === null) return null;
+  const rounded = Math.round(temp) || 0;
+  return `최고 ${rounded}°`;
+}
+
+export function formatPrecipitation(value) {
+  const prob = finiteOrNull(value);
+  if (prob === null || prob < PRECIPITATION_SHOW_MIN) return null;
+  return `강수 ${Math.round(prob)}%`;
+}
+
+export function toDayWeather(raw) {
+  const condition = raw?.weatherCondition;
+  const conditionLabel = Object.hasOwn(WEATHER_LABELS, condition ?? "")
+    ? WEATHER_LABELS[condition]
+    : null;
+  if (!conditionLabel) return null;
+
+  if (!isForecastDay(raw)) {
+    return {
+      condition,
+      isForecast: false,
+      conditionLabel: null,
+      temperatureLabel: null,
+      precipitationLabel: null,
+      alertLabel: null,
+      label: FORECAST_PENDING_LABEL,
+      description: FORECAST_PENDING_DESCRIPTION,
+    };
+  }
+
+  const temperatureLabel = formatMaxTemperature(raw.temperature);
+  const precipitationLabel = formatPrecipitation(raw.precipitationProbability);
+  const alertLabel = WEATHER_ALERT_LABELS[condition] ?? null;
+  return {
+    condition,
+    isForecast: true,
+    conditionLabel,
+    temperatureLabel,
+    precipitationLabel,
+    alertLabel,
+    label: [conditionLabel, temperatureLabel].filter(Boolean).join(" "),
+    description: [`날씨 ${conditionLabel}`, temperatureLabel, precipitationLabel, alertLabel]
+      .filter(Boolean)
+      .join(", "),
+  };
+}
+
+// 예보가 붙은 일차가 하나라도 있는지 (raw 일차 배열)
+export function hasAnyForecast(rawDays) {
+  return (rawDays ?? []).some(isForecastDay);
+}

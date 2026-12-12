@@ -19,6 +19,7 @@ import CarIcon from "../../../components/icons/CarIcon";
 import GripIcon from "../../../components/icons/GripIcon";
 import WalkIcon from "../../../components/icons/WalkIcon";
 import { TIME_PENDING_LABEL } from "../../../features/itinerary/itineraryDraft";
+import DayWeather from "./DayWeather";
 import styles from "./Timeline.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
@@ -181,6 +182,8 @@ const SortableTimelineItem = memo(function SortableTimelineItem({
 // 카드 사이 이동 정보는 moveToNext 가 있을 때만, 드래그 중에는 모두 숨긴다. 되돌아가는 구간은 "되돌아감" 표시.
 // onMove(fromIndex, toIndex): 화면 안 순서만 바뀐다 (저장은 헤더 [저장] / 비교 패널 [이대로 적용]).
 // disabled: 저장 중에는 순서를 바꿀 수 없다.
+// 제목 옆에 그 일차 날씨(day.weather, DayWeather), 제목 줄 오른쪽에 여행 날씨 요약(weatherSummary, 선택)을
+// 한 줄 말줄임으로 보인다 (전체 문장은 title).
 export default function Timeline({
   day,
   transport,
@@ -188,6 +191,7 @@ export default function Timeline({
   onSelect,
   onMove,
   disabled = false,
+  weatherSummary = null,
 }) {
   const [activeUid, setActiveUid] = useState(null);
   const sensors = useSensors(
@@ -226,10 +230,16 @@ export default function Timeline({
     >
       <div className={styles.titleRow}>
         <h2 className={styles.title}>{day.dayNumber}일차 타임라인</h2>
+        <DayWeather weather={day.weather} />
         {day.dirty ? (
           <span className={styles.dirtyBadge}>순서 변경됨 · 저장 전</span>
         ) : (
           sortable && <span className={styles.hint}>카드를 끌어서 순서를 바꿀 수 있어요</span>
+        )}
+        {weatherSummary && (
+          <p className={styles.weatherSummary} title={weatherSummary}>
+            {weatherSummary}
+          </p>
         )}
       </div>
       {places.length === 0 ? (
