@@ -8,9 +8,11 @@
   background-color: var(--color-map-water);
 }
 
+/* bottom: 타임라인(248px) + 간격 16px. 왼쪽 열이 길어져도 타임라인 아래로 들어가지 않게 높이를 정한다 */
 .leftPanels {
   position: absolute;
   top: 96px;
+  bottom: 264px;
   left: 16px;
   z-index: 10;
   display: flex;
@@ -23,11 +25,22 @@
   pointer-events: auto;
 }
 
-/* 동선 카드 + (순서를 바꿨을 때) 비교 패널 */
+/* 동선 카드 + (열었을 때) 최적화 패널 + (순서를 바꿨을 때) 비교 패널.
+   최소 높이(720px)에서 셋이 다 열리면 넘칠 수 있어 이 열만 세로로 스크롤한다.
+   그림자가 잘리지 않도록 안쪽 여백을 주고 같은 만큼 바깥 여백을 당긴다 */
 .routeColumn {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  max-height: calc(100% + 16px);
+  margin: -4px -12px -12px;
+  padding: 4px 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.routeColumn > * {
+  flex-shrink: 0;
 }
 
 .mapFallback {

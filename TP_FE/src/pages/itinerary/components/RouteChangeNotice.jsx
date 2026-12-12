@@ -1,4 +1,5 @@
 import AlertIcon from "../../../components/icons/AlertIcon";
+import SparkleIcon from "../../../components/icons/SparkleIcon";
 import { countBacktracks, previewSummary } from "../../../features/itinerary/previewSummary";
 import { PREVIEW_FAILED_MESSAGE } from "../../../features/itinerary/scheduleApi";
 import { PREVIEW_STATUS } from "../../../features/itinerary/useSchedulePreview";
@@ -9,6 +10,7 @@ export const PREVIEW_LOADING_TEXT = "이동 시간을 다시 계산하고 있어
 export const RESTORED_TEXT = "처음 일정으로 돌아왔어요. 저장하면 확정돼요";
 export const RECALC_ON_SAVE_TEXT = "저장하면 이동 시간과 거리를 다시 계산해요";
 export const REWRITE_ON_SAVE_TEXT = "저장하면 AI 동선 설명을 다시 만들어요";
+export const SUGGESTION_NOTE_TEXT = "직선거리 기준 추정";
 
 // 비교 한 줄. 화살표 앞뒤에서만 줄이 바뀌도록 양쪽을 nowrap 조각으로 묶는다.
 function ComparePart({ part }) {
@@ -37,6 +39,9 @@ function ComparePart({ part }) {
 //   미리보기 계산 중에도 누를 수 있다 (저장은 미리보기와 무관)
 // - saving: 저장 중에는 되돌리기·적용 버튼 비활성
 // - restoresInitial: 처음 일정과 똑같이 되돌린 경우 (이동 정보가 정확해서 다시 계산·비교하지 않음)
+// - suggestion: 동선 최적화(#42) 제안 문구. 맨 위 한 줄 + "직선거리 기준 추정" 보조 문구
+//   (AI 직선거리 기준이라 아래 미리보기 수치와 다를 수 있음). null 이면 줄을 숨긴다
+// - onUndoOptimize: 있으면 [최적화 전으로] (최적화 결과가 보이는 동안만 페이지가 넘긴다)
 export default function RouteChangeNotice({
   onRevert,
   onApply,
@@ -46,6 +51,8 @@ export default function RouteChangeNotice({
   before = null,
   after = null,
   onRetry,
+  suggestion = null,
+  onUndoOptimize,
 }) {
   let lines;
   let compare = [];
@@ -76,6 +83,14 @@ export default function RouteChangeNotice({
           동선이 바뀌었어요
         </h2>
       </div>
+      {suggestion && (
+        <div className={styles.suggestion}>
+          <SparkleIcon className={styles.suggestionIcon} size={14} />
+          <p className={styles.suggestionText}>
+            {suggestion} <span className={styles.suggestionNote}>{SUGGESTION_NOTE_TEXT}</span>
+          </p>
+        </div>
+      )}
       <div className={styles.status} aria-live="polite">
         {compare.map((part) => (
           <ComparePart key={part.name} part={part} />
@@ -86,15 +101,30 @@ export default function RouteChangeNotice({
           </p>
         ))}
       </div>
-      {retryable && (
-        <button
-          type="button"
-          onMouseDown={preventMouseFocus}
-          className={styles.retry}
-          onClick={onRetry}
-        >
-          다시 계산
-        </button>
+      {(retryable || onUndoOptimize) && (
+        <div className={styles.links}>
+          {retryable && (
+            <button
+              type="button"
+              onMouseDown={preventMouseFocus}
+              className={styles.retry}
+              onClick={onRetry}
+            >
+              다시 계산
+            </button>
+          )}
+          {onUndoOptimize && (
+            <button
+              type="button"
+              onMouseDown={preventMouseFocus}
+              className={styles.retry}
+              disabled={saving}
+              onClick={onUndoOptimize}
+            >
+              최적화 전으로
+            </button>
+          )}
+        </div>
       )}
       <div className={styles.actions}>
         <button

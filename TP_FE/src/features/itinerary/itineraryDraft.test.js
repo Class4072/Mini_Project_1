@@ -5,6 +5,10 @@ import {
   createEditState,
   editReducer,
   EMPTY_DRAFT,
+  hasRepeatedPlaces,
+  orderFromOptimized,
+  reorderDay,
+  toScheduleOptimizeRequest,
   isDayDirty,
   movePlace,
   differsFromInitial,
@@ -501,5 +505,128 @@ describe("미리보기 결과 반영 (#41)", () => {
     ]);
     const withoutPreview = toScheduleSaveRequest(view(moved())[0]);
     expect(withoutPreview.places.every((p) => !("startTime" in p) && !("endTime" in p))).toBe(true);
+  });
+});
+
+describe("동선 최적화 (#42)", () => {
+  // uid 규칙은 toPlaceUids 와 같다: 같은 장소가 또 나오면 -2
+  const viewDay = (entries) => ({
+    scheduleId: 101,
+    places: entries.map(([uid, placeId]) => ({ uid, placeId })),
+  });
+  const plain = viewDay([
+    ["101-1", 1],
+    ["101-2", 2],
+    ["101-3", 3],
+    ["101-4", 4],
+  ]);
+  const repeated = viewDay([
+    ["101-1", 1],
+    ["101-2", 2],
+    ["101-1-2", 1],
+    ["101-3", 3],
+  ]);
+
+  it("toScheduleOptimizeRequest: 지금 순서, pinFirst 는 false, 고정은 fixedUids 로만", () => {
+    expect(toScheduleOptimizeRequest(plain, ["101-1", "101-3"])).toEqual({
+      pinFirst: false,
+      places: [
+        { placeId: 1, fixed: true },
+        { placeId: 2, fixed: false },
+        { placeId: 3, fixed: true },
+        { placeId: 4, fixed: false },
+      ],
+    });
+    expect(toScheduleOptimizeRequest(plain, new Set(["101-4"])).places.map((p) => p.fixed)).toEqual(
+      [false, false, false, true],
+    );
+    expect(toScheduleOptimizeRequest(plain).places.every((p) => !p.fixed)).toBe(true);
+    // 같은 장소가 두 번이면 uid 로 따로 고정한다
+    expect(toScheduleOptimizeRequest(repeated, ["101-1-2"]).places.map((p) => p.fixed)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("hasRepeatedPlaces", () => {
+    expect(hasRepeatedPlaces(plain)).toBe(false);
+    expect(hasRepeatedPlaces(repeated)).toBe(true);
+    expect(hasRepeatedPlaces(viewDay([]))).toBe(false);
+  });
+
+  it("orderFromOptimized: placeId 순서 → uid 순서", () => {
+    expect(orderFromOptimized(plain, [1, 3, 2, 4])).toEqual(["101-1", "101-3", "101-2", "101-4"]);
+  });
+
+  it("orderFromOptimized: 같은 장소는 응답에 나온 차례대로 지금 순서의 uid 를 짝짓는다", () => {
+    expect(orderFromOptimized(repeated, [1, 1, 3, 2])).toEqual([
+      "101-1",
+      "101-1-2",
+      "101-3",
+      "101-2",
+    ]);
+    expect(orderFromOptimized(repeated, [3, 1, 2, 1])).toEqual([
+      "101-3",
+      "101-1",
+      "101-2",
+      "101-1-2",
+    ]);
+  });
+
+  it("orderFromOptimized: 구성이 다르면 null", () => {
+    expect(orderFromOptimized(plain, [1, 2, 3])).toBeNull(); // 빠짐
+    expect(orderFromOptimized(plain, [1, 2, 3, 9])).toBeNull(); // 모르는 장소
+    expect(orderFromOptimized(plain, [1, 1, 2, 3])).toBeNull(); // 한 번뿐인 장소가 두 번
+    expect(orderFromOptimized(repeated, [1, 2, 3, 3])).toBeNull();
+    expect(orderFromOptimized(plain, null)).toBeNull();
+  });
+
+  describe("reorderDay / editReducer reorder", () => {
+    const days = [day(1, 4), day(2, 2)];
+
+    it("재배열이면 draft 로, 저장 순서와 같아지면 draft 를 지운다", () => {
+      const draft = reorderDay(EMPTY_DRAFT, days, 0, ["1-1", "1-3", "1-2", "1-4"]);
+      expect(draft).toEqual({ 0: ["1-1", "1-3", "1-2", "1-4"] });
+      expect(reorderDay(draft, days, 0, ["1-1", "1-2", "1-3", "1-4"])).toEqual({});
+    });
+
+    it("지금 순서의 재배열이 아니면(장소 추가·누락·다른 일차) 그대로", () => {
+      expect(reorderDay(EMPTY_DRAFT, days, 0, ["1-1", "1-2", "1-3"])).toBe(EMPTY_DRAFT);
+      expect(reorderDay(EMPTY_DRAFT, days, 0, ["1-1", "1-2", "1-3", "2-1"])).toBe(EMPTY_DRAFT);
+      expect(reorderDay(EMPTY_DRAFT, days, 0, ["1-1", "1-1", "1-2", "1-3"])).toBe(EMPTY_DRAFT);
+      expect(reorderDay(EMPTY_DRAFT, days, 9, ["1-1"])).toBe(EMPTY_DRAFT);
+      expect(reorderDay(EMPTY_DRAFT, days, 0, null)).toBe(EMPTY_DRAFT);
+    });
+
+    it("삭제가 있는 draft 에서는 남은 장소의 재배열만 받는다", () => {
+      const removed = removePlace(EMPTY_DRAFT, days, 0, "1-2");
+      expect(reorderDay(removed, days, 0, ["1-4", "1-1", "1-3"])).toEqual({
+        0: ["1-4", "1-1", "1-3"],
+      });
+      expect(reorderDay(removed, days, 0, ["1-4", "1-1", "1-3", "1-2"])).toBe(removed);
+    });
+
+    it("reorder 액션: 순서가 그대로면 상태를 바꾸지 않고, 바뀌면 미리보기는 순서로 걸러진다", () => {
+      const state = createEditState(days);
+      expect(
+        editReducer(state, { type: "reorder", dayIndex: 0, order: ["1-1", "1-2", "1-3", "1-4"] }),
+      ).toBe(state);
+      const next = editReducer(state, {
+        type: "reorder",
+        dayIndex: 0,
+        order: ["1-4", "1-3", "1-2", "1-1"],
+      });
+      expect(next.draft).toEqual({ 0: ["1-4", "1-3", "1-2", "1-1"] });
+      const view = applyDraft(next.baseDays, next.draft, next.initialDays, next.preview);
+      expect(view[0].dirty).toBe(true);
+      expect(view[0].places.map((p) => p.step)).toEqual([1, 2, 3, 4]);
+      // 최적화 전으로: 이전 순서로 다시 reorder
+      expect(
+        editReducer(next, { type: "reorder", dayIndex: 0, order: ["1-1", "1-2", "1-3", "1-4"] })
+          .draft,
+      ).toEqual({});
+    });
   });
 });

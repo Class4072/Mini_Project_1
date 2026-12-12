@@ -3,6 +3,7 @@ import ChevronUpIcon from "../../../components/icons/ChevronUpIcon";
 import SparkleIcon from "../../../components/icons/SparkleIcon";
 import WeatherIcon from "../../../components/icons/WeatherIcon";
 import { formatDistance, formatDuration } from "../../../features/itinerary/format";
+import { OPTIMIZE_PANEL_ID } from "./OptimizePanel";
 import styles from "./RouteSummaryCard.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
@@ -11,6 +12,9 @@ import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 // 미리보기가 반영되면(day.previewed) 이동 시간·거리는 미리보기 값이고 그 한 줄은 숨긴다 (AI 설명 안내는 비교 패널).
 // [처음 일정으로 되돌리기]: 그 일차가 이 화면에서 처음 받은 일정과 순서·구성이 다를 때만(canRestoreInitial).
 // 누르면 처음 일정으로 되돌린 draft 가 된다(저장은 하지 않음).
+// [동선 최적화 다시 하기](#42): onOptimize 가 있을 때 [처음 일정으로 되돌리기] 옆에 보인다. 누르면 최적화 패널을
+// 열고 닫는다(optimizeExpanded). 2곳 이하(canOptimize false)·저장 중(restoreDisabled)·최적화 중이면 비활성,
+// 최적화 중에는 "최적화 중…".
 // 이동 시간·거리 칸의 값. 값은 한 줄(nowrap)로 두고, 추정값(isTotalEstimate)이면 "약" 을 작은 보조 글씨로
 // 따로 그린다 (값 라벨에 붙은 "약" 때문에 칸 안에서 "1시간 9 / 분" 처럼 끊기지 않게).
 function StatValue({ label, value, format, estimate }) {
@@ -34,6 +38,10 @@ export default function RouteSummaryCard({
   canRestoreInitial = false,
   restoreDisabled = false,
   onRestoreInitial,
+  canOptimize = false,
+  optimizing = false,
+  optimizeExpanded = false,
+  onOptimize,
 }) {
   const placeCountLabel = `${day.places.length}곳`;
   const summary = [placeCountLabel, day.totalMoveLabel, day.totalDistanceLabel]
@@ -130,16 +138,33 @@ export default function RouteSummaryCard({
         )}
       </dl>
 
-      {canRestoreInitial && (
-        <button
-          type="button"
-          onMouseDown={preventMouseFocus}
-          className={styles.restoreButton}
-          disabled={restoreDisabled}
-          onClick={onRestoreInitial}
-        >
-          처음 일정으로 되돌리기
-        </button>
+      {(canRestoreInitial || onOptimize) && (
+        <div className={styles.actions}>
+          {canRestoreInitial && (
+            <button
+              type="button"
+              onMouseDown={preventMouseFocus}
+              className={styles.restoreButton}
+              disabled={restoreDisabled || optimizing}
+              onClick={onRestoreInitial}
+            >
+              처음 일정으로 되돌리기
+            </button>
+          )}
+          {onOptimize && (
+            <button
+              type="button"
+              onMouseDown={preventMouseFocus}
+              className={styles.restoreButton}
+              disabled={!canOptimize || restoreDisabled || optimizing}
+              aria-expanded={optimizeExpanded}
+              aria-controls={optimizeExpanded ? OPTIMIZE_PANEL_ID : undefined}
+              onClick={onOptimize}
+            >
+              {optimizing ? "최적화 중…" : "동선 최적화 다시 하기"}
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

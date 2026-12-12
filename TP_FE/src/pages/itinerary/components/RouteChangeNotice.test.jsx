@@ -4,6 +4,7 @@ import RouteChangeNotice, {
   RECALC_ON_SAVE_TEXT,
   RESTORED_TEXT,
   REWRITE_ON_SAVE_TEXT,
+  SUGGESTION_NOTE_TEXT,
 } from "./RouteChangeNotice";
 import { ESTIMATE_PREFIX } from "../../../features/itinerary/toTripView";
 
@@ -116,5 +117,62 @@ describe("RouteChangeNotice", () => {
   it("미리보기도 상태도 없으면 기존 안내", () => {
     renderNotice();
     expect(liveText()).toBe(RECALC_ON_SAVE_TEXT);
+  });
+});
+
+describe("RouteChangeNotice 동선 최적화 (#42)", () => {
+  const SUGGESTION = "성산일출봉은(는) 섭지코지 바로 다음 순서가 3분 더 짧아요";
+
+  it("suggestion 이 있으면 맨 위 한 줄 + '직선거리 기준 추정' 보조 문구", () => {
+    renderNotice({ suggestion: SUGGESTION, before, after: after() });
+    const region = screen.getByRole("region", { name: "동선이 바뀌었어요" });
+    const text = screen.getByText(SUGGESTION, { exact: false });
+    expect(text).toHaveTextContent(`${SUGGESTION} ${SUGGESTION_NOTE_TEXT}`);
+    expect(SUGGESTION_NOTE_TEXT).toBe("직선거리 기준 추정");
+    // 비교 줄(미리보기 수치)보다 앞에 있다
+    const order = [...region.querySelectorAll("p")].map((p) => p.textContent);
+    expect(order[0]).toContain(SUGGESTION);
+    expect(order[1]).toMatch(/^이동 /);
+  });
+
+  it("suggestion 이 null 이면 줄이 없다", () => {
+    renderNotice({ suggestion: null, before, after: after() });
+    expect(screen.queryByText(SUGGESTION_NOTE_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("onUndoOptimize 가 있을 때만 [최적화 전으로], 저장 중에는 비활성", () => {
+    const onUndoOptimize = jest.fn();
+    const { unmount } = render(
+      <RouteChangeNotice
+        onRevert={jest.fn()}
+        onApply={jest.fn()}
+        onUndoOptimize={onUndoOptimize}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "최적화 전으로" }));
+    expect(onUndoOptimize).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(
+      <RouteChangeNotice
+        onRevert={jest.fn()}
+        onApply={jest.fn()}
+        onUndoOptimize={jest.fn()}
+        saving
+      />,
+    );
+    expect(screen.getByRole("button", { name: "최적화 전으로" })).toBeDisabled();
+  });
+
+  it("onUndoOptimize 가 없으면 [최적화 전으로] 없음 (suggestion 만 있어도)", () => {
+    renderNotice({ suggestion: SUGGESTION });
+    expect(screen.queryByRole("button", { name: "최적화 전으로" })).not.toBeInTheDocument();
+  });
+
+  it("미리보기 실패여도 suggestion·[다시 계산]·[최적화 전으로]가 함께 보인다", () => {
+    renderNotice({ suggestion: SUGGESTION, status: "error", onUndoOptimize: jest.fn() });
+    expect(screen.getByText(SUGGESTION, { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "다시 계산" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "최적화 전으로" })).toBeInTheDocument();
   });
 });

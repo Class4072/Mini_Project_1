@@ -151,7 +151,14 @@
   color: var(--color-ink-soft);
 }
 
-/* 텍스트 버튼: 처음 일정으로 되돌리기 */
+/* 카드 아래 텍스트 버튼 줄: 처음 일정으로 되돌리기 · 동선 최적화 다시 하기 (좁으면 줄바꿈) */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+/* 텍스트 버튼: 처음 일정으로 되돌리기, 동선 최적화 다시 하기 */
 .restoreButton {
   align-self: flex-start;
   padding: 2px 0;

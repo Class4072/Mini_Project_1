@@ -2,20 +2,27 @@ import { apiClient } from "../../api/client";
 import { env } from "../../config/env";
 import {
   isAbortError,
+  OPTIMIZE_FAILED_MESSAGE,
+  optimizeSchedule,
   PREVIEW_FAILED_MESSAGE,
   previewSchedule,
   SAVE_FAILED_MESSAGE,
+  SCHEDULE_OPTIMIZE_PATH,
   SCHEDULE_PATH,
   SCHEDULE_PREVIEW_PATH,
   saveSchedule,
 } from "./scheduleApi";
 import {
+  aiDistanceKm,
+  aiTravelMinutes,
+  buildOptimizeScheduleMockResponse,
   buildPreviewScheduleMockResponse,
   buildSaveScheduleMockResponse,
   DEFAULT_STAY_MINUTES,
   distanceMeters,
   estimateCarMove,
   isBacktrack,
+  optimizeDayRoute,
   resetSaveScheduleMock,
   stayMinutes,
 } from "./scheduleApi.mock";
@@ -372,5 +379,230 @@ describe("미리보기 → 저장 (mock)", () => {
     resetSaveScheduleMock();
     const blind = toDayView(buildSaveScheduleMockResponse(toScheduleSaveRequest(draftView)));
     expect(blind.places.every((p) => p.stayTimeMinutes === null)).toBe(true);
+  });
+});
+
+describe("optimizeSchedule", () => {
+  const original = { ...env };
+  const body = {
+    pinFirst: false,
+    places: [
+      { placeId: 2005, fixed: true },
+      { placeId: 2004, fixed: false },
+      { placeId: 2003, fixed: false },
+      { placeId: 2002, fixed: false },
+      { placeId: 2001, fixed: false },
+    ],
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetSaveScheduleMock();
+  });
+  afterEach(() => Object.assign(env, original));
+
+  describe("실제 요청 (useMock=false)", () => {
+    beforeEach(() => {
+      env.useMock = false;
+    });
+
+    it("POST /api/v1/schedules/{id}/optimize 로 보내고 응답 data 를 그대로 돌려준다", async () => {
+      const response = buildOptimizeScheduleMockResponse(102, body);
+      apiClient.post.mockResolvedValue({ data: { success: true, data: response } });
+      const controller = new AbortController();
+      const result = await optimizeSchedule(102, body, { signal: controller.signal });
+      expect(SCHEDULE_OPTIMIZE_PATH(102)).toBe("/api/v1/schedules/102/optimize");
+      expect(apiClient.post).toHaveBeenCalledWith("/api/v1/schedules/102/optimize", body, {
+        signal: controller.signal,
+      });
+      expect(result).toBe(response);
+    });
+
+    it("실패하면 BE message 를, 없으면 기본 문구를 던진다", async () => {
+      apiClient.post.mockRejectedValue({
+        response: {
+          status: 404,
+          data: { success: false, code: "SCHEDULE_NOT_FOUND", message: "일정을 찾을 수 없습니다." },
+        },
+      });
+      await expect(optimizeSchedule(102, body)).rejects.toThrow("일정을 찾을 수 없습니다.");
+
+      apiClient.post.mockRejectedValue(new Error("timeout of 10000ms exceeded"));
+      await expect(optimizeSchedule(102, body)).rejects.toThrow(OPTIMIZE_FAILED_MESSAGE);
+    });
+
+    it("다른 일차 응답이거나 places 가 없으면 실패로 본다", async () => {
+      apiClient.post.mockResolvedValue({
+        data: { success: true, data: { scheduleId: 999, places: [] } },
+      });
+      await expect(optimizeSchedule(102, body)).rejects.toThrow(OPTIMIZE_FAILED_MESSAGE);
+      apiClient.post.mockResolvedValue({ data: { success: true, data: { scheduleId: 102 } } });
+      await expect(optimizeSchedule(102, body)).rejects.toThrow(OPTIMIZE_FAILED_MESSAGE);
+    });
+
+    it("취소는 문구로 바꾸지 않고 그대로 던진다", async () => {
+      const canceled = Object.assign(new Error("canceled"), { name: "CanceledError" });
+      apiClient.post.mockRejectedValue(canceled);
+      const error = await optimizeSchedule(102, body).catch((e) => e);
+      expect(error).toBe(canceled);
+      expect(isAbortError(error)).toBe(true);
+    });
+  });
+
+  describe("mock (useMock=true)", () => {
+    beforeEach(() => {
+      env.useMock = true;
+      jest.useFakeTimers();
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it("BE 를 부르지 않고 mock 응답을 준다", async () => {
+      const promise = optimizeSchedule(102, body);
+      jest.runAllTimers();
+      const result = await promise;
+      expect(apiClient.post).not.toHaveBeenCalled();
+      expect(result.places.map((p) => p.placeId)).toEqual([2005, 2004, 2002, 2001, 2003]);
+    });
+
+    it("signal 로 취소하면 AbortError", async () => {
+      const controller = new AbortController();
+      const promise = optimizeSchedule(102, body, { signal: controller.signal });
+      controller.abort();
+      await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    });
+
+    it("없는 장소면 BE 와 같은 문구로 실패", async () => {
+      const promise = optimizeSchedule(102, { places: [{ placeId: 9 }, { placeId: 2001 }] });
+      jest.runAllTimers();
+      await expect(promise).rejects.toThrow("존재하지 않는 장소가 포함되어 있습니다: [9]");
+    });
+  });
+});
+
+// mock 이 AI route_planner.optimize_day_route 를 흉내 내는지.
+// 기대값은 같은 입력으로 TP_AI(맥미니 tp-ai-1, develop b3720c3)의 route_planner 를 직접 돌린 결과다.
+describe("scheduleApi.mock 최적화 (AI route_planner 흉내, schedule-edit-rules 3장)", () => {
+  const placesOf = MOCK_TRIP.dailySchedules.flatMap((d) => d.places);
+  const input = (ids, fixed = []) =>
+    ids.map((placeId) => {
+      const p = placesOf.find((item) => item.placeId === placeId);
+      return {
+        placeId,
+        placeName: p.placeName,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        fixed: fixed.includes(placeId),
+      };
+    });
+  const ids = (result) => result.places.map((p) => p.placeId);
+
+  beforeEach(() => resetSaveScheduleMock());
+
+  it("aiTravelMinutes: 0.1km 이하 0분, 수단별 공식과 최소값", () => {
+    expect(aiTravelMinutes(0.1, "CAR")).toBe(0);
+    expect(aiTravelMinutes(1, "CAR")).toBe(7); // ⌈1.25/38h⌉=2 + 5
+    expect(aiTravelMinutes(0.2, "CAR")).toBe(6); // ⌈0.39⌉=1 + 5
+    expect(aiTravelMinutes(1, "PUBLIC_TRANSIT")).toBe(12); // ⌈3.4⌉=4 + 8
+    expect(aiTravelMinutes(1, "WALK")).toBe(16); // ⌈15.3⌉
+    expect(aiTravelMinutes(0.15, "WALK")).toBe(3); // 최소 3분
+    expect(aiTravelMinutes(1, null)).toBe(7); // 없으면 CAR
+  });
+
+  it("aiDistanceKm: km 소수 둘째 자리", () => {
+    const km = aiDistanceKm(
+      { latitude: 33.5, longitude: 126.5 },
+      { latitude: 33.5, longitude: 126.6 },
+    );
+    expect(km).toBe(9.27);
+  });
+
+  it("첫 장소 고정(pinFirst): 나머지를 정렬하고 suggestion 을 만든다", () => {
+    const result = optimizeDayRoute(input([2005, 2004, 2003, 2002, 2001]), { pinFirst: true });
+    expect(ids(result)).toEqual([2005, 2004, 2002, 2001, 2003]);
+    expect(result.before).toEqual([73, 25820]);
+    expect(result.after).toEqual([70, 24630]);
+    expect(result.suggestion).toBe("섭지코지은(는) 성산일출봉 바로 다음 순서가 3분 더 짧아요");
+  });
+
+  it("fixed 장소는 보낸 인덱스에 남는다. 그래서 개선이 없으면 원래 순서 + null", () => {
+    const result = optimizeDayRoute(input([2005, 2004, 2003, 2002, 2001], [2003]), {
+      pinFirst: false,
+    });
+    expect(ids(result)).toEqual([2005, 2004, 2003, 2002, 2001]);
+    expect(result.after).toEqual(result.before);
+    expect(result.suggestion).toBeNull();
+  });
+
+  it("수단별 시간으로 비교한다 (대중교통·도보)", () => {
+    const transit = optimizeDayRoute(input([1001, 1003, 1002, 1004]), {
+      transport: "PUBLIC_TRANSIT",
+    });
+    expect(ids(transit)).toEqual([1001, 1002, 1003, 1004]);
+    expect([transit.before, transit.after]).toEqual([
+      [174, 43800],
+      [81, 16630],
+    ]);
+    expect(transit.suggestion).toBe("동문재래시장은(는) 용두암 바로 다음 순서가 93분 더 짧아요");
+    const walk = optimizeDayRoute(input([1001, 1003, 1002, 1004]), { transport: "WALK" });
+    expect([walk.before, walk.after]).toEqual([
+      [672, 43800],
+      [256, 16630],
+    ]);
+  });
+
+  it("이미 최적이면 원래 순서 + null, 3곳이면 자유 슬롯 2개로 정렬", () => {
+    const best = optimizeDayRoute(input([1001, 1002, 1003, 1004]));
+    expect(ids(best)).toEqual([1001, 1002, 1003, 1004]);
+    expect(best.suggestion).toBeNull();
+    const three = optimizeDayRoute(input([3001, 3003, 3002]));
+    expect(ids(three)).toEqual([3001, 3002, 3003]);
+    expect([three.before, three.after]).toEqual([
+      [63, 26150],
+      [50, 19680],
+    ]);
+  });
+
+  it("자유 슬롯이 1개 이하이거나 2곳 이하면 그대로", () => {
+    expect(ids(optimizeDayRoute(input([1003, 1001, 1002], [1001])))).toEqual([1003, 1001, 1002]);
+    expect(ids(optimizeDayRoute(input([1003, 1001]), { pinFirst: false }))).toEqual([1003, 1001]);
+  });
+
+  it("같은 장소가 두 번 있어도 AI 처럼 정렬한다 (문구는 FE 가 버린다)", () => {
+    const result = optimizeDayRoute(input([1001, 1003, 1001, 1002]));
+    expect(ids(result)).toEqual([1001, 1001, 1002, 1003]);
+    expect(result.suggestion).toBe(
+      "함덕해수욕장은(는) 동문재래시장 바로 다음 순서가 37분 더 짧아요",
+    );
+  });
+
+  it("buildOptimizeScheduleMockResponse: BE 응답 모양, places 생략 시 저장 상태 기준", () => {
+    const response = buildOptimizeScheduleMockResponse(101);
+    expect(response).toEqual({
+      scheduleId: 101,
+      places: [
+        { step: 1, placeId: 1001, placeName: "용두암" },
+        { step: 2, placeId: 1002, placeName: "동문재래시장" },
+        { step: 3, placeId: 1003, placeName: "함덕해수욕장" },
+        { step: 4, placeId: 1004, placeName: "서우봉 카페거리" },
+      ],
+      beforeTotalMoveMinutes: 49,
+      beforeTotalDistanceMeters: 16630,
+      afterTotalMoveMinutes: 49,
+      afterTotalDistanceMeters: 16630,
+      suggestion: null,
+    });
+  });
+
+  it("buildOptimizeScheduleMockResponse: 2곳 이하면 BE 처럼 합계 0, 없는 일차면 null", () => {
+    const two = buildOptimizeScheduleMockResponse(101, {
+      places: [{ placeId: 1003 }, { placeId: 1001 }],
+    });
+    expect(two.places.map((p) => p.placeId)).toEqual([1003, 1001]);
+    expect(two).toMatchObject({
+      beforeTotalMoveMinutes: 0,
+      afterTotalDistanceMeters: 0,
+      suggestion: null,
+    });
+    expect(buildOptimizeScheduleMockResponse(1)).toBeNull();
   });
 });

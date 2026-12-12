@@ -23,6 +23,20 @@ import { MOCK_DELAY_MS, MOCK_TRIP } from "./tripApi.mock";
  *   - moveToNext.backtrack: A→B→C 에서 A→B·B→C 직선거리가 둘 다 200m 이상이고
  *     진행 방향(위경도 차 벡터) cos < -0.35 이면 B 의 구간에 true
  *   - 일자 합계는 저장과 같은 규칙, routeDescription 은 null
+ *
+ * 하루 동선 최적화(POST /api/v1/schedules/{scheduleId}/optimize, 이슈 #42) — 근거: TP_DOCS/api/schedule-edit-rules.md 3장,
+ * BE ScheduleService.optimizeSchedule, TP_AI app/core/route_planner.py RoutePlanner.optimize_day_route
+ *   - 저장 상태는 바꾸지 않는다. places 를 생략하면 저장 상태의 그 일차 장소(fixed 없음)로 한다
+ *   - BE: 장소가 2곳 이하면 AI 를 부르지 않고 그대로 + 이동 합계 모두 0 + suggestion null
+ *   - AI 거리: 하버사인(지구 반경 6371km) km 소수 둘째 자리 반올림, 미터는 km × 1000 반올림
+ *   - AI 시간(분, 구간마다): 0.1km 이하 0분. WALK max(3, ⌈km×1.15/4.5h⌉),
+ *     PUBLIC_TRANSIT max(8, ⌈km×1.25/22h⌉+8), 그 밖(CAR) max(5, ⌈km×1.25/38h⌉+5)
+ *   - 고정: pinFirst 면 0번, fixed 면 보낸 목록의 그 인덱스. 자유 슬롯이 1개 이하면 그대로
+ *   - 정렬: 앞 슬롯에서 가장 가까운 자유 장소(Nearest Neighbor) → 자유 슬롯 두 곳 맞바꾸기를 개선이 없을 때까지
+ *     ((분, 미터) 사전순 비교). 원래보다 나아지지 않으면 원래 순서 + suggestion null
+ *   - suggestion: 원래 위치에서 가장 많이 옮겨진 장소(1번 이후)와 그 앞 장소로
+ *     "{장소}은(는) {앞 장소} 바로 다음 순서가 N분 더 짧아요", 분이 같고 거리만 줄면
+ *     "{장소}을(를) {앞 장소} 바로 다음으로 옮기면 이동 거리가 Nm 줄어요"
  * ──────────────────────────────────────────────────────────────────
  */
 
@@ -232,6 +246,184 @@ export function previewScheduleMock(request) {
       const response = buildPreviewScheduleMockResponse(request);
       if (response) resolve(response);
       else reject(new Error("일정을 찾을 수 없습니다."));
+    }, MOCK_DELAY_MS);
+  });
+}
+
+// ---- 하루 동선 최적화 (AI route_planner 흉내) ----
+
+// AI RoutePlanner.calculate_distance_km (소수 둘째 자리)
+export function aiDistanceKm(from, to) {
+  return Math.round((distanceMeters(from, to) / 1000) * 100) / 100;
+}
+
+// AI RoutePlanner.estimate_travel_time_min
+export function aiTravelMinutes(km, transport) {
+  if (km <= 0.1) return 0;
+  const mode = (transport ?? "CAR").toUpperCase();
+  if (mode.includes("WALK")) return Math.max(3, Math.ceil(((km * 1.15) / 4.5) * 60));
+  if (mode.includes("TRANSIT")) return Math.max(8, Math.ceil(((km * 1.25) / 22) * 60) + 8);
+  return Math.max(5, Math.ceil(((km * 1.25) / 38) * 60) + 5);
+}
+
+function aiTotals(places, transport) {
+  let minutes = 0;
+  let meters = 0;
+  for (let i = 0; i < places.length - 1; i += 1) {
+    const km = aiDistanceKm(places[i], places[i + 1]);
+    meters += Math.round(km * 1000);
+    minutes += aiTravelMinutes(km, transport);
+  }
+  return [minutes, meters];
+}
+
+const lessThan = ([m1, d1], [m2, d2]) => m1 < m2 || (m1 === m2 && d1 < d2);
+
+// AI RoutePlanner._build_optimize_suggestion
+function aiSuggestion(before, after, savedMinutes, savedMeters) {
+  const beforeIndex = new Map(before.map((p, i) => [String(p.placeId), i]));
+  let target = 1;
+  let maxShift = -1;
+  for (let i = 1; i < after.length; i += 1) {
+    const shift = Math.abs((beforeIndex.get(String(after[i].placeId)) ?? i) - i);
+    if (shift > maxShift) {
+      maxShift = shift;
+      target = i;
+    }
+  }
+  const prev = after[target - 1].placeName;
+  const curr = after[target].placeName;
+  if (savedMinutes >= 1)
+    return `${curr}은(는) ${prev} 바로 다음 순서가 ${savedMinutes}분 더 짧아요`;
+  if (savedMeters > 0) {
+    return `${curr}을(를) ${prev} 바로 다음으로 옮기면 이동 거리가 ${savedMeters}m 줄어요`;
+  }
+  return null;
+}
+
+/*
+ * AI RoutePlanner.optimize_day_route. places: [{ placeId, placeName, latitude, longitude, fixed }]
+ * → { places, before: [분, 미터], after: [분, 미터], suggestion }
+ */
+export function optimizeDayRoute(places, { transport = "CAR", pinFirst = true } = {}) {
+  const before = aiTotals(places, transport);
+  const unchanged = { places, before, after: before, suggestion: null };
+  const n = places.length;
+  if (n <= 2) return unchanged;
+
+  const fixed = new Set(
+    places.map((p, i) => ((i === 0 && pinFirst) || p.fixed ? i : -1)).filter((i) => i >= 0),
+  );
+  const free = places.map((_, i) => i).filter((i) => !fixed.has(i));
+  if (free.length <= 1) return unchanged;
+
+  // 1. Nearest Neighbor
+  const remaining = free.map((i) => places[i]);
+  const result = places.map((p, i) => (fixed.has(i) ? p : null));
+  for (let i = 0; i < n; i += 1) {
+    if (result[i] !== null) continue;
+    const prev = i > 0 ? result[i - 1] : null;
+    let best = remaining[0];
+    if (prev) {
+      for (const candidate of remaining) {
+        if (aiDistanceKm(prev, candidate) < aiDistanceKm(prev, best)) best = candidate;
+      }
+    }
+    remaining.splice(remaining.indexOf(best), 1);
+    result[i] = best;
+  }
+
+  // 2. 자유 슬롯 두 곳 맞바꾸기 (AI 는 "2-opt" 라고 부른다)
+  let ordered = result;
+  let bestTotals = aiTotals(ordered, transport);
+  let improved = true;
+  while (improved) {
+    improved = false;
+    for (let a = 0; a < free.length - 1; a += 1) {
+      for (let b = a + 1; b < free.length; b += 1) {
+        const candidate = [...ordered];
+        [candidate[free[a]], candidate[free[b]]] = [candidate[free[b]], candidate[free[a]]];
+        const totals = aiTotals(candidate, transport);
+        if (lessThan(totals, bestTotals)) {
+          ordered = candidate;
+          bestTotals = totals;
+          improved = true;
+        }
+      }
+    }
+  }
+
+  if (!lessThan(bestTotals, before)) return unchanged;
+  return {
+    places: ordered,
+    before,
+    after: bestTotals,
+    suggestion: aiSuggestion(places, ordered, before[0] - bestTotals[0], before[1] - bestTotals[1]),
+  };
+}
+
+// 최적화 응답 (BE ScheduleOptimizeResponse 모양). 없는 일차면 null, 없는 장소면 BE 와 같은 문구로 오류
+export function buildOptimizeScheduleMockResponse(scheduleId, request = {}) {
+  const schedule = findSchedule(scheduleId);
+  const saved = savedState.get(scheduleId);
+  if (!schedule || !saved) return null;
+
+  const items = request.places ?? saved.placeIds.map((placeId) => ({ placeId, fixed: false }));
+  const missing = [...new Set(items.map((item) => item.placeId))]
+    .filter((id) => !MOCK_PLACES.has(id))
+    .sort((a, b) => a - b);
+  if (missing.length > 0) {
+    throw new Error(`존재하지 않는 장소가 포함되어 있습니다: [${missing.join(", ")}]`);
+  }
+  const inputs = items.map((item) => {
+    const info = MOCK_PLACES.get(item.placeId);
+    return {
+      placeId: info.placeId,
+      placeName: info.placeName,
+      latitude: info.latitude,
+      longitude: info.longitude,
+      fixed: item.fixed === true,
+    };
+  });
+  const toPlaces = (list) =>
+    list.map((p, index) => ({ step: index + 1, placeId: p.placeId, placeName: p.placeName }));
+
+  if (inputs.length <= 2) {
+    return {
+      scheduleId,
+      places: toPlaces(inputs),
+      beforeTotalMoveMinutes: 0,
+      beforeTotalDistanceMeters: 0,
+      afterTotalMoveMinutes: 0,
+      afterTotalDistanceMeters: 0,
+      suggestion: null,
+    };
+  }
+  const result = optimizeDayRoute(inputs, {
+    transport: MOCK_TRIP.transport,
+    pinFirst: request.pinFirst ?? true,
+  });
+  return {
+    scheduleId,
+    places: toPlaces(result.places),
+    beforeTotalMoveMinutes: result.before[0],
+    beforeTotalDistanceMeters: result.before[1],
+    afterTotalMoveMinutes: result.after[0],
+    afterTotalDistanceMeters: result.after[1],
+    suggestion: result.suggestion,
+  };
+}
+
+export function optimizeScheduleMock(scheduleId, request) {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        const response = buildOptimizeScheduleMockResponse(scheduleId, request);
+        if (response) resolve(response);
+        else reject(new Error("일정을 찾을 수 없습니다."));
+      } catch (error) {
+        reject(error);
+      }
     }, MOCK_DELAY_MS);
   });
 }
