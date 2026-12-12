@@ -1,5 +1,6 @@
 import { apiClient } from "../../api/client";
 import { env } from "../../config/env";
+import { isAuthMock } from "../auth/authBackend";
 import { daysBetween } from "../trip-request/date";
 import { getMyTripsMock } from "./tripListApi.mock";
 
@@ -71,8 +72,9 @@ export function normalizeTripList(body) {
   return toArray(unwrap(body)).map(normalizeTripListItem).filter(Boolean);
 }
 
+// VITE_USE_MOCK 이거나 개발용 인증 mock(로그인이 가짜라 BE 에 물어볼 수 없음)이면 mock 목록.
 export async function getMyTrips() {
-  if (env.useMock) return normalizeTripList(await getMyTripsMock());
+  if (env.useMock || isAuthMock()) return normalizeTripList(await getMyTripsMock());
   const { data } = await apiClient.get(TRIP_LIST_PATH);
   return normalizeTripList(data);
 }

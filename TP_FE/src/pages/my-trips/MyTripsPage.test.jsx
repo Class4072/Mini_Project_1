@@ -100,6 +100,20 @@ describe("MyTripsPage", () => {
     expect(screen.getByText("일정 화면")).toBeInTheDocument();
   });
 
+  it("로그인 상태에서만 하단에 [회원 탈퇴] 링크가 있다", async () => {
+    getMyTrips.mockResolvedValue(TRIPS);
+    renderPage(LOGGED_IN);
+    expect(await screen.findByRole("link", { name: "회원 탈퇴" })).toHaveAttribute(
+      "href",
+      "/my/withdraw",
+    );
+  });
+
+  it("비회원에게는 [회원 탈퇴] 링크가 없다", () => {
+    renderPage({ enabled: true, status: "anonymous" });
+    expect(screen.queryByRole("link", { name: "회원 탈퇴" })).not.toBeInTheDocument();
+  });
+
   it("로그인: 빈 목록이면 안내와 [새 일정 만들기]", async () => {
     getMyTrips.mockResolvedValue([]);
     renderPage(LOGGED_IN);
