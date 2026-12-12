@@ -77,10 +77,12 @@ TP_FE/
 │  ├─ pages/          # 라우트 단위 페이지. 페이지 전용 컴포넌트는 pages/{page}/components/
 │  │  ├─ main/        # 메인페이지 (일정 생성 질문 흐름)
 │  │  ├─ itinerary/   # 일정 화면
+│  │  ├─ my-trips/    # 내 일정 목록
 │  │  └─ auth/        # 로그인 콜백 화면
 │  ├─ components/     # 도메인 무관 재사용 UI만 (Button, Chip, layout/, icons/ …)
 │  ├─ features/       # 도메인별 상태·규칙·API 호출
-│  │  ├─ auth/        # 로그인 상태(AuthProvider·useAuth), 인증 API, 가정 경로 상수(authPaths.js)
+│  │  ├─ auth/        # 로그인 상태(AuthProvider·useAuth), 인증 API, 가정 경로 상수(authPaths.js), 헤더 인증 메뉴(AuthMenu·LoginButton)
+│  │  ├─ itinerary/   # 일정 조회·편집·저장, 내 일정 목록(tripListApi·useMyTrips)
 │  │  ├─ map/         # 지도. SDK 직접 호출은 map/mapProvider/ 안에서만
 │  │  └─ trip-request/# 일정 생성 요청 (질문 상태, 요청 변환, API, mock)
 │  ├─ api/client.js   # axios 클라이언트 (apiClient)
@@ -104,6 +106,7 @@ TP_FE/
 | 메인 (지도 탐색 + 질문 흐름) | `/` | — | 구현됨 (mock 응답) |
 | 일정 결과·편집 (지도 전체 + 플로팅 패널, B안) | `/itinerary/:id` | D-16~20, E-21~22 | 조회 + 편집(순서 변경·삭제·저장·미리보기·동선 최적화) 구현됨. 미리보기는 BE PR #51·FE PR #60 머지로 실제 API 연결. 추가·대체는 다음 단계. AppLayout 밖 |
 | 로그인 콜백 | `/auth/callback` | A-01 | 구현됨 (가정 API, 8.1). AppLayout 안 |
+| 내 일정 목록 | `/my/trips` | E-24 (#38) | 구현됨 (가정 API, 8.2). 플래그 false 면 준비 중 안내, 비회원은 로그인 안내 (결정 0031). AppLayout 안 |
 | 한눈에 보기 (읽기 전용, C안) | 미정 | — | 예정 |
 | 공유 (링크·이미지) | 미정 | F-26 | 예정 |
 
@@ -207,7 +210,8 @@ BE 인증(#70, 담당 조재오)이 나오기 전이라 **가정한 API 로 먼�
   - `AuthProvider.jsx` + `useAuth.js`: `{ enabled, status: 'loading'|'authenticated'|'anonymous', user, login(provider), logout(), reload() }`. 앱 시작 시 me 를 부르고 **401·404·네트워크 오류는 모두 anonymous** (BE 가 없는 지금도 화면이 깨지지 않음). Provider 밖에서는 인증 꺼짐 + anonymous
   - `login(provider)`: 지금 경로를 sessionStorage `tp.auth.returnTo` 에 두고 로그인 시작 주소로 이동. 콜백은 `reload()` 뒤 returnTo(없으면 `/`)로 이동하고 지운다. 앱 안 경로(`/…`, `//` 아님)만 받는다
   - `LoginProviderPopup.jsx`: 헤더 [로그인] 아래 제공자 선택 창 (RegionPopup 과 같은 Esc·바깥 클릭·포커스 규칙). 버튼은 텍스트만, 공식 로고는 TODO
-  - 헤더(`AppHeader`): 비로그인 [로그인] / 로그인 "닉네임님" + [로그아웃] / 확인 중에는 비움. 일정 화면 헤더(`ItineraryHeader`)에는 아직 없음
+  - `LoginButton.jsx`: [로그인] 버튼 + 제공자 선택 팝업. 헤더 메뉴와 내 일정 화면 로그인 안내가 함께 쓴다 (`align`: 헤더 `end`, 본문 `center`)
+  - **헤더 인증 메뉴 `AuthMenu.jsx`**: [내 일정](`/my/trips`) + 비로그인 [로그인] / 로그인 "닉네임님" + [로그아웃] / 확인 중에는 [내 일정]만. `AppHeader` 와 `ItineraryHeader`(저장 버튼 뒤, `compact` 면 닉네임 숨김)가 함께 쓴다. 플래그가 꺼져 있으면 아무것도 그리지 않는다 (결정 0031)
 - `api/client.js` interceptor: 401 이면 refresh 를 **한 번** 부르고 원래 요청을 재시도한다. 동시에 여러 401 이 오면 진행 중인 refresh promise 를 함께 기다린다. `skipAuthRefresh` 요청(me·refresh·logout)과 이미 재시도한 요청은 제외. refresh 실패 시 AuthProvider 를 anonymous 로 바꾸고 원래 오류를 그대로 던진다. **AuthProvider 가 인증을 켤 때만 등록**되므로 플래그가 꺼져 있으면 기존 동작과 같다.
 - 플래그 `VITE_AUTH_ENABLED`(기본 false): false 면 헤더 로그인 UI 를 숨기고 me 도 부르지 않는다. `/auth/callback` 라우트는 항상 있다.
 - **BE 확정 시 바꿀 곳**
@@ -216,6 +220,19 @@ BE 인증(#70, 담당 조재오)이 나오기 전이라 **가정한 API 로 먼�
   3. 401 판단 기준(ErrorCode 등)과 refresh 방식: `api/client.js` interceptor
   4. 콜백 query(`error` 이름·코드 문구): `pages/auth/AuthCallbackPage.jsx`
   5. 배포에서 켜기: `VITE_AUTH_ENABLED=true` 로 빌드 (루트 `.env`·`docker-compose.yml` build args·`TP_FE/Dockerfile` 에 키 전달 추가 필요)
+
+### 8.2 내 일정 목록 (가정 API, #38, 결정 0015·0031)
+
+- 가정 API: `GET /api/v1/trips` (로그인 사용자의 여행 목록, 쿠키 인증). 가정 필드(#38 제안): `tripId`, `title`, `regionNames`(string[], `regionName`·`regions[].regionName` 도 받음), `startDate`, `endDate`, `dayCount`(없으면 기간으로 셈), `createdAt`, `updatedAt`
+- **정규화는 `features/itinerary/tripListApi.js` 의 `normalizeTripList` 한 곳.** 배열·`ApiResponse` 로 감싼 응답·페이지 객체(`content`·`items`·`trips`)를 모두 같은 내부 형태 `{ tripId, title, regionNames, startDate, endDate, dayCount, createdAt, updatedAt }[]` 로 바꾼다. tripId 없는 항목은 뺀다
+- 정렬은 BE 가 정한다. FE 는 받은 순서 그대로 보인다. 페이지네이션은 정의가 없어 전체를 받는다고 가정 (`TODO(#38)`)
+- 화면(`pages/my-trips/MyTripsPage.jsx`, `useMyTrips`): 플래그 false → "준비 중인 기능" (API 호출 안 함) / 인증 확인 중 → 로딩 / 비회원 → 로그인 안내 + `LoginButton` / 로그인 → 카드 목록·빈 목록([새 일정 만들기])·오류([다시 시도])
+- 카드(`components/TripCard.jsx`, 값은 `tripCardFormat.js`): 제목(없으면 "지역 N박 M일"), 지역명, 기간 "2026.10.11 – 10.13 · 3일", 수정일(KST 날짜, 없으면 생성일). 카드 전체가 `/itinerary/:tripId` 링크
+- mock: `tripListApi.mock.js` (`VITE_USE_MOCK=true`). 단, 인증 API 에는 mock 이 없어 로그인 상태 목록 화면은 BE 가 나오기 전까지 테스트로만 확인한다
+- **BE 확정 시 바꿀 곳**
+  1. 경로·응답 형태·필드 이름: `tripListApi.js` (`TRIP_LIST_PATH`, `normalizeTripList`)
+  2. 페이지네이션: `tripListApi.js` 의 `getMyTrips` 파라미터 + `MyTripsPage` 의 "더 보기"
+  3. mock 모양: `tripListApi.mock.js`
 
 ## 9. 환경변수
 
