@@ -31,3 +31,16 @@
   font-size: 18px;
   font-weight: 800;
 }
+
+.account {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nickname {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-ink);
+}
