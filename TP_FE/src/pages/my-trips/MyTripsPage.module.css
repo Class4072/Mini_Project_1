@@ -23,33 +23,23 @@
   list-style: none;
 }
 
-.notice {
+.footer {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 56px 32px;
-  border-radius: var(--radius-xl);
-  background-color: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  text-align: center;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
 }
 
-.noticeTitle {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 800;
-}
-
-.noticeDescription {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.55;
+.withdrawLink {
+  font-size: 13px;
   color: var(--color-ink-soft);
 }
 
-.noticeActions {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
+.withdrawLink:hover {
+  color: var(--color-ink);
+}
+
+.withdrawLink:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
 }

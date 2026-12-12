@@ -3,7 +3,7 @@ import { setAuthRefreshHandlers } from "../../api/client";
 import { env } from "../../config/env";
 import { logger } from "../../utils/logger";
 import { AuthContext } from "./authContext";
-import * as authApi from "./authApi";
+import { loadAuthApi } from "./authBackend";
 import { saveReturnTo } from "./returnTo";
 
 const ANONYMOUS = { status: "anonymous", user: null };
@@ -11,6 +11,7 @@ const ANONYMOUS = { status: "anonymous", user: null };
 // 401(비로그인)·404(BE 미구현)·네트워크 오류는 모두 비로그인으로 본다. 던지지 않는다.
 async function loadAuthState() {
   try {
+    const authApi = await loadAuthApi();
     const user = await authApi.fetchMe();
     return user ? { status: "authenticated", user } : ANONYMOUS;
   } catch (error) {
@@ -39,7 +40,7 @@ export default function AuthProvider({ enabled = env.authEnabled, children }) {
     if (!enabled) return undefined;
     reload();
     setAuthRefreshHandlers({
-      refresh: authApi.refreshSession,
+      refresh: async () => (await loadAuthApi()).refreshSession(),
       onRefreshFailed: () => {
         requestSeq.current += 1;
         setState(ANONYMOUS);
@@ -53,14 +54,14 @@ export default function AuthProvider({ enabled = env.authEnabled, children }) {
       if (!enabled) return;
       const { pathname, search, hash } = window.location;
       saveReturnTo(`${pathname}${search}${hash}`);
-      authApi.startLogin(provider);
+      (await loadAuthApi()).startLogin(provider);
     },
     [enabled],
   );
 
   const logout = useCallback(async () => {
     try {
-      if (enabled) await authApi.logout();
+      if (enabled) await (await loadAuthApi()).logout();
     } catch (error) {
       logger.warn("로그아웃 요청 실패 (화면은 비로그인으로 바꿈)", error);
     } finally {
@@ -69,9 +70,17 @@ export default function AuthProvider({ enabled = env.authEnabled, children }) {
     }
   }, [enabled]);
 
+  // 탈퇴: 실패하면 오류를 그대로 던진다 (화면이 오류·다시 시도를 보인다). 성공하면 anonymous.
+  const withdraw = useCallback(async () => {
+    if (!enabled) return;
+    await (await loadAuthApi()).withdraw();
+    requestSeq.current += 1;
+    setState(ANONYMOUS);
+  }, [enabled]);
+
   const value = useMemo(
-    () => ({ enabled, status: state.status, user: state.user, login, logout, reload }),
-    [enabled, state, login, logout, reload],
+    () => ({ enabled, status: state.status, user: state.user, login, logout, withdraw, reload }),
+    [enabled, state, login, logout, withdraw, reload],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
