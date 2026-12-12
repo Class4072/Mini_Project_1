@@ -21,6 +21,8 @@ export const AUTH_CALLBACK_PATH = "/auth/callback";
 
 // 헤더 "내 일정" 메뉴가 가는 화면 (결정 0031). 비회원이면 그 화면에서 로그인을 안내한다.
 export const MY_TRIPS_PATH = "/my/trips";
+// 회원 탈퇴 화면 (내 일정 화면 아래 링크로 들어간다)
+export const MY_WITHDRAW_PATH = "/my/withdraw";
 
 // 로그인 시작 전 경로를 콜백 뒤에 돌아가려고 sessionStorage 에 둔다.
 export const RETURN_TO_KEY = "tp.auth.returnTo";

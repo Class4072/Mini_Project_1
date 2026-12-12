@@ -67,3 +67,18 @@
   border-color: var(--color-line);
   color: var(--color-line-strong);
 }
+
+/* 되돌리기 어려운 동작(회원 탈퇴 등) */
+.danger {
+  background-color: var(--color-danger);
+  color: var(--color-surface);
+}
+
+.danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.danger:disabled {
+  background-color: var(--color-surface-sub);
+  color: var(--color-ink-soft);
+}
