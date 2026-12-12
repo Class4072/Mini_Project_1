@@ -3,5 +3,6 @@ export const env = {
   apiBaseUrl: "",
   kakaoMapKey: "test-kakao-key",
   useMock: true,
+  authEnabled: false,
   isDev: false,
 };
