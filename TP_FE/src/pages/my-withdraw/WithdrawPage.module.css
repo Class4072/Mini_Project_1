@@ -56,7 +56,7 @@
 .confirm input {
   width: 18px;
   height: 18px;
-  accent-color: var(--color-secondary);
+  accent-color: var(--color-primary); /* 테마 앰버 (브라우저 기본 파란색 대신) */
 }
 
 .error {
