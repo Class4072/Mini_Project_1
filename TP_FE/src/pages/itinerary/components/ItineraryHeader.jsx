@@ -1,4 +1,5 @@
 import PencilIcon from "../../../components/icons/PencilIcon";
+import AuthMenu from "../../../features/auth/AuthMenu";
 import PinIcon from "../../../components/icons/PinIcon";
 import { useRef } from "react";
 import ShareIcon from "../../../components/icons/ShareIcon";
@@ -11,6 +12,7 @@ const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
 // 순서를 바꾼 일차(day.dirty) 탭에는 작은 점과 "변경됨" 을 붙인다.
 // compact(좁은 화면): "여행 정보 편집"·"공유" 는 아이콘만. 날짜·인원 줄은 CSS 로 말줄임, 저장은 항상 보인다.
 // 저장: 바뀐 일차가 있으면(canSave) 활성, 저장 중(saving)에는 "저장 중…" 비활성.
+// 맨 오른쪽 AuthMenu(내 일정·로그인)는 VITE_AUTH_ENABLED=true 일 때만 보인다.
 export default function ItineraryHeader({
   trip,
   selectedDayIndex,
@@ -127,6 +129,8 @@ export default function ItineraryHeader({
       >
         {saving ? "저장 중…" : "저장"}
       </button>
+      {/* 내 일정·로그인 메뉴. 플래그가 꺼져 있으면 아무것도 그리지 않아 기존 헤더와 같다 */}
+      <AuthMenu compact={compact} />
     </header>
   );
 }
