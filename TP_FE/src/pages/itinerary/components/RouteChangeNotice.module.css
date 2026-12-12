@@ -95,6 +95,46 @@
   outline-offset: 2px;
 }
 
+/* 동선 최적화(#42) 제안 한 줄 + "직선거리 기준 추정" 보조 문구 */
+.suggestion {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-secondary-soft);
+}
+
+.suggestionIcon {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--color-secondary);
+}
+
+.suggestionText {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--color-ink);
+  word-break: keep-all; /* 한국어는 어절 단위로 줄바꿈 */
+  overflow-wrap: anywhere;
+}
+
+.suggestionNote {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+
+/* 텍스트 버튼 줄: [다시 계산] · [최적화 전으로] */
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
 /* 미리보기 실패 시 [다시 계산] — 동선 카드의 [처음 일정으로 되돌리기]와 같은 텍스트 버튼 */
 .retry {
   align-self: flex-start;
@@ -107,6 +147,11 @@
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+.retry:disabled {
+  color: var(--color-ink-soft);
+  cursor: not-allowed;
 }
 
 .retry:focus-visible {
