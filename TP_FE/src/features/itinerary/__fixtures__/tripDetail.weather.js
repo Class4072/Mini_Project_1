@@ -4,6 +4,8 @@
 //   5일차 상태 없음 (칩 없음)
 // 2026-12 실제 배포 DB 에는 예보가 없어(날씨 batch 미등록) 모든 일차가 4일차 모양이다.
 // 장소는 날씨와 무관해 비워 둔다.
+// 지난 날짜 판정(dayWeather.isPastDate)이 실행 날짜에 따라 바뀌지 않게, 테스트는 기준 시각을 이 값으로 준다.
+export const WEATHER_TRIP_NOW = new Date("2026-12-12T12:00:00+09:00");
 const day = (dayNumber, date, weather) => ({
   scheduleId: 900 + dayNumber,
   dayNumber,

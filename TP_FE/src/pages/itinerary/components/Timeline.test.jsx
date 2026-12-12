@@ -1,9 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import Timeline from "./Timeline";
 import { toTripView } from "../../../features/itinerary/toTripView";
-import { WEATHER_TRIP } from "../../../features/itinerary/__fixtures__/tripDetail.weather";
+import {
+  WEATHER_TRIP,
+  WEATHER_TRIP_NOW,
+} from "../../../features/itinerary/__fixtures__/tripDetail.weather";
 
-const trip = toTripView(WEATHER_TRIP);
+const trip = toTripView(WEATHER_TRIP, { now: WEATHER_TRIP_NOW });
 const renderTimeline = (dayIndex, props = {}) =>
   render(<Timeline day={trip.days[dayIndex]} transport="CAR" onSelect={() => {}} {...props} />);
 const titleRow = () => screen.getByRole("heading", { level: 2 }).parentElement;

@@ -27,10 +27,14 @@
   font-weight: 700;
 }
 
+/* 제목 줄이 좁으면 줄어드는 순서: 날씨 요약(남는 폭만) → 안내문(말줄임). 제목·날씨 칩·배지는 줄지 않는다 */
 .hint {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: 13px;
   color: var(--color-ink-soft);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -57,6 +61,7 @@
 }
 
 .dirtyBadge {
+  flex-shrink: 0;
   padding: 3px 10px;
   font-size: 12px;
 }

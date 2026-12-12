@@ -1,3 +1,4 @@
+import { getTodayKST, isValidDateString } from "../trip-request/date";
 import { WEATHER_LABELS } from "./itineraryLabels";
 
 /*
@@ -9,6 +10,8 @@ import { WEATHER_LABELS } from "./itineraryLabels";
  *   - 그래서 기온 또는 강수확률이 있으면 "예보", 둘 다 없으면 "예보 전"(예보 범위 밖)으로 본다.
  * temperature 는 그날 최고기온이다 (기상청 TMX, 없으면 09~21시 TMP 중 최댓값, BATCH.md 5장).
  * 상태가 없거나 4종(SUNNY·CLOUDY·RAIN·SNOW) 밖이면 null (화면은 그리지 않는다).
+ * 예보 전인 일차가 이미 지난 날짜(KST 오늘 이전)면 null. 예보가 올 일이 없어서다. 예보가 붙은 일차는 지나도 보인다.
+ * now: 오늘 판정 기준 시각 (기본 현재 시각, 테스트에서 주입)
  */
 
 // 강수확률은 이 값(%) 이상일 때만 보인다 (기상청 값은 10% 단위)
@@ -42,7 +45,7 @@ export function formatPrecipitation(value) {
   return `강수 ${Math.round(prob)}%`;
 }
 
-export function toDayWeather(raw) {
+export function toDayWeather(raw, { now = new Date() } = {}) {
   const condition = raw?.weatherCondition;
   const conditionLabel = Object.hasOwn(WEATHER_LABELS, condition ?? "")
     ? WEATHER_LABELS[condition]
@@ -50,6 +53,7 @@ export function toDayWeather(raw) {
   if (!conditionLabel) return null;
 
   if (!isForecastDay(raw)) {
+    if (isPastDate(raw.date, now)) return null;
     return {
       condition,
       isForecast: false,
@@ -77,6 +81,11 @@ export function toDayWeather(raw) {
       .filter(Boolean)
       .join(", "),
   };
+}
+
+// 날짜(YYYY-MM-DD)가 KST 오늘보다 이전인지. 날짜가 없거나 잘못되면 false
+export function isPastDate(date, now = new Date()) {
+  return isValidDateString(date) && date < getTodayKST(now);
 }
 
 // 예보가 붙은 일차가 하나라도 있는지 (raw 일차 배열)

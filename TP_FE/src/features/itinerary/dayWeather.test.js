@@ -5,9 +5,10 @@ import {
   formatPrecipitation,
   hasAnyForecast,
   isForecastDay,
+  isPastDate,
   toDayWeather,
 } from "./dayWeather";
-import { WEATHER_TRIP } from "./__fixtures__/tripDetail.weather";
+import { WEATHER_TRIP, WEATHER_TRIP_NOW } from "./__fixtures__/tripDetail.weather";
 
 const [cloudy, rain, snow, pending, noCondition] = WEATHER_TRIP.dailySchedules;
 
@@ -103,7 +104,7 @@ describe("toDayWeather", () => {
   });
 
   it("예보 전: 상태·기온·배지 없이 '예보 전' 과 안내 문구", () => {
-    expect(toDayWeather(pending)).toEqual({
+    expect(toDayWeather(pending, { now: WEATHER_TRIP_NOW })).toEqual({
       condition: "SUNNY",
       isForecast: false,
       conditionLabel: null,
@@ -118,7 +119,9 @@ describe("toDayWeather", () => {
   });
 
   it("예보 전 비(AI 가정)에는 비 예보 배지가 없다", () => {
-    expect(toDayWeather({ ...pending, weatherCondition: "RAIN" }).alertLabel).toBeNull();
+    expect(
+      toDayWeather({ ...pending, weatherCondition: "RAIN" }, { now: WEATHER_TRIP_NOW }).alertLabel,
+    ).toBeNull();
   });
 
   it("상태가 없거나 4종 밖이면 null", () => {
@@ -127,6 +130,48 @@ describe("toDayWeather", () => {
     expect(toDayWeather({ ...cloudy, weatherCondition: "toString" })).toBeNull();
     expect(toDayWeather({ ...cloudy, weatherCondition: undefined })).toBeNull();
     expect(toDayWeather(null)).toBeNull();
+  });
+});
+
+describe("지난 날짜 (KST 기준)", () => {
+  // KST 2026-12-12 정오
+  const now = new Date("2026-12-12T03:00:00Z");
+  const expected = (date) => ({ ...pending, date });
+  const forecast = (date) => ({ ...cloudy, date });
+
+  it("어제 예보 전 → null (칩 없음)", () => {
+    expect(toDayWeather(expected("2026-12-11"), { now })).toBeNull();
+  });
+
+  it("오늘 예보 전 → '예보 전'", () => {
+    expect(toDayWeather(expected("2026-12-12"), { now })).toMatchObject({
+      isForecast: false,
+      label: "예보 전",
+    });
+  });
+
+  it("어제 예보 → 그대로 표시", () => {
+    expect(toDayWeather(forecast("2026-12-11"), { now })).toMatchObject({
+      isForecast: true,
+      label: "흐림 최고 19°",
+    });
+  });
+
+  it("KST 자정 경계: UTC 전날 15:00 은 KST 다음 날 0시다", () => {
+    const kstMidnight = new Date("2026-12-11T15:00:00Z"); // KST 12/12 00:00
+    const justBefore = new Date("2026-12-11T14:59:59Z"); // KST 12/11 23:59:59
+    expect(toDayWeather(expected("2026-12-11"), { now: kstMidnight })).toBeNull();
+    expect(toDayWeather(expected("2026-12-11"), { now: justBefore })).toMatchObject({
+      label: "예보 전",
+    });
+    expect(isPastDate("2026-12-11", kstMidnight)).toBe(true);
+    expect(isPastDate("2026-12-11", justBefore)).toBe(false);
+  });
+
+  it("날짜가 없거나 잘못되면 지난 날짜로 보지 않는다", () => {
+    expect(isPastDate(undefined, now)).toBe(false);
+    expect(isPastDate("2026-02-30", now)).toBe(false);
+    expect(toDayWeather(expected(null), { now })).toMatchObject({ label: "예보 전" });
   });
 });
 

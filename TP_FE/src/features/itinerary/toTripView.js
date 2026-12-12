@@ -114,7 +114,8 @@ function toWeatherLabel(condition, temperature) {
 }
 
 // 일차 하나(DailyScheduleResponse, PLAN-001 응답 ScheduleResponse 도 같은 모양) → 화면용 일차
-export function toDayView(raw) {
+// options.now: 날씨 "예보 전" 의 지난 날짜 판정 기준 시각 (기본 현재 시각, dayWeather.js)
+export function toDayView(raw, { now } = {}) {
   const sorted = [...(raw.places ?? [])].sort((a, b) => a.step - b.step);
   const uids = toPlaceUids(raw.scheduleId ?? raw.dayNumber, sorted);
   const places = sorted.map((place, index) =>
@@ -134,7 +135,7 @@ export function toDayView(raw) {
     temperature: finiteOrNull(raw.temperature),
     precipitationProbability: finiteOrNull(raw.precipitationProbability),
     weatherLabel: toWeatherLabel(raw.weatherCondition, raw.temperature),
-    weather: toDayWeather(raw),
+    weather: toDayWeather(raw, { now }),
     places,
     totalMoveMinutes,
     totalDistanceMeters,
@@ -160,9 +161,11 @@ function toDateRangeLabel(startDate, endDate) {
   return !end || start === end ? start : `${start} – ${end}`;
 }
 
-export function toTripView(raw) {
+export function toTripView(raw, { now } = {}) {
   const rawDays = raw.dailySchedules ?? [];
-  const days = [...rawDays].sort((a, b) => a.dayNumber - b.dayNumber).map(toDayView);
+  const days = [...rawDays]
+    .sort((a, b) => a.dayNumber - b.dayNumber)
+    .map((day) => toDayView(day, { now }));
   return {
     tripId: raw.tripId,
     status: raw.status,

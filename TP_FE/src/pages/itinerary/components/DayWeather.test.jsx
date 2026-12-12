@@ -1,10 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import DayWeather from "./DayWeather";
 import { toDayWeather } from "../../../features/itinerary/dayWeather";
-import { WEATHER_TRIP } from "../../../features/itinerary/__fixtures__/tripDetail.weather";
+import {
+  WEATHER_TRIP,
+  WEATHER_TRIP_NOW,
+} from "../../../features/itinerary/__fixtures__/tripDetail.weather";
 
 const [cloudy, rain, snow, pending, noCondition] = WEATHER_TRIP.dailySchedules;
-const renderDay = (raw) => render(<DayWeather weather={toDayWeather(raw)} />);
+const renderDay = (raw) =>
+  render(<DayWeather weather={toDayWeather(raw, { now: WEATHER_TRIP_NOW })} />);
 
 describe("DayWeather", () => {
   it("예보: 아이콘·상태·최고기온·강수확률을 보이고 aria-label 로 한 줄 요약한다", () => {

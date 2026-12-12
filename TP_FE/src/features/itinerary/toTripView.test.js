@@ -1,6 +1,6 @@
 import { MOCK_TRIP } from "./tripApi.mock";
 import { ESTIMATE_PREFIX, toPlaceUids, toTripView } from "./toTripView";
-import { WEATHER_TRIP } from "./__fixtures__/tripDetail.weather";
+import { WEATHER_TRIP, WEATHER_TRIP_NOW } from "./__fixtures__/tripDetail.weather";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -268,7 +268,7 @@ describe("toTripView", () => {
 
   describe("날씨 (dayWeather)", () => {
     it("일차마다 weather 를 붙인다 (예보 / 예보 전 / 상태 없음)", () => {
-      const days = toTripView(WEATHER_TRIP).days;
+      const days = toTripView(WEATHER_TRIP, { now: WEATHER_TRIP_NOW }).days;
       expect(days.map((d) => d.weather?.label ?? null)).toEqual([
         "흐림 최고 19°",
         "비 최고 16°",
@@ -278,6 +278,13 @@ describe("toTripView", () => {
       ]);
       expect(days[1].weather).toMatchObject({ isForecast: true, alertLabel: "비 예보" });
       expect(days[3].weather).toMatchObject({ isForecast: false, alertLabel: null });
+    });
+
+    it("now 를 넘기면 지난 예보 전 일차는 weather 가 null", () => {
+      const after = new Date("2026-12-19T00:00:00+09:00"); // 4일차(12/18) 다음 날
+      const days = toTripView(WEATHER_TRIP, { now: after }).days;
+      expect(days[3].weather).toBeNull();
+      expect(days[0].weather).toMatchObject({ isForecast: true }); // 지난 예보는 그대로
     });
 
     it("예보 일차가 있으면 weatherSummary 를 그대로 둔다", () => {
