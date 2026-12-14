@@ -96,6 +96,34 @@ class Fixtures(private val jdbc: JdbcTemplate) {
         )
     }
 
+    /** 일정 원본의 이동 정보를 직접 바꾼다 (원본 값을 되살렸는지 다시 계산했는지 구분하는 테스트용) */
+    fun setOriginalMove(scheduleId: Long, visitOrder: Int, meters: Int, minutes: Int, source: String) {
+        jdbc.update(
+            "UPDATE schedule_original_places " +
+                "SET move_distance_meters = ?, move_duration_minutes = ?, move_source = ? " +
+                "WHERE schedule_id = ? AND visit_order = ?",
+            meters,
+            minutes,
+            source,
+            scheduleId,
+            visitOrder,
+        )
+    }
+
+    /** 지금 일정의 동선 설명을 직접 바꾼다 (원본과 다른 설명을 만들어 두는 테스트용) */
+    fun setRouteDescription(scheduleId: Long, description: String) {
+        jdbc.update("UPDATE schedules SET route_description = ? WHERE id = ?", description, scheduleId)
+    }
+
+    /** V6 전에 만든 일정처럼 원본을 없앤다 */
+    fun removeOriginal(scheduleId: Long) {
+        jdbc.update("DELETE FROM schedule_original_places WHERE schedule_id = ?", scheduleId)
+        jdbc.update(
+            "UPDATE schedules SET original_saved_at = NULL, original_route_description = NULL WHERE id = ?",
+            scheduleId,
+        )
+    }
+
     /** V5 전에 만든 일정처럼 이동 정보를 비운다 */
     fun clearMoves(scheduleId: Long) {
         jdbc.update(

@@ -107,6 +107,7 @@ class TripCommandService(
                 }
             }
         val forecasts = generating.forecasts.associateBy { it.date }
+        val savedAt = Instant.now(clock)
 
         (1..trip.dayCount).forEach { dayNumber ->
             val date = trip.startDate.plusDays(dayNumber - 1L)
@@ -136,6 +137,8 @@ class TripCommandService(
                         )
                     }
                 }
+            // AI가 처음 만든 일정을 원본으로 남긴다. PLAN-001로 덮어써도 [처음 일정으로 되돌리기]의 기준이 된다 (이슈 #45)
+            schedule.keepAsOriginal(savedAt)
             trip.addSchedule(schedule)
         }
 

@@ -74,6 +74,9 @@ class ScheduleService(
         withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
     }
 
+    /** PLAN-001 원본: TR-001로 AI가 처음 만든 일정 (이슈 #45) */
+    fun getOriginalSchedule(scheduleId: Long): ScheduleResponse = scheduleCommandService.getOriginalSchedule(scheduleId)
+
     /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장한다. 여행은 이미 COMPLETED로 저장돼 있다. */
     suspend fun refreshTripMoves(tripId: Long) = withContext(MDCContext()) {
         refreshMoves("tripId=$tripId") {
