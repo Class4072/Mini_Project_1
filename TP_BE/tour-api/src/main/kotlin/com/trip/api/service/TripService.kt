@@ -1,8 +1,10 @@
 package com.trip.api.service
 
-import com.trip.api.client.AiDailyWeather
-import com.trip.api.client.AiScheduleRequest
+import com.trip.api.client.AiRewriteReasonsResponse
 import com.trip.api.client.AiServiceClient
+import com.trip.api.dto.TripConditionChange
+import com.trip.api.dto.TripConditionsRequest
+import com.trip.api.dto.TripConditionsResponse
 import com.trip.api.dto.TripCreateRequest
 import com.trip.api.dto.TripDetailResponse
 import kotlinx.coroutines.Dispatchers
@@ -11,9 +13,10 @@ import kotlinx.coroutines.slf4j.MDCContext
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * TR-001 AI 일정 생성 오케스트레이션 (BACKEND.md 4장).
+ * TR-001 AI 일정 생성과 TR-003 조건(여행 조건 변경) 오케스트레이션 (BACKEND.md 4장).
  * DB 작업은 TripCommandService의 짧은 트랜잭션 두 번으로 나누고, 그 사이 AI 호출은 트랜잭션 밖에서 한다.
  * (AI 응답을 기다리는 동안 DB 커넥션을 잡고 있지 않도록)
  */
@@ -49,6 +52,51 @@ class TripService(
             detail
         }
 
+    /**
+     * TR-003 조건: 여행 조건 변경 (이슈 #43, decisions/0027). 무엇이 바뀌었는지 보고 일정을 맞춘다.
+     * - 지역·일자: TR-001처럼 AI로 일정을 다시 만든다 (요청이 AI 응답까지 기다린다). AI가 실패하면 예외가 나고
+     *   여행과 일정은 그대로다 (조건 변경과 일정 교체는 AI 응답을 받은 뒤 한 트랜잭션에서 한다).
+     * - 동행·인원·이동수단: 장소·순서는 두고 AI로 추천 이유·동선 설명을 다시 쓴다. AI가 실패해도 조건은 바꾸고
+     *   문구만 그대로 둔다 (descriptionsRefreshed = false). 이동수단이 바뀌면 이동 정보를 다시 계산한다.
+     */
+    suspend fun updateConditions(tripId: Long, request: TripConditionsRequest): TripConditionsResponse =
+        withContext(MDCContext()) {
+            val plan = withContext(Dispatchers.IO) { tripCommandService.planConditionChange(tripId, request) }
+            val (change, refreshed) =
+                when (plan) {
+                    is ConditionChangePlan.Unchanged -> TripConditionChange.UNCHANGED to true
+                    is ConditionChangePlan.Regenerate -> {
+                        val ai = aiServiceClient.generateSchedule(plan.generating.toAiRequest())
+                        withContext(Dispatchers.IO) { tripCommandService.regenerateSchedules(plan, ai) }
+                        scheduleService.refreshTripMoves(tripId)
+                        TripConditionChange.REGENERATED to true
+                    }
+                    is ConditionChangePlan.Rewrite -> {
+                        val rewritten = rewriteDescriptions(plan)
+                        val applied =
+                            withContext(Dispatchers.IO) { tripCommandService.applyConditionRewrite(plan, rewritten) }
+                        if (plan.transportChanged) scheduleService.refreshTripMoves(tripId)
+                        TripConditionChange.REWRITTEN to applied
+                    }
+                }
+            val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(tripId) }
+            log.info("여행 조건 변경 | tripId={}, change={}, descriptionsRefreshed={}", tripId, change, refreshed)
+            TripConditionsResponse(change, refreshed, detail)
+        }
+
+    // 문구는 보조 정보라 AI가 실패해도 조건 변경은 진행한다
+    private suspend fun rewriteDescriptions(plan: ConditionChangePlan.Rewrite): AiRewriteReasonsResponse? {
+        if (plan.aiRequest.dailySchedules.isEmpty()) return null
+        return try {
+            aiServiceClient.rewriteReasons(plan.aiRequest)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("여행 조건 변경 중 추천 이유 다시 쓰기 실패, 문구는 그대로 둠 | tripId={}, error={}", plan.tripId, e.message)
+            null
+        }
+    }
+
     // 요청이 취소된 경우에도 FAILED는 남긴다
     private suspend fun markFailed(tripId: Long, cause: Exception) {
         log.warn("여행 일정 생성 실패 | tripId={}, reason={}", tripId, cause.message)
@@ -57,22 +105,6 @@ class TripService(
                 .onFailure { log.error("여행 실패 상태 저장 실패 | tripId={}", tripId, it) }
         }
     }
-
-    private fun GeneratingTrip.toAiRequest(): AiScheduleRequest = AiScheduleRequest(
-        regionCodes = command.regionCodes,
-        startDate = command.startDate,
-        endDate = command.endDate,
-        companionType = command.companionType.name,
-        travelerCount = command.travelerCount,
-        transport = command.transport.name,
-        themes = command.themes.map { it.name },
-        placesPerDay = command.placesPerDay.name,
-        startTime = command.startTime.name,
-        dailyWeathers =
-        forecasts.map {
-            AiDailyWeather(it.date, it.condition.name, it.temperature, it.precipitationProbability)
-        },
-    )
 
     companion object {
         private val log = LoggerFactory.getLogger(TripService::class.java)
