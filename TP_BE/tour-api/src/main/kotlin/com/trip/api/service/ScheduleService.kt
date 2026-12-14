@@ -385,7 +385,15 @@ class ScheduleService(
                     val transport = schedule.trip.transport
                     val placeInputs =
                         if (request.places != null) {
-                            val ids = request.places.map { requireNotNull(it.placeId) }.toSet()
+                            val rawIds = request.places.map { requireNotNull(it.placeId) }
+                            val duplicates = rawIds.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+                            if (duplicates.isNotEmpty()) {
+                                throw BusinessException(
+                                    ErrorCode.INVALID_REQUEST,
+                                    "중복된 장소가 포함되어 있습니다: ${duplicates.sorted()}",
+                                )
+                            }
+                            val ids = rawIds.toSet()
                             val placesById =
                                 if (ids.isEmpty()) {
                                     emptyMap()
@@ -397,6 +405,14 @@ class ScheduleService(
                                 throw BusinessException(
                                     ErrorCode.PLACE_NOT_FOUND,
                                     "존재하지 않는 장소가 포함되어 있습니다: ${missing.sorted()}",
+                                )
+                            }
+                            val schedulePlaceIds = schedule.places.map { it.place.id }.toSet()
+                            val notInSchedule = ids - schedulePlaceIds
+                            if (notInSchedule.isNotEmpty()) {
+                                throw BusinessException(
+                                    ErrorCode.INVALID_REQUEST,
+                                    "해당 일정에 속하지 않은 장소가 포함되어 있습니다: ${notInSchedule.sorted()}",
                                 )
                             }
                             request.places.map { item ->

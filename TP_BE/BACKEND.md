@@ -80,7 +80,7 @@ flowchart TD
 | **TR-004** 여행 삭제 | `DELETE` | `/api/v1/trips/{tripId}` | 여행 삭제 |
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
 | **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
-| **PLAN-001 최적화** 하루 동선 최적화 | `POST` | `/api/v1/schedules/{scheduleId}/optimize` | [동선 최적화 다시 하기]·AI 제안 문구 조회 |
+| **PLAN-001 최적화** 하루 동선 최적화 | `POST` | `/api/v1/schedules/{scheduleId}/optimize` | [동선 최적화 다시 하기]·이동 절감 템플릿 제안 문구 조회 |
 | **PLAN-001 원본** 처음 만든 일정 조회 | `GET` | `/api/v1/schedules/{scheduleId}/original` | [처음 일정으로 되돌리기]의 기준 (AI 생성본) |
 | **E-23 대체 추천** 대체 장소 추천 | `GET` | `/api/v1/schedules/{scheduleId}/alternatives` | 일정 편집 [대체] 화면 맞춤 장소 후보 조회 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
@@ -265,6 +265,13 @@ TR-001로 AI가 처음 만든 그날 일정을 돌려줍니다 (이슈 #45, V6).
   - **고정 규칙**: `pinFirst`(기본 `true`)면 첫 번째 장소가 고정되고, 개별 항목에 `fixed: true`를 주면 해당 위치가 고정됩니다.
 - 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`.
   - 실제 도로/추정 계산 기준으로도 이동이 줄어들지 않거나 장소가 2곳 이하이면 원래 순서를 유지하고 `suggestion`은 `null`입니다 (장소 2곳일 때 `before*`·`after*`에는 1개 구간 이동 합계를 동일하게 채움).
+- 요청 검증 및 오류 코드:
+  - `places`에는 현재 해당 일정(`schedule.places`)에 속한 장소만 중복 없이 포함할 수 있습니다.
+  - `404 SCHEDULE_NOT_FOUND`: 존재하지 않거나 삭제된 일정
+  - `400 PLACE_NOT_FOUND`: 존재하지 않거나 삭제된 장소 ID 포함
+  - `400 INVALID_REQUEST`: `placeId` 누락, 21곳 초과, 중복된 장소 ID 포함, 현재 일정에 속하지 않은 장소 ID 포함
+  - `502 AI_SERVICE_ERROR` / `AI_INVALID_RESPONSE`: AI 서비스 호출 실패 또는 응답 파싱 오류
+  - `504 AI_SERVICE_TIMEOUT`: AI 서비스 응답 시간 초과(`AI_SERVICE_TIMEOUT_SECONDS`)
 
 #### E-23 대체 추천 `GET /api/v1/schedules/{scheduleId}/alternatives` — 장소 대체 추천
 

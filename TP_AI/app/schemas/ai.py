@@ -349,7 +349,7 @@ class AIOptimizeResponse(BaseModel):
     beforeTotalDistanceMeters: int = Field(..., description="최적화 전 총 이동 거리 (m)")
     afterTotalMoveMinutes: int = Field(..., description="최적화 후 총 이동 시간 (분)")
     afterTotalDistanceMeters: int = Field(..., description="최적화 후 총 이동 거리 (m)")
-    suggestion: Optional[str] = Field(None, description="AI 한 문장 제안 (예: '섭지코지는 광치기해변 바로 다음 순서가 28분 더 짧아요')")
+    suggestion: Optional[str] = Field(None, description="직선거리 기준 템플릿 한 문장 제안 (예: '섭지코지는 광치기해변 바로 다음 순서가 28분 더 짧아요')")
 
 
 # ==============================================================================
