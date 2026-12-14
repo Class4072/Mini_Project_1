@@ -1,0 +1,60 @@
+package com.trip.api.config
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.trip.api.common.ApiResponse
+import com.trip.api.common.ErrorCode
+import com.trip.api.security.JwtAuthenticationFilter
+import com.trip.api.security.OAuth2FailureHandler
+import com.trip.api.security.OAuth2SuccessHandler
+import jakarta.servlet.http.HttpServletResponse
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.MediaType
+import org.springframework.security.config.annotation.web.builders.HttpSecurity
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
+import org.springframework.security.config.http.SessionCreationPolicy
+import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
+
+@Configuration
+@EnableWebSecurity
+class SecurityConfig(
+    private val jwtAuthenticationFilter: JwtAuthenticationFilter,
+    private val oAuth2SuccessHandler: OAuth2SuccessHandler,
+    private val oAuth2FailureHandler: OAuth2FailureHandler,
+    private val objectMapper: ObjectMapper,
+) {
+    @Bean
+    fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
+        http
+            .csrf { it.disable() }
+            .formLogin { it.disable() }
+            .httpBasic { it.disable() }
+            .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
+            .exceptionHandling { exceptions ->
+                exceptions.authenticationEntryPoint { _, response, _ ->
+                    response.status = HttpServletResponse.SC_UNAUTHORIZED
+                    response.contentType = MediaType.APPLICATION_JSON_VALUE
+                    response.characterEncoding = Charsets.UTF_8.name()
+                    val body = ApiResponse.error(ErrorCode.UNAUTHORIZED.name, ErrorCode.UNAUTHORIZED.message)
+                    response.writer.write(objectMapper.writeValueAsString(body))
+                }
+            }
+            .authorizeHttpRequests { auth ->
+                auth
+                    .requestMatchers("/api/v1/auth/me", "/api/v1/users/me").authenticated()
+                    .anyRequest().permitAll()
+            }
+            .oauth2Login { oauth2 ->
+                // nginx가 /api/만 BE로 전달하므로 OAuth2 인가·콜백 경로를 /api/v1/auth 하위에 둔다 (이슈 #70)
+                oauth2
+                    .authorizationEndpoint { it.baseUri("/api/v1/auth/oauth2") }
+                    .redirectionEndpoint { it.baseUri("/api/v1/auth/callback/*") }
+                    .successHandler(oAuth2SuccessHandler)
+                    .failureHandler(oAuth2FailureHandler)
+            }
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter::class.java)
+
+        return http.build()
+    }
+}
