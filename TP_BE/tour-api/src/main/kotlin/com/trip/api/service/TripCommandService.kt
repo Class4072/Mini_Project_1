@@ -15,6 +15,8 @@ import com.trip.api.dto.TripConditionsRequest
 import com.trip.api.dto.TripCreateRequest
 import com.trip.api.dto.TripResponse
 import com.trip.api.dto.TripUpdateRequest
+import com.trip.api.security.TripOwner
+import com.trip.api.security.TripOwnership
 import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.region.RegionRepository
 import com.trip.core.domain.schedule.Schedule
@@ -54,7 +56,11 @@ class TripCommandService(
      * 지역이 여러 개면 모두 trip_regions에 저장하고, 날씨는 대표 지역(첫 지역) 것을 쓴다.
      */
     @Transactional
-    fun createGeneratingTrip(request: TripCreateRequest, userId: Long? = null): GeneratingTrip {
+    fun createGeneratingTrip(
+        request: TripCreateRequest,
+        userId: Long? = null,
+        guestId: String? = null,
+    ): GeneratingTrip {
         val command = request.toCommand()
         validate(command)
         val regions = regionResolver.resolveAll(command.regionCodes)
@@ -72,6 +78,7 @@ class TripCommandService(
                     placesPerDay = command.placesPerDay,
                     startTime = command.startTime,
                     userId = userId,
+                    guestId = guestId,
                 ),
             )
         val forecasts = forecastsOf(mainRegion.regionCode, command.startDate, command.endDate)
@@ -190,8 +197,13 @@ class TripCommandService(
      * 취향·하루 장소 수·시작 시각은 이 API로 바꾸지 않고 여행에 저장된 값을 쓴다.
      */
     @Transactional(readOnly = true)
-    fun planConditionChange(tripId: Long, request: TripConditionsRequest): ConditionChangePlan {
+    fun planConditionChange(
+        tripId: Long,
+        request: TripConditionsRequest,
+        owner: TripOwner? = null,
+    ): ConditionChangePlan {
         val trip = findCompletedTrip(tripId)
+        owner?.let { TripOwnership.verify(trip, it) }
         val command =
             TripCreateCommand(
                 regionCodes = requireNotNull(request.regionCodes).map { it.trim() }.distinct(),
@@ -362,8 +374,9 @@ class TripCommandService(
 
     /** TR-003 */
     @Transactional
-    fun updateTrip(tripId: Long, request: TripUpdateRequest): TripResponse {
+    fun updateTrip(tripId: Long, request: TripUpdateRequest, owner: TripOwner? = null): TripResponse {
         val trip = findActiveTrip(tripId)
+        owner?.let { TripOwnership.verify(trip, it) }
         trip.updateInfo(
             title = requireNotNull(request.title).trim(),
             memo = request.memo?.trim()?.ifBlank { null },
@@ -373,8 +386,10 @@ class TripCommandService(
 
     /** TR-004 Soft Delete. 하위 일정은 여행과 함께 보이지 않게 된다. */
     @Transactional
-    fun deleteTrip(tripId: Long): CommonResultResponse {
-        findActiveTrip(tripId).delete(Instant.now(clock))
+    fun deleteTrip(tripId: Long, owner: TripOwner? = null): CommonResultResponse {
+        val trip = findActiveTrip(tripId)
+        owner?.let { TripOwnership.verify(trip, it) }
+        trip.delete(Instant.now(clock))
         log.info("여행 삭제 | tripId={}", tripId)
         return CommonResultResponse(tripId)
     }

@@ -3,6 +3,7 @@ package com.trip.api.service
 import com.trip.api.common.BusinessException
 import com.trip.api.common.ErrorCode
 import com.trip.api.dto.TripDetailResponse
+import com.trip.api.security.TripOwner
 import com.trip.api.service.export.TripExcelWriter
 import com.trip.api.service.export.TripPdfWriter
 import com.trip.api.service.export.displayTitle
@@ -22,20 +23,23 @@ class ExportService(
     private val excelWriter: TripExcelWriter,
     private val pdfWriter: TripPdfWriter,
 ) {
-    fun exportExcel(scheduleId: Long): ExportFile = export(scheduleId, "xlsx", XLSX, excelWriter::write)
+    fun exportExcel(scheduleId: Long, owner: TripOwner? = null): ExportFile =
+        export(scheduleId, "xlsx", XLSX, owner, excelWriter::write)
 
-    fun exportPdf(scheduleId: Long): ExportFile = export(scheduleId, "pdf", MediaType.APPLICATION_PDF, pdfWriter::write)
+    fun exportPdf(scheduleId: Long, owner: TripOwner? = null): ExportFile =
+        export(scheduleId, "pdf", MediaType.APPLICATION_PDF, owner, pdfWriter::write)
 
     private fun export(
         scheduleId: Long,
         extension: String,
         mediaType: MediaType,
+        owner: TripOwner?,
         writer: (TripDetailResponse) -> ByteArray,
     ): ExportFile {
         val tripId =
             scheduleRepository.findActiveById(scheduleId)?.trip?.id
                 ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-        val detail = tripQueryService.getTripDetail(tripId)
+        val detail = tripQueryService.getTripDetail(tripId, owner)
         val bytes =
             try {
                 writer(detail)

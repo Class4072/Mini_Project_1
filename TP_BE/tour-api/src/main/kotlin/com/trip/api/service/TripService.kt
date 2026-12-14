@@ -7,6 +7,7 @@ import com.trip.api.dto.TripConditionsRequest
 import com.trip.api.dto.TripConditionsResponse
 import com.trip.api.dto.TripCreateRequest
 import com.trip.api.dto.TripDetailResponse
+import com.trip.api.security.TripOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.slf4j.MDCContext
@@ -27,11 +28,15 @@ class TripService(
     private val aiServiceClient: AiServiceClient,
     private val scheduleService: ScheduleService,
 ) {
-    suspend fun createTripWithAiSchedule(request: TripCreateRequest, userId: Long? = null): TripDetailResponse =
-        // 코루틴이 스레드를 옮겨 다녀도 로그의 traceId가 유지되도록 MDC를 넘긴다
+    suspend fun createTripWithAiSchedule(
+        request: TripCreateRequest,
+        userId: Long? = null,
+        guestId: String? = null,
+    ): TripDetailResponse = // 코루틴이 스레드를 옮겨 다녀도 로그의 traceId가 유지되도록 MDC를 넘긴다
         withContext(MDCContext()) {
             val startedAt = System.nanoTime()
-            val generating = withContext(Dispatchers.IO) { tripCommandService.createGeneratingTrip(request, userId) }
+            val generating =
+                withContext(Dispatchers.IO) { tripCommandService.createGeneratingTrip(request, userId, guestId) }
             val placesCount =
                 try {
                     val aiResponse = aiServiceClient.generateSchedule(generating.toAiRequest())
@@ -59,30 +64,33 @@ class TripService(
      * - 동행·인원·이동수단: 장소·순서는 두고 AI로 추천 이유·동선 설명을 다시 쓴다. AI가 실패해도 조건은 바꾸고
      *   문구만 그대로 둔다 (descriptionsRefreshed = false). 이동수단이 바뀌면 이동 정보를 다시 계산한다.
      */
-    suspend fun updateConditions(tripId: Long, request: TripConditionsRequest): TripConditionsResponse =
-        withContext(MDCContext()) {
-            val plan = withContext(Dispatchers.IO) { tripCommandService.planConditionChange(tripId, request) }
-            val (change, refreshed) =
-                when (plan) {
-                    is ConditionChangePlan.Unchanged -> TripConditionChange.UNCHANGED to true
-                    is ConditionChangePlan.Regenerate -> {
-                        val ai = aiServiceClient.generateSchedule(plan.generating.toAiRequest())
-                        withContext(Dispatchers.IO) { tripCommandService.regenerateSchedules(plan, ai) }
-                        scheduleService.refreshTripMoves(tripId)
-                        TripConditionChange.REGENERATED to true
-                    }
-                    is ConditionChangePlan.Rewrite -> {
-                        val rewritten = rewriteDescriptions(plan)
-                        val applied =
-                            withContext(Dispatchers.IO) { tripCommandService.applyConditionRewrite(plan, rewritten) }
-                        if (plan.transportChanged) scheduleService.refreshTripMoves(tripId)
-                        TripConditionChange.REWRITTEN to applied
-                    }
+    suspend fun updateConditions(
+        tripId: Long,
+        request: TripConditionsRequest,
+        owner: TripOwner? = null,
+    ): TripConditionsResponse = withContext(MDCContext()) {
+        val plan = withContext(Dispatchers.IO) { tripCommandService.planConditionChange(tripId, request, owner) }
+        val (change, refreshed) =
+            when (plan) {
+                is ConditionChangePlan.Unchanged -> TripConditionChange.UNCHANGED to true
+                is ConditionChangePlan.Regenerate -> {
+                    val ai = aiServiceClient.generateSchedule(plan.generating.toAiRequest())
+                    withContext(Dispatchers.IO) { tripCommandService.regenerateSchedules(plan, ai) }
+                    scheduleService.refreshTripMoves(tripId)
+                    TripConditionChange.REGENERATED to true
                 }
-            val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(tripId) }
-            log.info("여행 조건 변경 | tripId={}, change={}, descriptionsRefreshed={}", tripId, change, refreshed)
-            TripConditionsResponse(change, refreshed, detail)
-        }
+                is ConditionChangePlan.Rewrite -> {
+                    val rewritten = rewriteDescriptions(plan)
+                    val applied =
+                        withContext(Dispatchers.IO) { tripCommandService.applyConditionRewrite(plan, rewritten) }
+                    if (plan.transportChanged) scheduleService.refreshTripMoves(tripId)
+                    TripConditionChange.REWRITTEN to applied
+                }
+            }
+        val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(tripId) }
+        log.info("여행 조건 변경 | tripId={}, change={}, descriptionsRefreshed={}", tripId, change, refreshed)
+        TripConditionsResponse(change, refreshed, detail)
+    }
 
     // 문구는 보조 정보라 AI가 실패해도 조건 변경은 진행한다
     private suspend fun rewriteDescriptions(plan: ConditionChangePlan.Rewrite): AiRewriteReasonsResponse? {

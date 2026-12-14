@@ -4,6 +4,8 @@ import com.trip.api.common.BusinessException
 import com.trip.api.common.ErrorCode
 import com.trip.api.dto.TripDetailResponse
 import com.trip.api.dto.TripSummaryResponse
+import com.trip.api.security.TripOwner
+import com.trip.api.security.TripOwnership
 import com.trip.core.domain.region.RegionRepository
 import com.trip.core.domain.trip.TripRepository
 import org.springframework.stereotype.Service
@@ -25,9 +27,10 @@ class TripQueryService(private val tripRepository: TripRepository, private val r
      * TR-002. 일정·방문 장소·장소 정보는 default_batch_fetch_size(100)로 묶어서 읽는다.
      * (여행 1건 + 일정 + 방문 장소 + 장소, 일정 수와 상관없이 쿼리 몇 번으로 끝남)
      */
-    fun getTripDetail(tripId: Long): TripDetailResponse {
+    fun getTripDetail(tripId: Long, owner: TripOwner? = null): TripDetailResponse {
         val trip =
             tripRepository.findByIdAndDeletedAtIsNull(tripId) ?: throw BusinessException(ErrorCode.TRIP_NOT_FOUND)
+        owner?.let { TripOwnership.verify(trip, it) }
         return TripDetailResponse.of(trip, regionRepository.findAllById(trip.regionCodes))
     }
 }
