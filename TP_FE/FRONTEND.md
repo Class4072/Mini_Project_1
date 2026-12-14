@@ -65,6 +65,7 @@ open http://localhost:5173
 
 - 새 worktree 에는 `TP_FE/.env.local` 이 없다. 지도 키(`VITE_KAKAO_MAP_API_KEY`)는 각자 직접 넣는다 (배포본은 저장소 루트 `.env` 의 값을 빌드 때 사용).
 - BE 없이 mock 응답으로 볼 때는 1단계를 `VITE_USE_MOCK=true npm run dev` 로 띄운다.
+  - mock 일정 생성은 3초 걸린다. 생성 중 화면을 오래 보려면 브라우저 콘솔에서 `localStorage.setItem("tp.mock.generateDelayMs", "40000")` (되돌리기: `removeItem`).
 - `/api` 는 맥미니의 Vite proxy 를 거쳐 맥미니에 배포된 BE(`localhost:8080`)로 간다. 로컬 코드가 아니라 배포된 develop 기준 BE 다.
 - 카카오맵 JavaScript 키의 사이트 도메인에 `http://localhost:5173` 이 등록돼 있어야 지도가 뜬다.
 - 작업이 끝나면 맥미니의 dev 서버(`Ctrl+C`)와 맥북의 터널을 모두 종료한다.
@@ -119,6 +120,8 @@ TP_FE/
 4. 일정 만들기 → 생성 중 화면 → `/itinerary/:id`
 
 답한 내용은 칩으로 쌓이고 칩을 누르면 해당 질문으로 돌아간다. 생성 중에는 답을 바꿀 수 없다.
+
+생성 중 화면(F-25): 공용 `components/GeneratingOverlay` 가 질문 패널과 지도를 함께 덮고(헤더 제외) 덮인 영역은 `inert`. 지난 시간에 따라 단계 문구(0·15·30·75초, 마지막에서 멈춤)와 "N초"/"N분 N초"를 보이고 진행률은 보이지 않는다. [취소]는 요청만 끊고(`AbortController`, 서버 생성은 계속됨) 답을 그대로 둔 채 [일정 만들기]로 포커스를 돌린다. Esc 로는 취소하지 않는다. 생성 중에만 `beforeunload` 경고, 화면을 떠나면 요청을 끊고 늦게 온 응답은 무시한다.
 
 ### 5.2 일정 편집 (순서 변경·삭제·저장)
 
