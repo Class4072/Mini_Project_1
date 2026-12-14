@@ -13,6 +13,7 @@ import org.springframework.security.web.authentication.AuthenticationSuccessHand
 import org.springframework.stereotype.Component
 import org.springframework.web.util.UriComponentsBuilder
 
+/** OAuth2 로그인 성공 시 회원 조회·가입 및 쿠키 발급 후 FE 콜백으로 리다이렉트한다 (결정 0029) */
 @Component
 class OAuth2SuccessHandler(private val authService: AuthService, private val authProperties: AuthProperties) :
     AuthenticationSuccessHandler {
@@ -30,6 +31,7 @@ class OAuth2SuccessHandler(private val authService: AuthService, private val aut
     }
 }
 
+/** OAuth2 로그인 실패 시 FE 콜백에 ?error=oauth2_failed 쿼리를 붙여 리다이렉트한다 */
 @Component
 class OAuth2FailureHandler(private val authProperties: AuthProperties) : AuthenticationFailureHandler {
     override fun onAuthenticationFailure(

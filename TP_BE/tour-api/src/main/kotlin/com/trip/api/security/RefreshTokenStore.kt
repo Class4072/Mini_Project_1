@@ -24,6 +24,7 @@ class RedisRefreshTokenStore(private val redisTemplate: StringRedisTemplate) : R
     override fun save(userId: Long, tokenId: String, ttlSeconds: Long) {
         val ttl = Duration.ofSeconds(ttlSeconds)
         redisTemplate.opsForValue().set(tokenKey(userId, tokenId), "1", ttl)
+        // 탈퇴 시 KEYS 스캔 없이 사용자 토큰을 일괄 삭제하기 위해 tokenId를 Set 인덱스에 함께 둔다
         val index = indexKey(userId)
         redisTemplate.opsForSet().add(index, tokenId)
         redisTemplate.expire(index, ttl)

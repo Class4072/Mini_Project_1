@@ -45,6 +45,7 @@ class AuthService(
         }
     }
 
+    /** 로그인·토큰 재발급 공용: 기기별 tokenId로 Refresh를 저장한 뒤 Access/Refresh 쿠키를 함께 내려준다 */
     fun issueTokensAndSetCookies(user: User, response: HttpServletResponse) {
         val tokenId = UUID.randomUUID().toString()
         refreshTokenStore.save(user.id, tokenId, authProperties.refreshExpirationSeconds)
@@ -93,6 +94,7 @@ class AuthService(
         authCookieManager.clearAuthCookies(response)
     }
 
+    /** 탈퇴(soft delete): deleted_at 기록 후 모든 기기의 Refresh 토큰과 현재 쿠키를 즉시 무효화한다 */
     @Transactional
     fun withdraw(principal: AuthPrincipal, response: HttpServletResponse) {
         val user = userRepository.findByIdAndDeletedAtIsNull(principal.userId)

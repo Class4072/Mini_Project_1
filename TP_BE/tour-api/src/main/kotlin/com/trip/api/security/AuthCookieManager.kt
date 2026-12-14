@@ -33,6 +33,7 @@ class AuthCookieManager(private val properties: AuthProperties) {
     private fun extractCookie(request: HttpServletRequest, name: String): String? =
         request.cookies?.firstOrNull { it.name == name }?.value?.takeIf { it.isNotBlank() }
 
+    // HttpOnly로 JS 접근을 막고, OAuth2 외부 리다이렉트 복귀 시에도 쿠키가 전달되도록 SameSite=Lax를 쓴다
     private fun buildCookie(name: String, value: String, maxAgeSeconds: Long): ResponseCookie =
         ResponseCookie.from(name, value)
             .httpOnly(true)

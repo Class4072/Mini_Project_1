@@ -13,6 +13,7 @@ import java.time.Instant
 import java.util.Date
 import javax.crypto.SecretKey
 
+/** Access/Refresh JWT 발급 및 서명·타입 검증기 (A-02) */
 @Component
 class JwtTokenProvider(private val properties: AuthProperties) {
     private val signingKey: SecretKey by lazy {
@@ -46,6 +47,7 @@ class JwtTokenProvider(private val properties: AuthProperties) {
             .compact()
     }
 
+    /** Access/Refresh 토큰을 type 클레임으로 구분해 교차 사용을 막는다 */
     fun parseAccessToken(token: String): AccessTokenClaims? {
         val claims = parseClaims(token) ?: return null
         if (claims[CLAIM_TYPE] != TYPE_ACCESS) return null
@@ -64,6 +66,7 @@ class JwtTokenProvider(private val properties: AuthProperties) {
         return RefreshTokenClaims(userId = userId, tokenId = tokenId)
     }
 
+    /** 서명 불일치·만료·형식 오류는 필터/서비스에서 401로 처리하도록 null을 돌려준다 */
     private fun parseClaims(token: String): Claims? = try {
         Jwts.parser()
             .verifyWith(signingKey)

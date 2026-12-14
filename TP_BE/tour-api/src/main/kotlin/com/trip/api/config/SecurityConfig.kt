@@ -27,10 +27,12 @@ class SecurityConfig(
     @Bean
     fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
         http
+            // SameSite=Lax HttpOnly 쿠키 기반의 무상태(Stateless) JWT API이므로 세션·폼 로그인·CSRF를 끈다
             .csrf { it.disable() }
             .formLogin { it.disable() }
             .httpBasic { it.disable() }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
+            // 미인증 요청 시 HTML 로그인 페이지 리다이렉트 대신 공통 ApiResponse(401) JSON을 내려준다
             .exceptionHandling { exceptions ->
                 exceptions.authenticationEntryPoint { _, response, _ ->
                     response.status = HttpServletResponse.SC_UNAUTHORIZED
@@ -40,6 +42,7 @@ class SecurityConfig(
                     response.writer.write(objectMapper.writeValueAsString(body))
                 }
             }
+            // 인증이 꼭 필요한 경로만 잠그고 나머지는 permitAll()로 두어 비회원 이용 및 404 처리를 유지한다
             .authorizeHttpRequests { auth ->
                 auth
                     .requestMatchers("/api/v1/auth/me", "/api/v1/users/me").authenticated()
