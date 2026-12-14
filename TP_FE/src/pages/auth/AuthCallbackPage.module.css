@@ -1,0 +1,38 @@
+.screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 96px 24px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 440px;
+  padding: 40px 32px;
+  border-radius: var(--radius-xl);
+  background-color: var(--color-surface);
+  text-align: center;
+  box-shadow: var(--shadow-md);
+}
+
+.title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.description {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--color-ink-soft);
+}
+
+.code {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--color-ink-soft);
+}
