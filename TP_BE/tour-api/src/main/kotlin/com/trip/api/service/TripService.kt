@@ -27,11 +27,11 @@ class TripService(
     private val aiServiceClient: AiServiceClient,
     private val scheduleService: ScheduleService,
 ) {
-    suspend fun createTripWithAiSchedule(request: TripCreateRequest): TripDetailResponse =
+    suspend fun createTripWithAiSchedule(request: TripCreateRequest, userId: Long? = null): TripDetailResponse =
         // 코루틴이 스레드를 옮겨 다녀도 로그의 traceId가 유지되도록 MDC를 넘긴다
         withContext(MDCContext()) {
             val startedAt = System.nanoTime()
-            val generating = withContext(Dispatchers.IO) { tripCommandService.createGeneratingTrip(request) }
+            val generating = withContext(Dispatchers.IO) { tripCommandService.createGeneratingTrip(request, userId) }
             val placesCount =
                 try {
                     val aiResponse = aiServiceClient.generateSchedule(generating.toAiRequest())

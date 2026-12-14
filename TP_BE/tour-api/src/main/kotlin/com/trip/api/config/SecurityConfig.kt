@@ -9,6 +9,7 @@ import com.trip.api.security.OAuth2SuccessHandler
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
@@ -46,6 +47,7 @@ class SecurityConfig(
             .authorizeHttpRequests { auth ->
                 auth
                     .requestMatchers("/api/v1/auth/me", "/api/v1/users/me").authenticated()
+                    .requestMatchers(HttpMethod.GET, "/api/v1/trips").authenticated()
                     .anyRequest().permitAll()
             }
             .oauth2Login { oauth2 ->
