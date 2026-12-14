@@ -103,7 +103,8 @@ function ItineraryView({ trip }) {
   const optimizing = optimize.status[dayIndex] === OPTIMIZE_STATUS.LOADING;
   const optimizeResult = optimize.results[dayIndex] ?? null; // 지금 순서가 결과 순서일 때만 있다
   const optimizedApplied = optimizeResult?.changed === true;
-  // 저장 중·최적화 중에는 드래그·삭제를 막는다
+  // 저장 중·최적화 중에는 드래그·삭제를 막는다. 최적화 중에는 저장·적용도 막는다(optimizing 전달),
+  // 저장 중에는 최적화 시작을 막는다(OptimizePanel disabled·RouteSummaryCard restoreDisabled) — 결정 0030 8항
   const editLocked = saving || optimizing;
   const selectedPlace = day.places.find((place) => place.uid === selectedUid) ?? null;
   const showPopup = popupOpen && selectedPlace !== null;
@@ -198,6 +199,7 @@ function ItineraryView({ trip }) {
         compact={viewportWidth < COMPACT_HEADER_WIDTH}
         canSave={hasChanges}
         saving={saving}
+        optimizing={optimizing}
         onSave={handleSaveAll}
       />
       <SaveStatus
@@ -235,6 +237,7 @@ function ItineraryView({ trip }) {
           {day.dirty && (
             <RouteChangeNotice
               saving={saving}
+              optimizing={optimizing}
               restoresInitial={day.restoresInitial === true}
               status={preview.status[dayIndex]}
               before={baseDays[dayIndex] ?? null}

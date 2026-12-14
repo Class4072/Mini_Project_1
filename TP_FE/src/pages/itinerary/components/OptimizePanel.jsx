@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { OPTIMIZE_FAILED_MESSAGE } from "../../../features/itinerary/scheduleApi";
-import { OPTIMIZE_STATUS } from "../../../features/itinerary/useScheduleOptimize";
+import { OPTIMIZE_LOCK_TEXT, OPTIMIZE_STATUS } from "../../../features/itinerary/useScheduleOptimize";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 import styles from "./OptimizePanel.module.css";
 
@@ -80,7 +80,12 @@ export default function OptimizePanel({
       </fieldset>
 
       <div className={styles.status} aria-live="polite">
-        {loading && <p className={styles.body}>가장 짧은 순서를 찾고 있어요…</p>}
+        {loading && (
+          <>
+            <p className={styles.body}>가장 짧은 순서를 찾고 있어요…</p>
+            <p className={styles.body}>{OPTIMIZE_LOCK_TEXT}</p>
+          </>
+        )}
         {failed && <p className={styles.error}>{error || OPTIMIZE_FAILED_MESSAGE}</p>}
         {alreadyOptimal && <p className={styles.body}>{ALREADY_OPTIMAL_TEXT}</p>}
       </div>

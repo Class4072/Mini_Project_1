@@ -5,6 +5,7 @@ import { getTrip } from "../../features/itinerary/tripApi";
 import { MOCK_DELAY_MS, MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
 import { toTripView } from "../../features/itinerary/toTripView";
 import { PREVIEW_DEBOUNCE_MS } from "../../features/itinerary/useSchedulePreview";
+import { OPTIMIZE_LOCK_TEXT } from "../../features/itinerary/useScheduleOptimize";
 import { loadMapSdk } from "../../features/map/mapProvider";
 import { ALREADY_OPTIMAL_TEXT } from "./components/OptimizePanel";
 import { SUGGESTION_NOTE_TEXT } from "./components/RouteChangeNotice";
@@ -54,6 +55,22 @@ const optimizeButton = () =>
 const cardNames = () =>
   screen.getAllByRole("button", { name: /^\d번 / }).map((b) => b.getAttribute("aria-label"));
 const handles = () => screen.queryAllByRole("button", { name: "순서 변경" });
+const headerSave = () =>
+  within(screen.getByRole("banner")).getByRole("button", { name: /^(저장|저장 중…)$/ });
+const applyButton = () =>
+  within(notice()).getByRole("button", { name: /^(이대로 적용|저장 중…)$/ });
+const panelRun = () => within(panel()).getByRole("button", { name: /^(최적화|최적화 중…|다시 시도)$/ });
+
+// 2일차에서 순서를 하나 바꿔(저장·적용 버튼이 보이게) 최적화 패널을 연다
+async function openDirtyDay2Panel() {
+  await renderReady();
+  fireEvent.click(screen.getByRole("tab", { name: /^2일차/ }));
+  drag("102-2002", "102-2003"); // 광치기해변 ↔ 섭지코지
+  expect(headerSave()).not.toBeDisabled();
+  expect(applyButton()).not.toBeDisabled();
+  fireEvent.click(optimizeButton());
+  expect(panel()).toBeInTheDocument();
+}
 
 async function renderReady() {
   getTrip.mockResolvedValue(toTripView(MOCK_TRIP));
@@ -236,6 +253,65 @@ describe("ItineraryPage 동선 최적화 (#42)", () => {
     fireEvent.click(screen.getByRole("tab", { name: /^2일차/ }));
     expect(cardNames()).toEqual(DAY2_SAVED);
     expect(notice()).not.toBeInTheDocument();
+  });
+
+  describe("잠금 (결정 0030 8항, #77 리뷰)", () => {
+    it("최적화 대기 중 [저장]·[이대로 적용]·드래그·삭제 잠금과 안내 → 응답 성공 후 다시 활성", async () => {
+      await openDirtyDay2Panel();
+      runWithoutFixed();
+
+      expect(headerSave()).toBeDisabled();
+      expect(headerSave()).toHaveAttribute("title", OPTIMIZE_LOCK_TEXT);
+      expect(applyButton()).toBeDisabled();
+      expect(applyButton()).toHaveAttribute("title", OPTIMIZE_LOCK_TEXT);
+      expect(panel()).toHaveTextContent(OPTIMIZE_LOCK_TEXT);
+      expect(handles().every((h) => h.disabled)).toBe(true);
+      expect(screen.getByRole("button", { name: "일정에서 삭제" })).toBeDisabled();
+      // 되돌리기는 막지 않는다 (누르면 순서가 바뀌어 요청이 취소된다)
+      expect(within(notice()).getByRole("button", { name: "기존 순서로 되돌리기" })).not.toBeDisabled();
+
+      await advance(MOCK_DELAY_MS);
+      expect(cardNames()).toEqual(DAY2_OPTIMIZED);
+      expect(headerSave()).not.toBeDisabled();
+      expect(headerSave()).not.toHaveAttribute("title");
+      expect(applyButton()).not.toBeDisabled();
+      expect(applyButton()).not.toHaveAttribute("title");
+      expect(handles().every((h) => !h.disabled)).toBe(true);
+      expect(screen.getByRole("button", { name: "일정에서 삭제" })).not.toBeDisabled();
+    });
+
+    it("최적화 실패 후 [저장]·[이대로 적용]이 다시 활성", async () => {
+      jest
+        .spyOn(scheduleMock, "optimizeScheduleMock")
+        .mockImplementationOnce(() => Promise.reject(new Error("AI 서비스에 연결할 수 없습니다.")));
+      await openDirtyDay2Panel();
+      runWithoutFixed();
+      expect(headerSave()).toBeDisabled();
+
+      await advance(0);
+      expect(panel()).toHaveTextContent("AI 서비스에 연결할 수 없습니다.");
+      expect(panel()).not.toHaveTextContent(OPTIMIZE_LOCK_TEXT);
+      expect(headerSave()).not.toBeDisabled();
+      expect(applyButton()).not.toBeDisabled();
+      expect(handles().every((h) => !h.disabled)).toBe(true);
+    });
+
+    it("저장 중에는 최적화를 시작할 수 없다 (패널 [최적화]·카드 버튼)", async () => {
+      const optimizeSpy = jest.spyOn(scheduleMock, "optimizeScheduleMock");
+      await openDirtyDay2Panel();
+      fireEvent.click(headerSave());
+
+      expect(headerSave()).toHaveTextContent("저장 중…");
+      expect(panelRun()).toBeDisabled();
+      expect(optimizeButton()).toBeDisabled();
+      fireEvent.click(panelRun());
+      expect(optimizeSpy).not.toHaveBeenCalled();
+
+      await advance(MOCK_DELAY_MS);
+      expect(screen.getByText("저장했어요")).toBeInTheDocument();
+      expect(panelRun()).not.toBeDisabled();
+      expect(optimizeButton()).not.toBeDisabled();
+    });
   });
 
   it("2곳 이하인 일차는 버튼 비활성 (3곳은 된다)", async () => {

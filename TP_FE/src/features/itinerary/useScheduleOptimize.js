@@ -5,6 +5,9 @@ import { isAbortError, OPTIMIZE_FAILED_MESSAGE, optimizeSchedule } from "./sched
 // 장소가 이보다 적으면(2곳 이하) 최적화 버튼을 막는다. 3곳은 고정을 풀면 바꿀 수 있어 허용
 export const OPTIMIZE_MIN_PLACES = 3;
 
+// 최적화 중에는 저장·적용·순서 변경·삭제를 막는다 (결정 0030 8항). 패널 로딩 문구와 막힌 버튼 title 에 쓴다
+export const OPTIMIZE_LOCK_TEXT = "경로를 최적화하는 동안에는 저장하거나 순서를 바꿀 수 없어요.";
+
 export const OPTIMIZE_STATUS = Object.freeze({
   IDLE: "idle",
   LOADING: "loading",

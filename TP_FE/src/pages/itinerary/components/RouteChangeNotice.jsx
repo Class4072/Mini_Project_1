@@ -3,6 +3,7 @@ import SparkleIcon from "../../../components/icons/SparkleIcon";
 import { countBacktracks, previewSummary } from "../../../features/itinerary/previewSummary";
 import { PREVIEW_FAILED_MESSAGE } from "../../../features/itinerary/scheduleApi";
 import { PREVIEW_STATUS } from "../../../features/itinerary/useSchedulePreview";
+import { OPTIMIZE_LOCK_TEXT } from "../../../features/itinerary/useScheduleOptimize";
 import styles from "./RouteChangeNotice.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
@@ -38,6 +39,8 @@ function ComparePart({ part }) {
 // - onApply: 이 일차만 바로 저장 (성공하면 저장된 순서가 새 "기존" 이 되고 패널이 사라진다).
 //   미리보기 계산 중에도 누를 수 있다 (저장은 미리보기와 무관)
 // - saving: 저장 중에는 되돌리기·적용 버튼 비활성
+// - optimizing: 동선 최적화 중에는 [이대로 적용]만 비활성 (title 로 이유). 되돌리기·[최적화 전으로]는
+//   눌러도 된다: 순서가 바뀌면 진행 중인 최적화가 취소되고 늦게 온 응답은 버린다 (결정 0030 8항)
 // - restoresInitial: 처음 일정과 똑같이 되돌린 경우 (이동 정보가 정확해서 다시 계산·비교하지 않음)
 // - suggestion: 동선 최적화(#42) 제안 문구. 맨 위 한 줄 + "직선거리 기준 추정" 보조 문구
 //   (AI 직선거리 기준이라 아래 미리보기 수치와 다를 수 있음). null 이면 줄을 숨긴다
@@ -46,6 +49,7 @@ export default function RouteChangeNotice({
   onRevert,
   onApply,
   saving = false,
+  optimizing = false,
   restoresInitial = false,
   status = PREVIEW_STATUS.IDLE,
   before = null,
@@ -140,7 +144,8 @@ export default function RouteChangeNotice({
           type="button"
           onMouseDown={preventMouseFocus}
           className={styles.primary}
-          disabled={saving}
+          disabled={saving || optimizing}
+          title={optimizing ? OPTIMIZE_LOCK_TEXT : undefined}
           onClick={onApply}
         >
           {saving ? "저장 중…" : "이대로 적용"}
