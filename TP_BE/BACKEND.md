@@ -258,12 +258,13 @@ TR-001로 AI가 처음 만든 그날 일정을 돌려줍니다 (이슈 #45, V6).
 
 #### PLAN-001 최적화 `POST /api/v1/schedules/{scheduleId}/optimize` — 하루 동선 최적화 제안 (저장 안 함)
 
-편집 화면에서 [동선 최적화 다시 하기]를 눌렀을 때 `TP_AI`(`POST /api/v1/ai/optimize`)를 호출해 가장 짧은 방문 순서와 AI 제안 문구를 돌려줍니다. **DB에 저장하지 않으므로** FE가 제안 순서를 적용한 뒤 미리보기·저장을 이어서 진행합니다.
+편집 화면에서 [동선 최적화 다시 하기]를 눌렀을 때 `TP_AI`(`POST /api/v1/ai/optimize`)로 가장 짧은 방문 순서를 받은 뒤, BE가 미리보기(`POST /api/v1/schedules/preview`)와 동일한 `RouteLegCalculator`(카카오 길찾기 우선, 실패 시 추정식 · 10분 구간 캐시)로 최적화 전·후 이동 시간·거리(`before*`, `after*`)와 제안 문구(`suggestion`)를 계산해 돌려줍니다 (이슈 #74). **DB에 저장하지 않으므로** FE가 제안 순서를 적용한 뒤 미리보기·저장을 이어서 진행합니다.
 
 - 요청 본문(선택): `{ "pinFirst": true, "places": [{ "placeId": 1, "fixed": false }] }`
   - `places`를 보내면 현재 화면의 장소 순서를 기준으로 최적화하고, 생략하면 DB에 저장된 해당 일차 장소를 기준으로 최적화합니다.
   - **고정 규칙**: `pinFirst`(기본 `true`)면 첫 번째 장소가 고정되고, 개별 항목에 `fixed: true`를 주면 해당 위치가 고정됩니다.
-- 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`. 이미 최적이면 `suggestion`은 `null`입니다.
+- 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`.
+  - 실제 도로/추정 계산 기준으로도 이동이 줄어들지 않거나 장소가 2곳 이하이면 원래 순서를 유지하고 `suggestion`은 `null`입니다 (장소 2곳일 때 `before*`·`after*`에는 1개 구간 이동 합계를 동일하게 채움).
 
 #### E-23 대체 추천 `GET /api/v1/schedules/{scheduleId}/alternatives` — 장소 대체 추천
 
