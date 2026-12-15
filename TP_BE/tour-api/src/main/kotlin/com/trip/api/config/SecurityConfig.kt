@@ -7,6 +7,7 @@ import com.trip.api.security.JwtAuthenticationFilter
 import com.trip.api.security.OAuth2FailureHandler
 import com.trip.api.security.OAuth2SuccessHandler
 import jakarta.servlet.http.HttpServletResponse
+import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.MediaType
@@ -60,4 +61,10 @@ class SecurityConfig(
 
         return http.build()
     }
+
+    /** `@Component` 필터가 서블릿 컨테이너에 중복 등록되지 않도록 SecurityFilterChain 전용으로 제한한다 */
+    @Bean
+    fun jwtAuthenticationFilterRegistration(
+        filter: JwtAuthenticationFilter,
+    ): FilterRegistrationBean<JwtAuthenticationFilter> = FilterRegistrationBean(filter).apply { isEnabled = false }
 }
