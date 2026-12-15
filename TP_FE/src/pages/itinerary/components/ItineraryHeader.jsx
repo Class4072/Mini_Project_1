@@ -5,6 +5,7 @@ import { useRef } from "react";
 import ShareIcon from "../../../components/icons/ShareIcon";
 import styles from "./ItineraryHeader.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
+import { OPTIMIZE_LOCK_TEXT } from "../../../features/itinerary/useScheduleOptimize";
 
 const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
 
@@ -12,6 +13,7 @@ const NEXT_STEP_HINT = "다음 단계에서 쓸 수 있어요";
 // 순서를 바꾼 일차(day.dirty) 탭에는 작은 점과 "변경됨" 을 붙인다.
 // compact(좁은 화면): "여행 정보 편집"·"공유" 는 아이콘만. 날짜·인원 줄은 CSS 로 말줄임, 저장은 항상 보인다.
 // 저장: 바뀐 일차가 있으면(canSave) 활성, 저장 중(saving)에는 "저장 중…" 비활성.
+// 동선 최적화 중(optimizing)에도 비활성, title 로 이유를 알린다 (결정 0030 8항).
 // 맨 오른쪽 AuthMenu(내 일정·로그인)는 VITE_AUTH_ENABLED=true 일 때만 보인다.
 export default function ItineraryHeader({
   trip,
@@ -20,6 +22,7 @@ export default function ItineraryHeader({
   compact = false,
   canSave = false,
   saving = false,
+  optimizing = false,
   onSave,
 }) {
   const tabRefs = useRef([]);
@@ -123,8 +126,8 @@ export default function ItineraryHeader({
         type="button"
         onMouseDown={preventMouseFocus}
         className={styles.saveButton}
-        disabled={!canSave || saving}
-        title={canSave ? undefined : "바뀐 내용이 없어요"}
+        disabled={!canSave || saving || optimizing}
+        title={optimizing ? OPTIMIZE_LOCK_TEXT : canSave ? undefined : "바뀐 내용이 없어요"}
         onClick={onSave}
       >
         {saving ? "저장 중…" : "저장"}

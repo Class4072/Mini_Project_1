@@ -9,6 +9,7 @@ export const DEFAULT_AUTH = {
   user: null,
   login: noop,
   logout: noop,
+  withdraw: noop,
   reload: noop,
 };
 
