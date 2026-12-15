@@ -657,7 +657,24 @@ class ScheduleApiTest : IntegrationTestSupport() {
     }
 
     @Test
-    fun `동선 최적화 요청에 같은 장소가 중복되면 400 INVALID_REQUEST를 반환한다`() {
+    fun `동선 최적화 요청에 같은 장소가 중복되면 허용하되 suggestion은 null을 반환한다`() {
+        val aiOptimizeResponse =
+            """
+            {
+              "places": [
+                {"step": 1, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
+                {"step": 2, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
+                {"step": 3, "placeId": $restaurant, "placeName": "해운대 대구탕"}
+              ],
+              "beforeTotalMoveMinutes": 10,
+              "beforeTotalDistanceMeters": 2000,
+              "afterTotalMoveMinutes": 5,
+              "afterTotalDistanceMeters": 1000,
+              "suggestion": "부산 아쿠아리움은(는) 부산 아쿠아리움 바로 다음 순서가 5분 더 짧아요"
+            }
+            """.trimIndent()
+        AiServerStub.respondJson(aiOptimizeResponse)
+
         val request =
             mapOf(
                 "places" to
@@ -669,8 +686,38 @@ class ScheduleApiTest : IntegrationTestSupport() {
             )
 
         perform(post("/api/v1/schedules/$day1ScheduleId/optimize").jsonBody(request))
-            .andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places.length()").value(3))
+            .andExpect(jsonPath("$.data.suggestion").value(nullValue()))
+    }
+
+    @Test
+    fun `AI가 동선 최적화 응답에 요청과 다른 장소 구성을 돌려주면 502 AI_INVALID_RESPONSE를 반환한다`() {
+        val threeStopTrip =
+            createTrip(AiDay("RAIN", listOf(AiStop(aquarium), AiStop(cafe), AiStop(restaurant))))
+        AiServerStub.reset()
+        val threeStopScheduleId = threeStopTrip["dailySchedules"][0]["scheduleId"].asLong()
+
+        val aiInvalidResponse =
+            """
+            {
+              "places": [
+                {"step": 1, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
+                {"step": 2, "placeId": $beach, "placeName": "해운대 해수욕장"},
+                {"step": 3, "placeId": $restaurant, "placeName": "해운대 대구탕"}
+              ],
+              "beforeTotalMoveMinutes": 20,
+              "beforeTotalDistanceMeters": 4000,
+              "afterTotalMoveMinutes": 10,
+              "afterTotalDistanceMeters": 2000,
+              "suggestion": null
+            }
+            """.trimIndent()
+        AiServerStub.respondJson(aiInvalidResponse)
+
+        perform(post("/api/v1/schedules/$threeStopScheduleId/optimize"))
+            .andExpect(status().isBadGateway)
+            .andExpect(jsonPath("$.code").value("AI_INVALID_RESPONSE"))
     }
 
     @Test

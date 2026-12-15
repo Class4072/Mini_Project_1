@@ -62,9 +62,9 @@
 2. **`places[].fixed` (기본 `false`)**:
    - 예약 식당·특정 시간대 방문지 등 사용자가 고정하려는 장소에 `fixed: true`를 지정하면 해당 장소는 원래 순서 인덱스에 고정됩니다.
 3. **최적화 알고리즘 및 이동 수치·제안 문구(`suggestion`) (이슈 #42, #74, #75)**:
-   - 요청 `places`에는 해당 일정(`schedule.places`)에 속한 장소만 중복 없이 포함할 수 있습니다 (다른 일차·미소속 장소 또는 중복 `placeId` 포함 시 `400 INVALID_REQUEST`).
+   - 요청 `places`에는 현재 DB에 저장된 해당 일정(`schedule.places`)의 장소만 포함할 수 있습니다 (다른 일차·미소속 장소 포함 시 `400 INVALID_REQUEST`, 새로 추가·대체한 장소는 먼저 저장 필요). 같은 장소 중복은 `PLAN-001` 저장과 동일하게 허용하되 중복 시 `suggestion`은 `null`을 반환합니다.
    - AI(`TP_AI`)는 고정 슬롯을 제외한 자유 장소를 하버사인 직선거리 기반 `Nearest Neighbor + 자유 슬롯 맞바꾸기(pair swap)`로 정렬해 후보 순서를 제안합니다.
-   - BE(`TP_BE`)는 미리보기(`POST /api/v1/schedules/preview`)와 동일한 `RouteLegCalculator`(카카오 길찾기 우선, 실패 시 추정식 · 10분 구간 캐시)로 최적화 전·후 이동 시간(`beforeTotalMoveMinutes`, `afterTotalMoveMinutes`)과 거리(`beforeTotalDistanceMeters`, `afterTotalDistanceMeters`)를 계산합니다. 따라서 `after*`는 같은 순서의 미리보기 `totalMoveMinutes`·`totalDistanceMeters`와 항상 같습니다.
+   - BE(`TP_BE`)는 AI 응답의 장소 구성이 요청과 다르면 `502 AI_INVALID_RESPONSE`를 반환하고, 같으면 미리보기(`POST /api/v1/schedules/preview`)와 동일한 `RouteLegCalculator`(카카오 길찾기 우선, 실패 시 추정식 · 10분 구간 캐시)로 최적화 전·후 이동 시간(`beforeTotalMoveMinutes`, `afterTotalMoveMinutes`)과 거리(`beforeTotalDistanceMeters`, `afterTotalDistanceMeters`)를 계산합니다. 따라서 `after*`는 같은 순서의 미리보기 `totalMoveMinutes`·`totalDistanceMeters`와 항상 같습니다.
    - 장소가 2곳 이하이거나, 이동 가능한 자유 슬롯이 1개 이하이거나, `RouteLegCalculator` 기준 실제 이동 개선이 없으면 원래 순서를 유지하고 `suggestion`은 `null`을 반환합니다 (장소 2곳일 때는 1개 구간의 이동 시간·거리를 `before*`·`after*`에 동일하게 채움).
    - 개선이 발생하면 BE가 전후 순서 변화가 가장 큰 구간과 `beforeTotalMoveMinutes - afterTotalMoveMinutes` 차이로 템플릿 한 문장 제안(예: `"섭지코지은(는) 광치기해변 바로 다음 순서가 28분 더 짧아요"`)을 생성합니다.
 
