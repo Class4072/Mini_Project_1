@@ -1,26 +1,37 @@
 package com.trip.api.support
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.trip.api.client.AiServiceClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
-/** 가짜 AI 서비스. 테스트마다 돌려줄 응답을 정하고, 백엔드가 보낸 요청을 꺼내 본다. */
+/**
+ * 가짜 AI 서비스. 경로마다 돌려줄 응답을 정하고, 경로별로 백엔드가 보낸 요청을 꺼내 본다.
+ * 응답을 정하지 않은 경로는 500으로 답한다. 경로를 나눠 두어, 편집 저장 뒤 도는 비동기 문구 갱신(/reasons)이
+ * 다른 테스트용 응답(TR-001의 /schedule 등)을 받는 일이 없다 (이슈 #82).
+ */
 object AiServerStub {
+    const val SCHEDULE = AiServiceClient.SCHEDULE_PATH
+    const val OPTIMIZE = AiServiceClient.OPTIMIZE_PATH
+    const val ALTERNATIVES = AiServiceClient.ALTERNATIVES_PATH
+    const val REASONS = AiServiceClient.REASONS_PATH
+
     private val server = MockWebServer()
-    private val nextResponse = AtomicReference(noStub())
-    private val requests = LinkedBlockingQueue<RecordedRequest>()
+    private val responses = ConcurrentHashMap<String, MockResponse>()
+    private val requests = ConcurrentHashMap<String, LinkedBlockingQueue<RecordedRequest>>()
 
     init {
         server.dispatcher =
             object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    requests.add(request)
-                    return nextResponse.get()
+                    val path = request.requestUrl?.encodedPath.orEmpty()
+                    queueOf(path).add(request)
+                    return responses[path] ?: noStub(path)
                 }
             }
         server.start()
@@ -29,21 +40,39 @@ object AiServerStub {
     val baseUrl: String
         get() = server.url("/").toString().trimEnd('/')
 
+    /** 아직 꺼내지 않은 요청 수 (모든 경로) */
     val requestCount: Int
-        get() = requests.size
+        get() = requests.values.sumOf { it.size }
 
-    fun respond(response: MockResponse) = nextResponse.set(response)
+    /** 그 경로로 와서 아직 꺼내지 않은 요청 수 */
+    fun requestCount(path: String): Int = queueOf(path).size
 
-    fun respondJson(body: String) = respond(MockResponse().setHeader("Content-Type", "application/json").setBody(body))
-
-    fun takeRequest(): RecordedRequest = requireNotNull(requests.poll(5, TimeUnit.SECONDS)) { "AI 서비스로 간 요청이 없습니다." }
-
-    fun reset() {
-        requests.clear()
-        nextResponse.set(noStub())
+    fun respond(path: String, response: MockResponse) {
+        responses[path] = response
     }
 
-    private fun noStub() = MockResponse().setResponseCode(500).setBody("""{"detail":"테스트에서 응답을 정하지 않았습니다"}""")
+    fun respondJson(path: String, body: String) =
+        respond(path, MockResponse().setHeader("Content-Type", "application/json").setBody(body))
+
+    /** 그 경로로 온 요청을 하나 꺼낸다 (최대 5초 기다림) */
+    fun takeRequest(path: String): RecordedRequest =
+        requireNotNull(queueOf(path).poll(5, TimeUnit.SECONDS)) { "AI 서비스 $path 로 간 요청이 없습니다." }
+
+    /** 그 경로의 응답과 받은 요청을 비운다 */
+    fun clear(path: String) {
+        responses.remove(path)
+        requests.remove(path)
+    }
+
+    fun reset() {
+        responses.clear()
+        requests.clear()
+    }
+
+    private fun queueOf(path: String) = requests.computeIfAbsent(path) { LinkedBlockingQueue() }
+
+    private fun noStub(path: String) =
+        MockResponse().setResponseCode(500).setBody("""{"detail":"테스트에서 $path 응답을 정하지 않았습니다"}""")
 }
 
 /** AI 응답 JSON 만들기 (TP_AI API_SPEC.md 5.2 형식) */

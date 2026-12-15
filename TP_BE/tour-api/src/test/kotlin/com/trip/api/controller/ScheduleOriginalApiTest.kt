@@ -42,9 +42,6 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
             )
         tripId = detail["tripId"].asLong()
         day1ScheduleId = detail["dailySchedules"][0]["scheduleId"].asLong()
-        // setUp의 TR-001 요청(/api/v1/ai/schedule)을 비우고, 이후 AI 호출(편집 후 문구 재생성)은 실패로 답하게 한다.
-        // 그대로 두면 가짜 AI가 TR-001 응답을 다시 주고, 그 안의 동선 설명이 재생성 결과로 들어간다
-        AiServerStub.reset()
     }
 
     private fun save(vararg places: Map<String, Any>) = perform(
@@ -55,15 +52,6 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
         .andExpect(status().isOk)
         .data()["dailySchedules"][0]["places"]
         .map { it["reason"].asText(null) }
-
-    /** 비동기 반영을 기다린다 (최대 3초) */
-    private fun waitUntil(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 3_000
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "3초 안에 비동기 결과가 반영되지 않았습니다." }
-            Thread.sleep(50)
-        }
-    }
 
     @Test
     fun `원본은 편집해도 AI가 처음 만든 순서·시각·추천 이유·동선 설명·이동 정보 그대로다`() {
@@ -105,7 +93,7 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
     fun `원본과 같은 장소·순서로 저장하면 동선 설명과 이동 정보를 되살리고 AI 문구를 다시 만들지 않는다`() {
         // 순서를 바꿔 저장하면 동선 설명이 비고 AI 문구 재생성을 부른다 (가짜 AI는 실패로 답해 일정은 그대로)
         save(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium))
-        assertThat(AiServerStub.takeRequest().path).isEqualTo("/api/v1/ai/reasons")
+        AiServerStub.takeRequest(AiServerStub.REASONS)
         // 원본 이동 정보를 알아볼 수 있는 값으로 바꿔 둔다 (다시 계산하면 ESTIMATE가 된다)
         fixtures.setOriginalMove(day1ScheduleId, visitOrder = 1, meters = 1_234, minutes = 7, source = "KAKAO")
 
@@ -118,8 +106,9 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.places[0].moveToNext.source").value("KAKAO"))
             .andExpect(jsonPath("$.data.totalMoveMinutes").value(7))
 
-        Thread.sleep(500) // 비동기 재생성을 불렀다면 그 사이 요청이 들어온다
-        assertThat(AiServerStub.requestCount).isZero()
+        // 비동기 재생성을 불렀다면 작업이 끝날 때까지 요청이 들어와 있다
+        awaitAsyncTasks()
+        assertThat(AiServerStub.requestCount(AiServerStub.REASONS)).isZero()
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
     }
@@ -128,6 +117,7 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
     fun `순서를 바꿔 AI가 이유를 다시 쓴 뒤 원본 순서로 되돌려 저장하면 고치지 않은 이유도 원본 이유로 돌아온다`() {
         // 1) 순서를 바꿔 저장 → 비동기 AI가 중간 순서 기준으로 이유를 다시 쓴다
         AiServerStub.respondJson(
+            AiServerStub.REASONS,
             """
             {
               "dailySchedules": [
@@ -144,8 +134,8 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
             """.trimIndent(),
         )
         save(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium))
-        waitUntil { currentReasons() == listOf("중간 순서 대구탕 이유", "중간 순서 아쿠아리움 이유") }
-        AiServerStub.reset()
+        awaitAsyncTasks()
+        assertThat(currentReasons()).containsExactly("중간 순서 대구탕 이유", "중간 순서 아쿠아리움 이유")
 
         // 2) FE처럼 지금 이유를 그대로 보내며 원본 순서로 되돌려 저장
         save(
