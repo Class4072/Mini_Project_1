@@ -58,8 +58,6 @@ class TripConditionsApiTest : IntegrationTestSupport() {
             )
         tripId = detail["tripId"].asLong()
         day1ScheduleId = detail["dailySchedules"][0]["scheduleId"].asLong()
-        // TR-001 요청을 비우고, 이후 AI 호출은 테스트마다 응답을 정하지 않으면 실패(500)로 답한다
-        AiServerStub.reset()
     }
 
     /** 지금 조건(부산 "6", 하루, 친구 3명, 대중교통)에서 바꿀 것만 넘긴다 */
@@ -115,6 +113,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
         perform(put("/api/v1/trips/$tripId").jsonBody(mapOf("title" to "우리 부산 여행", "memo" to "KTX 9시")))
             .andExpect(status().isOk)
         AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
             AiResponses.schedule(
                 AiDay("SUNNY", listOf(AiStop(mokpoPort, "10:00", "11:30"), AiStop(mokpoMarket, "12:00", "13:00"))),
                 tripName = "목포 하루",
@@ -135,8 +134,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
                 .andExpect(jsonPath("$.data.dailySchedules[0].places[0].moveToNext.source").value("ESTIMATE"))
                 .data()
 
-        val recorded = AiServerStub.takeRequest()
-        assertThat(recorded.path).isEqualTo("/api/v1/ai/schedule")
+        val recorded = AiServerStub.takeRequest(AiServerStub.SCHEDULE)
         assertThat(recorded.body.readUtf8()).contains("\"regionCodes\":[\"38\"]")
 
         val newScheduleId = result["dailySchedules"][0]["scheduleId"].asLong()
@@ -151,6 +149,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
     @Test
     fun `일자를 늘리면 늘어난 일수로 다시 만든다`() {
         AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
             AiResponses.schedule(AiDay("RAIN", listOf(AiStop(aquarium))), AiDay("SUNNY", listOf(AiStop(restaurant)))),
         )
 
@@ -165,13 +164,13 @@ class TripConditionsApiTest : IntegrationTestSupport() {
     @Test
     fun `지역 순서만 바꿔도 다시 만들고 지역 목록 순서가 바뀐다`() {
         val schedule = AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(aquarium), AiStop(mokpoPort))))
-        AiServerStub.respondJson(schedule)
+        AiServerStub.respondJson(AiServerStub.SCHEDULE, schedule)
         change(conditions(regionCodes = listOf("6", "38")))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.regions[0].regionCode").value("PUSAN"))
             .andExpect(jsonPath("$.data.regions[1].regionCode").value("JEONNAM_GWANGJU"))
 
-        AiServerStub.respondJson(schedule)
+        AiServerStub.respondJson(AiServerStub.SCHEDULE, schedule)
         change(conditions(regionCodes = listOf("38", "6")))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.change").value("REGENERATED"))
@@ -195,7 +194,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
     @Test
     fun `이동수단만 바꾸면 장소·순서는 두고 이동 정보를 다시 계산하고 추천 이유·동선 설명을 새로 쓴다`() {
         val beforeMeters = detail()["dailySchedules"][0]["places"][0]["moveToNext"]["distanceMeters"].asInt()
-        AiServerStub.respondJson(rewriteResponse("WALK"))
+        AiServerStub.respondJson(AiServerStub.REASONS, rewriteResponse("WALK"))
 
         val result =
             change(conditions(transport = "WALK"))
@@ -213,8 +212,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
         // 대중교통 추정(직선 × 1.3) → 도보 추정(직선 × 1.2)
         val afterMeters = result["dailySchedules"][0]["places"][0]["moveToNext"]["distanceMeters"].asInt()
         assertThat(afterMeters).isNotEqualTo(beforeMeters)
-        val recorded = AiServerStub.takeRequest()
-        assertThat(recorded.path).isEqualTo("/api/v1/ai/reasons")
+        val recorded = AiServerStub.takeRequest(AiServerStub.REASONS)
         assertThat(recorded.body.readUtf8()).contains("\"transport\":\"WALK\"").contains("비 오는 날 실내 전시")
         // 원본 순서와 같아서 새 이동수단으로 계산한 이동 정보와 새로 쓴 문구가 원본에도 들어간다 (옛 값이 남지 않는다)
         perform(get("/api/v1/schedules/$day1ScheduleId/original"))
@@ -238,7 +236,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
             ),
         ).andExpect(status().isOk)
         val beforeMove = detail()["dailySchedules"][0]["places"][0]["moveToNext"]
-        AiServerStub.respondJson(rewriteResponse("FAMILY_WITH_KIDS"))
+        AiServerStub.respondJson(AiServerStub.REASONS, rewriteResponse("FAMILY_WITH_KIDS"))
 
         change(conditions(companionType = "FAMILY_WITH_KIDS", travelerCount = 4))
             .andExpect(status().isOk)
@@ -255,7 +253,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
 
     @Test
     fun `문구를 다시 쓴 뒤 메모만 고쳐 저장해도 새 동선 설명이 남고 원본 문구도 새 조건 것이다`() {
-        AiServerStub.respondJson(rewriteResponse("FAMILY_WITH_KIDS"))
+        AiServerStub.respondJson(AiServerStub.REASONS, rewriteResponse("FAMILY_WITH_KIDS"))
         change(conditions(companionType = "FAMILY_WITH_KIDS", travelerCount = 4))
             .andExpect(jsonPath("$.data.descriptionsRefreshed").value(true))
 
@@ -300,26 +298,20 @@ class TripConditionsApiTest : IntegrationTestSupport() {
                     ),
                 ),
             )
-        AiServerStub.respondJson(rewriteResponse("LATE"))
+        AiServerStub.respondJson(AiServerStub.REASONS, rewriteResponse("LATE"))
 
         // 조건을 바꾸기 전(친구 3명)에 요청한 갱신이 늦게 도착한 경우 → 버린다
         val before = TripConditionsSnapshot(CompanionType.FRIENDS, 3, Transport.PUBLIC_TRANSIT)
         refreshService.refreshAfterEdit(day1ScheduleId, placeIds, before, emptySet(), request)
-        assertThat(AiServerStub.takeRequest().path).isEqualTo("/api/v1/ai/reasons")
-        Thread.sleep(1_000)
+        AiServerStub.takeRequest(AiServerStub.REASONS)
+        awaitAsyncTasks()
         assertThat(detail()["dailySchedules"][0]["places"][0]["reason"].asText()).isEqualTo("비 오는 날 실내 전시")
 
         // 지금 조건과 같은 갱신은 반영한다 (대조군)
         val now = TripConditionsSnapshot(CompanionType.FAMILY_WITH_KIDS, 4, Transport.PUBLIC_TRANSIT)
         refreshService.refreshAfterEdit(day1ScheduleId, placeIds, now, emptySet(), request)
-        val deadline = System.currentTimeMillis() + 3_000
-        var reason = ""
-        while (System.currentTimeMillis() < deadline) {
-            reason = detail()["dailySchedules"][0]["places"][0]["reason"].asText()
-            if (reason == "LATE 기준 1번 이유") break
-            Thread.sleep(100)
-        }
-        assertThat(reason).isEqualTo("LATE 기준 1번 이유")
+        awaitAsyncTasks()
+        assertThat(detail()["dailySchedules"][0]["places"][0]["reason"].asText()).isEqualTo("LATE 기준 1번 이유")
     }
 
     @Test

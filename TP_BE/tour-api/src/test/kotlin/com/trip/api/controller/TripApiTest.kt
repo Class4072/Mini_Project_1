@@ -33,6 +33,7 @@ class TripApiTest : IntegrationTestSupport() {
         val beach = fixtures.place("해운대 해수욕장", "HAEUNDAE")
         fixtures.weather("PUSAN", tripStart, "RAIN", 16.0, 80) // 2일차 예보는 없음
         AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
             AiResponses.schedule(
                 AiDay(
                     "RAIN",
@@ -67,7 +68,7 @@ class TripApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.dailySchedules[1].temperature").value(nullValue()))
 
         // FE 요청 필드를 그대로 넘기고, 예보가 있는 날짜의 날씨만 붙인다
-        val aiRequest = objectMapper.readTree(AiServerStub.takeRequest().body.readUtf8())
+        val aiRequest = objectMapper.readTree(AiServerStub.takeRequest(AiServerStub.SCHEDULE).body.readUtf8())
         assertThat(aiRequest["regionCodes"].map { it.asText() }).containsExactly("6")
         assertThat(aiRequest["companionType"].asText()).isEqualTo("FRIENDS")
         assertThat(aiRequest["travelerCount"].asInt()).isEqualTo(3)
@@ -85,6 +86,7 @@ class TripApiTest : IntegrationTestSupport() {
         val market = fixtures.place("자갈치 시장", "PUSAN", category = "SHOPPING")
         val description = "바다를 먼저 보고 시장에서 저녁을 먹어요."
         AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
             AiResponses.schedule(
                 AiDay("SUNNY", listOf(AiStop(beach), AiStop(market)), routeDescription = "  $description  "),
                 AiDay("RAIN", listOf(AiStop(market)), routeDescription = " "),
@@ -111,6 +113,7 @@ class TripApiTest : IntegrationTestSupport() {
         val alone = fixtures.place("혼자인 장소", "HAEUNDAE")
         val description = "남쪽에서 북쪽으로 올라가며 되돌아가는 구간이 없어요."
         AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
             AiResponses.schedule(
                 AiDay(
                     "SUNNY",
@@ -153,7 +156,10 @@ class TripApiTest : IntegrationTestSupport() {
 
     @Test
     fun `AI가 오류를 돌려주면 502로 응답하고 여행은 FAILED로 남는다`() {
-        AiServerStub.respond(MockResponse().setResponseCode(500).setBody("""{"detail":"LLM 오류"}"""))
+        AiServerStub.respond(
+            AiServerStub.SCHEDULE,
+            MockResponse().setResponseCode(500).setBody("""{"detail":"LLM 오류"}"""),
+        )
 
         perform(post("/api/v1/trips").jsonBody(tripRequest()))
             .andExpect(status().isBadGateway)
@@ -166,7 +172,10 @@ class TripApiTest : IntegrationTestSupport() {
     @Test
     fun `AI가 장소 목록에 없는 장소만 돌려주면 일정을 저장하지 않고 FAILED로 남긴다`() {
         // 지금 AI 브랜치처럼 travel_spots의 문자열 ID를 돌려주는 경우
-        AiServerStub.respondJson(AiResponses.schedule(AiDay("SUNNY", listOf(AiStop("p101"), AiStop(999_999)))))
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(AiDay("SUNNY", listOf(AiStop("p101"), AiStop(999_999)))),
+        )
 
         perform(post("/api/v1/trips").jsonBody(tripRequest(end = tripStart)))
             .andExpect(status().isBadGateway)
@@ -194,7 +203,7 @@ class TripApiTest : IntegrationTestSupport() {
     fun `전남광주처럼 한 지역을 코드 두 개로 보내면 같은 지역으로 보고 AI에는 두 코드를 그대로 넘긴다`() {
         givenJeonnamGwangju()
         val lake = fixtures.place("광주호 호수생태원", "GWANGSAN")
-        AiServerStub.respondJson(AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(lake)))))
+        AiServerStub.respondJson(AiServerStub.SCHEDULE, AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(lake)))))
 
         perform(post("/api/v1/trips").jsonBody(tripRequest(regionCodes = listOf("38", "5"), end = tripStart)))
             .andExpect(status().isOk)
@@ -203,7 +212,7 @@ class TripApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.regionName").value("전남광주통합특별시"))
             .andExpect(jsonPath("$.data.regions.length()").value(1))
 
-        val aiRequest = objectMapper.readTree(AiServerStub.takeRequest().body.readUtf8())
+        val aiRequest = objectMapper.readTree(AiServerStub.takeRequest(AiServerStub.SCHEDULE).body.readUtf8())
         assertThat(aiRequest["regionCodes"].map { it.asText() }).containsExactly("38", "5")
         assertThat(fixtures.count("trip_regions")).isEqualTo(1)
     }
@@ -215,7 +224,10 @@ class TripApiTest : IntegrationTestSupport() {
         val lake = fixtures.place("광주호 호수생태원", "GWANGSAN")
         fixtures.weather("PUSAN", tripStart, "RAIN", 16.0, 80)
         fixtures.weather("JEONNAM_GWANGJU", tripStart, "SNOW", -1.0, 90)
-        AiServerStub.respondJson(AiResponses.schedule(AiDay("RAIN", listOf(AiStop(beach), AiStop(lake)))))
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(AiDay("RAIN", listOf(AiStop(beach), AiStop(lake)))),
+        )
 
         val created =
             perform(post("/api/v1/trips").jsonBody(tripRequest(regionCodes = listOf("6", "38", "5"), end = tripStart)))
@@ -227,7 +239,7 @@ class TripApiTest : IntegrationTestSupport() {
                 .data()
 
         // AI에는 받은 코드를 그대로, 날씨는 대표 지역(부산) 것만 보낸다
-        val aiRequest = objectMapper.readTree(AiServerStub.takeRequest().body.readUtf8())
+        val aiRequest = objectMapper.readTree(AiServerStub.takeRequest(AiServerStub.SCHEDULE).body.readUtf8())
         assertThat(aiRequest["regionCodes"].map { it.asText() }).containsExactly("6", "38", "5")
         assertThat(aiRequest["dailyWeathers"].map { it["condition"].asText() }).containsExactly("RAIN")
         assertThat(fixtures.count("trip_regions")).isEqualTo(2)
