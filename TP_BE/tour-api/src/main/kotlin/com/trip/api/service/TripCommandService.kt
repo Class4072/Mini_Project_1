@@ -29,7 +29,6 @@ import com.trip.core.domain.trip.TripStatus
 import com.trip.core.domain.weather.WeatherCondition
 import com.trip.core.domain.weather.WeatherForecastRepository
 import org.slf4j.LoggerFactory
-import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
@@ -89,12 +88,11 @@ class TripCommandService(
      * TR-001 3단계: AI 응답을 일자별 일정으로 저장하고 COMPLETED로 바꾼다.
      * tour_places에 없는(또는 삭제된) 장소는 빼고 저장하며, 하나도 남지 않으면 실패로 본다.
      * 날씨는 예보가 있으면 예보 값을, 없으면 AI가 가정한 날씨를 복사해 둔다 (DATABASE.md 4.9).
+     * AI를 기다리는 사이 여행이 삭제됐으면 저장하지 않고 404다 (이슈 #67).
      */
     @Transactional
     fun completeTrip(generating: GeneratingTrip, ai: AiScheduleResponse): Int {
-        val trip =
-            tripRepository.findByIdOrNull(generating.tripId)
-                ?: throw BusinessException(ErrorCode.TRIP_NOT_FOUND)
+        val trip = lockActiveTrip(generating.tripId)
         val savedCount = buildSchedules(trip, generating, ai)
         trip.complete(
             title = ai.tripName?.trim()?.take(TITLE_MAX_LENGTH)?.ifBlank { null },
@@ -176,9 +174,10 @@ class TripCommandService(
         return savedCount
     }
 
+    /** TR-001 실패: FAILED로 남긴다. 그 사이 삭제된 여행은 그대로 둔다 (이슈 #67) */
     @Transactional
     fun markFailed(tripId: Long) {
-        tripRepository.findByIdOrNull(tripId)?.fail()
+        tripRepository.findActiveByIdForUpdate(tripId)?.fail()
     }
 
     /**

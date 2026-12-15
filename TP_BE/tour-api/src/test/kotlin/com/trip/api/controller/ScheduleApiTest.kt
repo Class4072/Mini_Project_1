@@ -5,6 +5,7 @@ import com.lowagie.text.pdf.parser.PdfTextExtractor
 import com.trip.api.support.AiDay
 import com.trip.api.support.AiServerStub
 import com.trip.api.support.AiStop
+import com.trip.api.support.AsyncTasks
 import com.trip.api.support.IntegrationTestSupport
 import okhttp3.mockwebserver.MockResponse
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
@@ -106,6 +107,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
     fun `순서를 바꾸면 AI 동선 설명을 비운다`() {
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
+        val submittedBefore = AsyncTasks.submittedCount
 
         perform(
             post("/api/v1/schedules").jsonBody(
@@ -117,6 +119,8 @@ class ScheduleApiTest : IntegrationTestSupport() {
         ).andExpect(status().isOk)
             .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
 
+        // 대기 장치가 비동기 실행기에 붙어 있는지 여기서 확인한다. 떨어지면 awaitAsyncTasks를 쓰는 테스트가 기다리지 않고 통과한다
+        assertThat(AsyncTasks.submittedCount).isGreaterThan(submittedBefore)
         // 비동기 문구 갱신은 가짜 AI가 실패로 답해 설명이 비어 있는 채로 끝난다
         awaitAsyncTasks()
         perform(get("/api/v1/trips/$tripId"))

@@ -438,11 +438,15 @@ class TripConditionsApiTest : IntegrationTestSupport() {
 
     @Test
     fun `지역을 바꿔 다시 만드는 사이 일정을 편집하면 409이고 편집한 일정이 남는다`() {
-        val stale = plan(conditions(regionCodes = listOf("38")))
-        saveDay1(restaurant, aquarium)
-        AiServerStub.respondJson(AiServerStub.SCHEDULE, AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(mokpoPort)))))
+        AiServerStub.respondJsonAfter(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(mokpoPort)))),
+        ) { saveDay1(restaurant, aquarium) }
 
-        assertConflict(stale)
+        // FE는 이 상태와 코드로 다시 불러오기를 안내한다
+        change(conditions(regionCodes = listOf("38")))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("TRIP_CONDITIONS_CONFLICT"))
         val after = detail()
         assertThat(after["regionCode"].asText()).isEqualTo("PUSAN")
         assertThat(after["dailySchedules"][0]["scheduleId"].asLong()).isEqualTo(day1ScheduleId)

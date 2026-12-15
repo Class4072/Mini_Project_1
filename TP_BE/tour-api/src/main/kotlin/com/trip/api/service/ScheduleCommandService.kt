@@ -50,7 +50,7 @@ class ScheduleCommandService(
         // 바뀐 일정을 읽는다 (다시 만들어져 이 일차가 없어졌으면 404)
         val tripId =
             scheduleRepository.findActiveTripIdById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-        tripRepository.findActiveByIdForUpdate(tripId)
+        tripRepository.findActiveByIdForUpdate(tripId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
         val schedule =
             scheduleRepository.findActiveById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
 

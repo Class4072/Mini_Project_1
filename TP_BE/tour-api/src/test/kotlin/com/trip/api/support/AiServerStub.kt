@@ -22,7 +22,7 @@ object AiServerStub {
     const val REASONS = AiServiceClient.REASONS_PATH
 
     private val server = MockWebServer()
-    private val responses = ConcurrentHashMap<String, MockResponse>()
+    private val responses = ConcurrentHashMap<String, () -> MockResponse>()
     private val requests = ConcurrentHashMap<String, LinkedBlockingQueue<RecordedRequest>>()
 
     init {
@@ -31,7 +31,7 @@ object AiServerStub {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val path = request.requestUrl?.encodedPath.orEmpty()
                     queueOf(path).add(request)
-                    return responses[path] ?: noStub(path)
+                    return responses[path]?.invoke() ?: noStub(path)
                 }
             }
         server.start()
@@ -47,12 +47,20 @@ object AiServerStub {
     /** 그 경로로 와서 아직 꺼내지 않은 요청 수 */
     fun requestCount(path: String): Int = queueOf(path).size
 
+    /** 그 경로의 응답을 정한다. 한 번 쓰고 버리지 않고, 다시 정하거나 비울 때까지 올 때마다 같은 응답을 준다 */
     fun respond(path: String, response: MockResponse) {
-        responses[path] = response
+        responses[path] = { response }
     }
 
-    fun respondJson(path: String, body: String) =
-        respond(path, MockResponse().setHeader("Content-Type", "application/json").setBody(body))
+    fun respondJson(path: String, body: String) = respond(path, jsonResponse(body))
+
+    /** 요청을 받으면 action을 끝낸 뒤 답한다. 백엔드가 AI를 기다리는 사이 다른 요청이 끝난 경우를 재현한다 (이슈 #67) */
+    fun respondJsonAfter(path: String, body: String, action: () -> Unit) {
+        responses[path] = {
+            action()
+            jsonResponse(body)
+        }
+    }
 
     /** 그 경로로 온 요청을 하나 꺼낸다 (최대 5초 기다림) */
     fun takeRequest(path: String): RecordedRequest =
@@ -70,6 +78,8 @@ object AiServerStub {
     }
 
     private fun queueOf(path: String) = requests.computeIfAbsent(path) { LinkedBlockingQueue() }
+
+    private fun jsonResponse(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
     private fun noStub(path: String) =
         MockResponse().setResponseCode(500).setBody("""{"detail":"테스트에서 $path 응답을 정하지 않았습니다"}""")
