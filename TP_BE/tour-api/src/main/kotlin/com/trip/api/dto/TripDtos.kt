@@ -115,6 +115,7 @@ data class TripConditionsResponse(
 data class TripSummaryResponse(
     val tripId: Long,
     val title: String?,
+    val status: TripStatus,
     val regionNames: List<String>,
     val startDate: LocalDate,
     val endDate: LocalDate,
@@ -126,6 +127,7 @@ data class TripSummaryResponse(
         fun of(trip: Trip, regionNameByCode: Map<String, String>): TripSummaryResponse = TripSummaryResponse(
             tripId = trip.id,
             title = trip.title,
+            status = trip.status,
             regionNames = trip.regionCodes.mapNotNull { regionNameByCode[it] },
             startDate = trip.startDate,
             endDate = trip.endDate,

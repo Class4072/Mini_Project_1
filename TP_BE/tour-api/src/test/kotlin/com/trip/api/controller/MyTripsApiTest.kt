@@ -67,6 +67,7 @@ class MyTripsApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.length()").value(2))
             .andExpect(jsonPath("$.data[0].tripId").value(trip1Id))
             .andExpect(jsonPath("$.data[0].title").value("수정한 첫 번째 여행"))
+            .andExpect(jsonPath("$.data[0].status").value("COMPLETED"))
             .andExpect(jsonPath("$.data[0].regionNames[0]").value("부산광역시"))
             .andExpect(jsonPath("$.data[0].dayCount").value(1))
             .andExpect(jsonPath("$.data[0].startDate").isString)
