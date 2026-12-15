@@ -10,6 +10,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -26,6 +27,7 @@ import java.time.LocalDate
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ExtendWith(RequiresTestDatabase::class)
+@Import(AsyncTasksConfig::class)
 abstract class IntegrationTestSupport {
     @Autowired
     protected lateinit var mockMvc: MockMvc
@@ -41,10 +43,15 @@ abstract class IntegrationTestSupport {
 
     @BeforeEach
     fun resetState() {
+        // 앞 테스트가 남긴 비동기 작업이 이번 테스트 데이터를 고치지 않게 먼저 끝낸다
+        AsyncTasks.awaitIdle()
         fixtures.truncateAll()
         AiServerStub.reset()
         guestCookie = null
     }
+
+    /** 비동기 작업(편집 저장 뒤 AI 문구 갱신 등)이 모두 끝날 때까지 기다린다 */
+    protected fun awaitAsyncTasks() = AsyncTasks.awaitIdle()
 
     /** suspend 컨트롤러(TR-001, MAP-003)는 비동기로 처리되므로 asyncDispatch까지 이어서 결과를 받는다 */
     protected fun perform(builder: MockHttpServletRequestBuilder): ResultActions {
@@ -100,13 +107,18 @@ abstract class IntegrationTestSupport {
         fixtures.region("MOKPO", "목포시", level = "SIGUNGU", parent = "JEONNAM_GWANGJU", tourAreaCode = "38")
     }
 
-    /** AI가 days대로 일정을 짜도록 하고 여행을 만든다. 발급된 게스트 쿠키를 저장하고 상세 응답을 돌려준다. */
+    /**
+     * AI가 days대로 일정을 짜도록 하고 여행을 만든다. 발급된 게스트 쿠키를 저장하고 상세 응답을 돌려준다.
+     * 끝나면 TR-001 응답과 요청 기록을 비운다. 이후 테스트가 정하지 않은 AI 호출은 실패(500)로 답한다.
+     */
     protected fun createTrip(vararg days: AiDay): JsonNode {
-        AiServerStub.respondJson(AiResponses.schedule(*days))
-        val actions =
+        AiServerStub.respondJson(AiServerStub.SCHEDULE, AiResponses.schedule(*days))
+        val detail =
             perform(post("/api/v1/trips").jsonBody(tripRequest(end = tripStart.plusDays(days.size - 1L))))
                 .andExpect(status().isOk)
-        return actions.data()
+                .data()
+        AiServerStub.clear(AiServerStub.SCHEDULE)
+        return detail
     }
 
     companion object {

@@ -94,7 +94,10 @@ class TripOwnershipApiTest : IntegrationTestSupport() {
         val ownerCookie = Cookie(AuthCookieManager.ACCESS_TOKEN_COOKIE, jwtTokenProvider.createAccessToken(owner))
         val otherCookie = Cookie(AuthCookieManager.ACCESS_TOKEN_COOKIE, jwtTokenProvider.createAccessToken(other))
 
-        AiServerStub.respondJson(AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(place)))))
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(place)))),
+        )
         val tripId = performRaw(post("/api/v1/trips").cookie(ownerCookie).jsonBody(tripRequest(end = tripStart)))
             .andExpect(status().isOk)
             .data()["tripId"]
