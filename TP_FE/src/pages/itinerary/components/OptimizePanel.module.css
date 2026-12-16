@@ -1,0 +1,158 @@
+/* 동선 카드(360px) 아래에 같은 폭으로 열린다. 최소 지원 폭 1024px(결정 0016)에서도 왼쪽 열 폭 그대로 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 360px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-ink-soft);
+}
+
+/* 하루 최대 20곳: 목록만 스크롤해 패널이 타임라인까지 길어지지 않게 한다 */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 184px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.item:hover {
+  background-color: var(--color-surface-sub);
+}
+
+.fieldset:disabled .item {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.checkbox {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--color-secondary);
+}
+
+.step {
+  flex-shrink: 0;
+  min-width: 18px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-ink-soft);
+  text-align: right;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status:empty {
+  display: none;
+}
+
+.body,
+.error {
+  margin: 0;
+  font-size: 13px;
+}
+
+.body {
+  color: var(--color-ink-soft);
+}
+
+.error {
+  color: var(--color-danger);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.secondary,
+.primary {
+  flex: 1;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.secondary {
+  border: 1px solid var(--color-line-strong);
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.primary {
+  border: none;
+  background-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.primary:hover:not(:disabled) {
+  background-color: var(--color-primary-hover);
+}
+
+.secondary:focus-visible,
+.primary:focus-visible,
+.checkbox:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+}
