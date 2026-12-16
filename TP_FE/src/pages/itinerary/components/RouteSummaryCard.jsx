@@ -2,12 +2,14 @@ import ChevronDownIcon from "../../../components/icons/ChevronDownIcon";
 import ChevronUpIcon from "../../../components/icons/ChevronUpIcon";
 import SparkleIcon from "../../../components/icons/SparkleIcon";
 import WeatherIcon from "../../../components/icons/WeatherIcon";
+import { toRouteCardWeatherLabel } from "../../../features/itinerary/dayWeather";
 import { formatDistance, formatDuration } from "../../../features/itinerary/format";
 import { OPTIMIZE_PANEL_ID } from "./OptimizePanel";
 import styles from "./RouteSummaryCard.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 
 // 왼쪽 위 동선 설명 카드. 이동 시간·거리·AI 설명은 값이 있을 때만 보여준다 (없으면 null).
+// 날씨는 예보인 일차만 타임라인 칩과 같은 정보로 보이고, 예보 전·날씨 없음이면 "N일차"만 보인다 (결정 0033).
 // 순서를 바꾼 일차(day.dirty)는 미리보기(#41) 전까지 이 값들이 비어 있고, 대신 "저장 후 다시 계산" 한 줄을 보인다.
 // 미리보기가 반영되면(day.previewed) 이동 시간·거리는 미리보기 값이고 그 한 줄은 숨긴다 (AI 설명 안내는 비교 패널).
 // [처음 일정으로 되돌리기]: 그 일차가 이 화면에서 처음 받은 일정과 순서·구성이 다를 때만(canRestoreInitial).
@@ -48,13 +50,14 @@ export default function RouteSummaryCard({
     .filter(Boolean)
     .join(" · ");
   const dayTitle = `${day.dayNumber}일차`;
+  const weatherLabel = toRouteCardWeatherLabel(day.weather);
 
   if (!open) {
     return (
       <div className={styles.collapsed} data-map-panel="card">
         <SparkleIcon className={styles.sparkle} />
         <span className={styles.collapsedTitle}>
-          {[dayTitle, day.weatherLabel].filter(Boolean).join(" · ")}
+          {[dayTitle, weatherLabel].filter(Boolean).join(" · ")}
         </span>
         <span className={styles.collapsedSummary}>{summary}</span>
         <button
@@ -78,10 +81,10 @@ export default function RouteSummaryCard({
           {dayTitle}
           {day.longDateLabel ? ` · ${day.longDateLabel}` : ""}
         </h2>
-        {day.weatherLabel && (
+        {weatherLabel && (
           <span className={styles.weather}>
-            <WeatherIcon condition={day.weatherCondition} />
-            {day.weatherLabel}
+            <WeatherIcon condition={day.weather.condition} />
+            {weatherLabel}
           </span>
         )}
         <button

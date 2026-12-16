@@ -1,0 +1,39 @@
+.weather {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+
+.main {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.icon {
+  flex-shrink: 0;
+}
+
+.precipitation {
+  color: var(--color-ink-soft);
+}
+
+.alert {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--color-secondary-soft);
+  color: var(--color-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 예보 전: 상태·아이콘 없이 흐린 글씨만 */
+.pending {
+  color: var(--color-ink-soft);
+  font-weight: 500;
+}

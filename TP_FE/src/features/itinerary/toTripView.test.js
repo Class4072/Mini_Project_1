@@ -1,5 +1,6 @@
 import { MOCK_TRIP } from "./tripApi.mock";
 import { ESTIMATE_PREFIX, toPlaceUids, toTripView } from "./toTripView";
+import { WEATHER_TRIP, WEATHER_TRIP_NOW } from "./__fixtures__/tripDetail.weather";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -92,7 +93,6 @@ describe("toTripView", () => {
     expect(day).toMatchObject({
       shortDateLabel: "10.11",
       longDateLabel: "10월 11일 (일)",
-      weatherLabel: "맑음 21°",
     });
     expect(day.places[3]).toMatchObject({
       step: 4,
@@ -258,10 +258,46 @@ describe("toTripView", () => {
     });
   });
 
-  it("날씨 값이 없으면 weatherLabel 이 null 이다", () => {
-    const raw = clone(MOCK_TRIP);
-    raw.dailySchedules[0].weatherCondition = null;
-    raw.dailySchedules[0].temperature = null;
-    expect(toTripView(raw).days[0].weatherLabel).toBeNull();
+  it("옛 날씨 글자(weatherLabel)는 더 이상 만들지 않는다 (결정 0033, day.weather 로 통일)", () => {
+    expect(toTripView(MOCK_TRIP).days[1]).not.toHaveProperty("weatherLabel");
+  });
+
+  describe("날씨 (dayWeather)", () => {
+    it("일차마다 weather 를 붙인다 (예보 / 예보 전 / 상태 없음)", () => {
+      const days = toTripView(WEATHER_TRIP, { now: WEATHER_TRIP_NOW }).days;
+      expect(days.map((d) => d.weather?.label ?? null)).toEqual([
+        "흐림 최고 19°",
+        "비 최고 16°",
+        "눈 최고 0°",
+        "예보 전",
+        null,
+      ]);
+      expect(days[1].weather).toMatchObject({ isForecast: true, alertLabel: "비 예보" });
+      expect(days[3].weather).toMatchObject({ isForecast: false, alertLabel: null });
+    });
+
+    it("now 를 넘기면 지난 예보 전 일차는 weather 가 null", () => {
+      const after = new Date("2026-12-19T00:00:00+09:00"); // 4일차(12/18) 다음 날
+      const days = toTripView(WEATHER_TRIP, { now: after }).days;
+      expect(days[3].weather).toBeNull();
+      expect(days[0].weather).toMatchObject({ isForecast: true }); // 지난 예보는 그대로
+    });
+
+    it("예보 일차가 있으면 weatherSummary 를 그대로 둔다", () => {
+      expect(toTripView(WEATHER_TRIP).weatherSummary).toBe(
+        "둘째 날 비, 셋째 날 눈 예보가 있어 실내 위주로 구성했어요.",
+      );
+    });
+
+    it("예보 일차가 하나도 없으면 weatherSummary 는 null", () => {
+      const raw = clone(WEATHER_TRIP);
+      raw.dailySchedules = raw.dailySchedules.slice(3);
+      expect(toTripView(raw).weatherSummary).toBeNull();
+    });
+
+    it("weatherSummary 가 비어 있으면 null", () => {
+      expect(toTripView({ ...WEATHER_TRIP, weatherSummary: "  " }).weatherSummary).toBeNull();
+      expect(toTripView({ ...WEATHER_TRIP, weatherSummary: undefined }).weatherSummary).toBeNull();
+    });
   });
 });

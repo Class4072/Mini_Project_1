@@ -274,6 +274,7 @@ function ItineraryView({ trip }) {
       <Timeline
         day={day}
         transport={trip.transport}
+        weatherSummary={trip.weatherSummary}
         selectedUid={selectedUid}
         onSelect={handleSelectPlace}
         onMove={handleMovePlace}
