@@ -92,6 +92,9 @@ flowchart TD
 | **MAP-003** 길찾기 | `GET` | `/api/v1/map/navigation` | 두 장소 사이 이동 시간·거리 |
 | **MAP-004** 주변 장소 | `GET` | `/api/v1/map/nearby` | 대체 장소 찾기, 내 주변 |
 | **MAP-005** 장소 검색 | `GET` | `/api/v1/map/search` | 장소 이름 검색 (추가·대체) |
+| **A-01** 소셜 로그인 시작 | `GET` | `/api/v1/auth/oauth2/{provider}` | 카카오·네이버·구글 OAuth2 로그인 |
+| **A-02** 내 정보·토큰 갱신·로그아웃 | `GET`/`POST` | `/api/v1/auth/me`, `/refresh`, `/logout` | 로그인 상태 확인, Access 재발급, 쿠키 삭제 |
+| **A-03** 회원 탈퇴 | `DELETE` | `/api/v1/users/me` | 회원 soft delete 및 인증 쿠키 삭제 |
 
 공유 조회는 표에 없던 API로, PLAN-002로 만든 링크를 열려면 필요해서 추가했습니다.
 
@@ -100,13 +103,15 @@ flowchart TD
 - **응답 형식**: 성공·실패 모두 [5.1 `ApiResponse`](#51-공통-응답-wrapper-apiresponset)로 감쌉니다. 실제 데이터는 `data`에 있습니다. 실패하면 `success: false`와 함께 `code`(오류 코드)와 `message`(화면에 그대로 보여 줘도 되는 한국어 문구)가 오고 `data`는 `null`입니다. 파일 다운로드(PLAN-003·004)만 감싸지 않고 파일을 그대로 보냅니다.
 - **날짜·시간**: 날짜는 `"2026-11-14"`, 시각은 `"10:30"`입니다 (요청에서는 `"10:30:00"`도 받음). 생성 시각은 한국 시간 ISO-8601 `"2026-11-11T13:59:51.176126+09:00"`입니다 (초 아래 자리는 길이가 달라질 수 있음).
 - **이름**: JSON 필드는 camelCase, 코드값은 영문 대문자 그대로입니다 (예: `"PUBLIC_TRANSIT"`).
-- **로그인**: 아직 없습니다. 모든 API를 로그인 없이 씁니다.
+- **로그인**: 소셜 로그인(`A-01~03`, 이슈 #70)으로 `HttpOnly` 쿠키(`tp_access_token`, `tp_refresh_token`)를 발급합니다. 무상태(Stateless) JWT 구조상 로그아웃·탈퇴로 쿠키가 삭제되더라도 이미 발급된 access 토큰은 만료(기본 30분) 전까지 유효합니다.
 - **추적 ID**: 모든 응답 헤더에 `X-Trace-Id`가 있습니다. 오류를 알릴 때 이 값을 같이 주면 서버 로그에서 바로 찾을 수 있습니다.
 - **페이지**: `page`는 0부터 셉니다. 목록 API는 전체 개수를 주지 않으므로, 받은 개수가 `size`보다 적으면 마지막 페이지입니다.
 
 | 오류 코드 | HTTP | 언제 |
 | :--- | :--- | :--- |
 | `INVALID_REQUEST` | 400 | 필수값 누락, 형식·코드값 오류, 날짜·인원 규칙 위반 (`message`에 필드와 이유) |
+| `UNAUTHORIZED` | 401 | 인증이 필요한 API에 미인증 요청 |
+| `INVALID_TOKEN` | 401 | 유효하지 않거나 만료된 토큰으로 갱신(`/auth/refresh`) 시도 |
 | `REGION_NOT_FOUND` | 400 | 모르는 지역 코드 |
 | `PLACE_NOT_FOUND` | 400 | 일정 편집에 없는(또는 폐업한) 장소가 들어 있음 |
 | `TRIP_NOT_FOUND` | 404 | 없는 여행, 삭제된 여행 |
@@ -550,8 +555,8 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 | `schedules` | `Schedule` | 만들기, 일정 편집 때 지우고 다시 씀 |
 | `schedule_places` | `SchedulePlace` | 만들기, 일정 편집 때 지우고 다시 씀 |
 | `trip_shares` | `TripShare` | 공유 링크 만들기·지우기 |
+| `users` | `User` | 소셜 로그인 가입·조회·탈퇴(`deleted_at` 채움, V8) |
 
-- `users`는 로그인이 정해지지 않아 아직 엔티티가 없습니다 (`trips.user_id`는 비어 있음).
 - JPA는 `ddl-auto: validate`라 테이블을 만들거나 바꾸지 않습니다. 엔티티와 테이블이 다르면 BE가 시작하지 않습니다.
 
 ### 6.2 마이그레이션 (Flyway)
@@ -560,7 +565,7 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`, `V7__trip_conditions_update.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`, `V7__trip_conditions_update.sql`, `V8__auth_users.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |
@@ -681,6 +686,11 @@ tour-api/
 | `KAKAO_MOBILITY_REST_API_KEY` | (없음) | 카카오 디벨로퍼스 앱 REST API 키. MAP-003 길찾기와 구간 이동 정보(자동차). 비우면 직선거리로 추정 |
 | `KAKAO_MAP_REST_API_KEY` | `KAKAO_MOBILITY_REST_API_KEY`와 같음 | 구간 이동 정보(대중교통·도보, 카카오맵 경로 조회). 앱 설정에서 카카오맵 API를 켜야 함. 무료 각 하루 1,000건, 넘으면 그날은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 비즈월렛은 연결하지 않음 |
 | `KAKAO_ROUTE_BUDGET_SECONDS` | `10` | 구간 이동 정보를 계산할 때 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). AI 타임아웃 + 이 값이 130초보다 작아야 함 |
+| `JWT_SECRET` | (없음, **필수**) | JWT HMAC-SHA 서명 키 (32바이트 이상 랜덤 문자열). 미설정 시 서버 기동 실패 |
+| `JWT_ACCESS_EXPIRATION_SECONDS`, `JWT_REFRESH_EXPIRATION_SECONDS` | `1800`, `1209600` | Access(30분)·Refresh(14일) JWT 만료 시간(초) |
+| `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAME_SITE` | `false`, `Lax` | 인증 쿠키 `Secure`·`SameSite` 속성 (운영 HTTPS에서는 `AUTH_COOKIE_SECURE=true`) |
+| `AUTH_FRONTEND_CALLBACK_URL` | `http://localhost:5173/auth/callback` | 소셜 로그인 성공/실패 시 리다이렉트할 FE 콜백 URL |
+| `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET`, `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (application.yml 참고) | 소셜 로그인 OAuth2 클라이언트 ID·Secret |
 
 - 일정 생성 요청은 AI 응답을 기다리므로 `spring.mvc.async.request-timeout`을 130초로 둡니다 (AI 타임아웃보다 길게).
 - 맥미니 배포에서 쓰는 값은 [infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)를 봅니다.

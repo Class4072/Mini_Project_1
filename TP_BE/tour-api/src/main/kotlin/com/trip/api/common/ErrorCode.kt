@@ -4,6 +4,8 @@ import org.springframework.http.HttpStatus
 
 enum class ErrorCode(val status: HttpStatus, val message: String) {
     INVALID_REQUEST(HttpStatus.BAD_REQUEST, "요청 값이 올바르지 않습니다."),
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다."),
+    INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "인증 토큰이 유효하지 않습니다."),
     REGION_NOT_FOUND(HttpStatus.BAD_REQUEST, "지원하지 않는 지역 코드입니다."),
     PLACE_NOT_FOUND(HttpStatus.BAD_REQUEST, "존재하지 않는 장소가 포함되어 있습니다."),
     TRIP_NOT_FOUND(HttpStatus.NOT_FOUND, "여행을 찾을 수 없습니다."),
