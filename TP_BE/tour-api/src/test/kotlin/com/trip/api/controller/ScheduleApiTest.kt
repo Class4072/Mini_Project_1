@@ -659,7 +659,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
               "suggestion": "부산 아쿠아리움은(는) 부산 아쿠아리움 바로 다음 순서가 5분 더 짧아요"
             }
             """.trimIndent()
-        AiServerStub.respondJson(aiOptimizeResponse)
+        AiServerStub.respondJson(AiServerStub.OPTIMIZE, aiOptimizeResponse)
 
         val request =
             mapOf(
@@ -699,7 +699,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
               "suggestion": null
             }
             """.trimIndent()
-        AiServerStub.respondJson(aiInvalidResponse)
+        AiServerStub.respondJson(AiServerStub.OPTIMIZE, aiInvalidResponse)
 
         perform(post("/api/v1/schedules/$threeStopScheduleId/optimize"))
             .andExpect(status().isBadGateway)
