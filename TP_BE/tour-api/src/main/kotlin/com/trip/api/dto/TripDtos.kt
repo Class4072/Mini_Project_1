@@ -8,6 +8,7 @@ import com.trip.core.domain.region.Region
 import com.trip.core.domain.schedule.MoveSource
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.SchedulePlace
+import com.trip.core.domain.schedule.ScheduleStop
 import com.trip.core.domain.trip.CompanionType
 import com.trip.core.domain.trip.PlacesPerDay
 import com.trip.core.domain.trip.StartTimeOption
@@ -61,6 +62,52 @@ data class TripUpdateRequest(
     val title: String? = null,
     @field:Size(max = 2000, message = "메모는 2000자 이하로 입력해 주세요.")
     val memo: String? = null,
+)
+
+/**
+ * TR-003 조건: 여행 조건 변경 (이슈 #43). 바꾸지 않는 값도 지금 값으로 통째로 보낸다 (검증은 TR-001과 같다).
+ * 취향·하루 장소 수·시작 시각은 이 API로 바꾸지 않는다.
+ */
+data class TripConditionsRequest(
+    @field:NotEmpty(message = "지역을 선택해 주세요.")
+    @field:Size(max = 5, message = "지역 코드는 5개까지 보낼 수 있습니다.")
+    val regionCodes: List<String>? = null,
+    @field:NotNull(message = "출발일을 입력해 주세요.")
+    val startDate: LocalDate? = null,
+    @field:NotNull(message = "도착일을 입력해 주세요.")
+    val endDate: LocalDate? = null,
+    @field:NotNull(message = "동행 유형을 선택해 주세요.")
+    val companionType: CompanionType? = null,
+    @field:NotNull(message = "인원을 입력해 주세요.")
+    @field:Min(value = 1, message = "인원은 1명 이상이어야 합니다.")
+    @field:Max(value = 100, message = "인원은 100명 이하여야 합니다.")
+    val travelerCount: Int? = null,
+    @field:NotNull(message = "이동수단을 선택해 주세요.")
+    val transport: Transport? = null,
+)
+
+/** 여행 조건 변경으로 일어난 일 */
+enum class TripConditionChange {
+    /** 지역·일자가 바뀌어 일정을 다시 만들었다 (일차·장소 ID가 새로 생긴다) */
+    REGENERATED,
+
+    /** 동행·인원·이동수단만 바뀌어 장소·순서는 두고 추천 이유·동선 설명을 다시 썼다 (이동수단이 바뀌면 이동 정보도) */
+    REWRITTEN,
+
+    /** 바뀐 것이 없다 */
+    UNCHANGED,
+}
+
+/**
+ * TR-003 조건 응답: TR-002 여행 상세에 무엇을 했는지를 붙인다.
+ * descriptionsRefreshed: 추천 이유·동선 설명을 새 조건으로 다시 썼는가. REWRITTEN인데 false면 AI가 실패했거나
+ * 그 사이 편집된 일차가 있어 일부 문구가 옛 조건 그대로다 (조건과 이동 정보는 바뀌었다).
+ */
+data class TripConditionsResponse(
+    val change: TripConditionChange,
+    val descriptionsRefreshed: Boolean,
+    @get:JsonUnwrapped
+    val detail: TripDetailResponse,
 )
 
 /** TR-003 응답, 그리고 TR-001·TR-002 응답의 여행 정보 부분 */
@@ -140,9 +187,32 @@ data class DailyScheduleResponse(
     val places: List<SchedulePlaceResponse>,
 ) {
     companion object {
-        fun of(schedule: Schedule): DailyScheduleResponse {
-            val places = schedule.places.mapIndexed { index, place ->
-                SchedulePlaceResponse.of(place, isLast = index == schedule.places.lastIndex)
+        fun of(schedule: Schedule): DailyScheduleResponse =
+            build(schedule, schedule.places, schedule.routeDescription) { stop -> (stop as SchedulePlace).memo }
+
+        /**
+         * 일정 원본(TR-001로 AI가 처음 만든 일정, 이슈 #45). 날씨는 일정과 같고, 장소·시각·추천 이유·이동 정보·동선 설명은 원본 값이다.
+         * 메모는 사용자 기록이라 원본에 없다. 지금 일정에서 같은 장소의 메모를 넣어, 원본으로 되돌려 저장해도 메모가 지워지지 않게 한다.
+         */
+        fun original(schedule: Schedule): DailyScheduleResponse {
+            val memoByPlaceId =
+                schedule.places
+                    .filter { it.memo != null }
+                    .groupBy { it.place.id }
+                    .mapValues { (_, places) -> places.first().memo }
+            return build(schedule, schedule.originalPlaces, schedule.originalRouteDescription) { stop ->
+                memoByPlaceId[stop.place.id]
+            }
+        }
+
+        private fun build(
+            schedule: Schedule,
+            stops: List<ScheduleStop>,
+            routeDescription: String?,
+            memoOf: (ScheduleStop) -> String?,
+        ): DailyScheduleResponse {
+            val places = stops.mapIndexed { index, stop ->
+                SchedulePlaceResponse.of(stop, memoOf(stop), isLast = index == stops.lastIndex)
             }
             // 합계는 저장하지 않고 구간을 더한다. 일부만 있으면 실제보다 작게 보이므로 비워 둔다.
             val moves = places.dropLast(1).mapNotNull { it.moveToNext }
@@ -154,7 +224,7 @@ data class DailyScheduleResponse(
                 weatherCondition = schedule.weatherCondition,
                 temperature = schedule.temperature,
                 precipitationProbability = schedule.precipitationProb,
-                routeDescription = schedule.routeDescription,
+                routeDescription = routeDescription,
                 totalMoveMinutes = if (complete) moves.sumOf { it.durationMinutes } else null,
                 totalDistanceMeters = if (complete) moves.sumOf { it.distanceMeters } else null,
                 places = places,
@@ -184,10 +254,10 @@ data class SchedulePlaceResponse(
     val moveToNext: MoveToNextResponse? = null,
 ) {
     companion object {
-        fun of(schedulePlace: SchedulePlace, isLast: Boolean): SchedulePlaceResponse {
-            val place = schedulePlace.place
+        fun of(stop: ScheduleStop, memo: String?, isLast: Boolean): SchedulePlaceResponse {
+            val place = stop.place
             return SchedulePlaceResponse(
-                step = schedulePlace.visitOrder,
+                step = stop.visitOrder,
                 placeId = place.id,
                 placeName = place.name,
                 category = place.category,
@@ -196,12 +266,12 @@ data class SchedulePlaceResponse(
                 imageUrl = place.imageUrl,
                 latitude = place.latitude,
                 longitude = place.longitude,
-                startTime = schedulePlace.startTime,
-                endTime = schedulePlace.endTime,
-                stayTimeMinutes = stayMinutes(schedulePlace.startTime, schedulePlace.endTime),
-                reason = schedulePlace.reason,
-                memo = schedulePlace.memo,
-                moveToNext = if (isLast) null else MoveToNextResponse.of(schedulePlace),
+                startTime = stop.startTime,
+                endTime = stop.endTime,
+                stayTimeMinutes = stayMinutes(stop.startTime, stop.endTime),
+                reason = stop.reason,
+                memo = memo,
+                moveToNext = if (isLast) null else MoveToNextResponse.of(stop),
             )
         }
 
@@ -226,10 +296,10 @@ data class MoveToNextResponse(
     val backtrack: Boolean = false,
 ) {
     companion object {
-        fun of(schedulePlace: SchedulePlace): MoveToNextResponse? {
-            val minutes = schedulePlace.moveDurationMinutes ?: return null
-            val meters = schedulePlace.moveDistanceMeters ?: return null
-            val source = schedulePlace.moveSource ?: return null
+        fun of(stop: ScheduleStop): MoveToNextResponse? {
+            val minutes = stop.moveDurationMinutes ?: return null
+            val meters = stop.moveDistanceMeters ?: return null
+            val source = stop.moveSource ?: return null
             return MoveToNextResponse(minutes, meters, source)
         }
     }
