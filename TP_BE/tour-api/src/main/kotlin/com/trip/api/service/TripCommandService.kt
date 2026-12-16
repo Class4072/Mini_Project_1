@@ -53,7 +53,7 @@ class TripCommandService(
      * 지역이 여러 개면 모두 trip_regions에 저장하고, 날씨는 대표 지역(첫 지역) 것을 쓴다.
      */
     @Transactional
-    fun createGeneratingTrip(request: TripCreateRequest): GeneratingTrip {
+    fun createGeneratingTrip(request: TripCreateRequest, userId: Long? = null): GeneratingTrip {
         val command = request.toCommand()
         validate(command)
         val regions = regionResolver.resolveAll(command.regionCodes)
@@ -70,6 +70,7 @@ class TripCommandService(
                     themes = command.themes,
                     placesPerDay = command.placesPerDay,
                     startTime = command.startTime,
+                    userId = userId,
                 ),
             )
         val forecasts = forecastsOf(mainRegion.regionCode, command.startDate, command.endDate)

@@ -7,11 +7,14 @@ import com.trip.api.dto.TripConditionsResponse
 import com.trip.api.dto.TripCreateRequest
 import com.trip.api.dto.TripDetailResponse
 import com.trip.api.dto.TripResponse
+import com.trip.api.dto.TripSummaryResponse
 import com.trip.api.dto.TripUpdateRequest
+import com.trip.api.security.AuthPrincipal
 import com.trip.api.service.TripCommandService
 import com.trip.api.service.TripQueryService
 import com.trip.api.service.TripService
 import jakarta.validation.Valid
+import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -29,10 +32,20 @@ class TripController(
     private val tripQueryService: TripQueryService,
     private val tripCommandService: TripCommandService,
 ) {
-    /** TR-001 신규 여행 생성 및 AI 일정 자동 발급. AI 응답을 기다리는 동안 요청 스레드를 놓아준다 (suspend). */
+    /** 내 여행 목록 조회 (E-24 불러오기, 이슈 #38). 로그인한 사용자의 여행만 최근 수정순으로 반환한다. */
+    @GetMapping
+    fun getMyTrips(@AuthenticationPrincipal principal: AuthPrincipal): ApiResponse<List<TripSummaryResponse>> =
+        ApiResponse.success(tripQueryService.getMyTrips(principal.userId))
+
+    /** TR-001 신규 여행 생성 및 AI 일정 자동 발급. 로그인 상태면 userId를 함께 저장한다. */
     @PostMapping
-    suspend fun createTrip(@Valid @RequestBody request: TripCreateRequest): ApiResponse<TripDetailResponse> =
-        ApiResponse.success(tripService.createTripWithAiSchedule(request), "여행 일정이 생성되었습니다.")
+    suspend fun createTrip(
+        @AuthenticationPrincipal principal: AuthPrincipal?,
+        @Valid @RequestBody request: TripCreateRequest,
+    ): ApiResponse<TripDetailResponse> = ApiResponse.success(
+        tripService.createTripWithAiSchedule(request, principal?.userId),
+        "여행 일정이 생성되었습니다.",
+    )
 
     /** TR-002 여행 및 일정 상세 조회 */
     @GetMapping("/{id}")
