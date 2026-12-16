@@ -63,7 +63,14 @@ function StepBody({ state, actions, today }) {
 // region 이외 단계의 질문 패널. 상태·규칙은 모두 useTripRequest 결과를 그대로 쓴다.
 // onSubmit(requestBody) 이 없으면 일정 만들기 버튼은 아무 동작도 하지 않는다.
 // isSubmitting 이면 답을 바꿀 수 없게 막고, submitError 는 일정 만들기 버튼 위에 보여준다.
-export default function TripQuestionFlow({ trip, onSubmit, isSubmitting = false, submitError }) {
+// 일정 만들기를 누르면 지역 팝업을 닫는다. submitButtonRef 는 [일정 만들기] 버튼 (취소 뒤 포커스 복귀용).
+export default function TripQuestionFlow({
+  trip,
+  onSubmit,
+  isSubmitting = false,
+  submitError,
+  submitButtonRef,
+}) {
   const { state, actions, today, visibleSteps, progress, canGoNext, canSubmit, requestBody } = trip;
   const { currentStep } = state;
   const isOptional = currentStep === "optional";
@@ -81,11 +88,15 @@ export default function TripQuestionFlow({ trip, onSubmit, isSubmitting = false,
         </p>
       )}
       <Button
+        ref={submitButtonRef}
         size="lg"
         className={styles.submitButton}
         disabled={!canSubmit || isSubmitting}
         aria-busy={isSubmitting || undefined}
-        onClick={() => onSubmit?.(requestBody)}
+        onClick={() => {
+          setIsRegionPopupOpen(false);
+          onSubmit?.(requestBody);
+        }}
       >
         {isSubmitting ? "만드는 중…" : "일정 만들기"}
       </Button>

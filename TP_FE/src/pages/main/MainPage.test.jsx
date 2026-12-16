@@ -289,17 +289,20 @@ describe("MainPage 나머지 질문", () => {
       press("맛집");
       press("일정 만들기");
 
-      expect(generateItinerary).toHaveBeenCalledWith({
-        regionCodes: ["6"],
-        startDate: "2026-11-01",
-        endDate: "2026-11-03",
-        companionType: "FRIENDS",
-        travelerCount: 3,
-        transport: "PUBLIC_TRANSIT",
-        themes: ["FOOD"],
-        placesPerDay: "NORMAL",
-        startTime: "NORMAL",
-      });
+      expect(generateItinerary).toHaveBeenCalledWith(
+        {
+          regionCodes: ["6"],
+          startDate: "2026-11-01",
+          endDate: "2026-11-03",
+          companionType: "FRIENDS",
+          travelerCount: 3,
+          transport: "PUBLIC_TRANSIT",
+          themes: ["FOOD"],
+          placesPerDay: "NORMAL",
+          startTime: "NORMAL",
+        },
+        { signal: expect.any(AbortSignal) },
+      );
       expect(submitButton()).toHaveTextContent("만드는 중…");
       expect(submitButton()).toBeDisabled();
       expect(submitButton()).toHaveAttribute("aria-busy", "true");
@@ -370,6 +373,100 @@ describe("MainPage 나머지 질문", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "일정 만들기가 오래 걸려 멈췄어요. 잠시 후 다시 시도해주세요.",
       );
+    });
+
+    describe("생성 중 화면", () => {
+      const overlay = () => screen.getByRole("dialog", { name: "일정을 만들고 있어요" });
+      const coveredArea = () => mapArea().closest("[inert]");
+
+      it("질문 패널과 지도를 함께 덮고 inert 로 막으며, [취소] 에 포커스를 준다", () => {
+        goToOptionalStep();
+        expect(coveredArea()).toBeNull();
+        press("일정 만들기");
+
+        expect(overlay()).toHaveAttribute("aria-modal", "true");
+        expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+        expect(coveredArea()).not.toBeNull();
+        expect(coveredArea()).toContainElement(submitButton());
+        expect(coveredArea()).not.toContainElement(overlay());
+        expect(within(overlay()).getByText("가볼 만한 장소를 고르고 있어요")).toBeInTheDocument();
+
+        act(() => {
+          jest.advanceTimersByTime(15000);
+        });
+        expect(within(overlay()).getByText("날씨를 반영하고 있어요")).toBeInTheDocument();
+        expect(within(overlay()).getByText("15초")).toBeInTheDocument();
+      });
+
+      it("생성 중일 때만 새로고침·탭 닫기 경고를 켠다", () => {
+        const fireBeforeUnload = () => {
+          const event = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        goToOptionalStep();
+        expect(fireBeforeUnload()).toBe(false);
+
+        press("일정 만들기");
+        expect(fireBeforeUnload()).toBe(true);
+
+        press("취소");
+        expect(fireBeforeUnload()).toBe(false);
+      });
+
+      it("취소하면 요청을 끊고 답은 그대로 두며, 오류 없이 [일정 만들기] 로 포커스를 돌린다", async () => {
+        goToOptionalStep();
+        press("맛집");
+        press("일정 만들기");
+        const { signal } = generateItinerary.mock.calls[0][1];
+
+        press("취소");
+
+        expect(signal.aborted).toBe(true);
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(coveredArea()).toBeNull();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(submitButton()).toHaveTextContent("일정 만들기");
+        expect(submitButton()).toBeEnabled();
+        expect(submitButton()).toHaveFocus();
+        expect(screen.getByRole("button", { name: "맛집" })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        ["부산", "11/1~11/3 · 2박 3일", "친구 3명", "대중교통"].forEach((name) => {
+          expect(screen.getByRole("button", { name })).toBeEnabled();
+        });
+
+        press("일정 만들기");
+        expect(generateItinerary).toHaveBeenCalledTimes(2);
+      });
+
+      it("취소한 뒤 늦게 성공 응답이 와도 일정 화면으로 이동하지 않는다", async () => {
+        let resolveRequest;
+        generateItinerary.mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveRequest = resolve;
+          }),
+        );
+        goToOptionalStep();
+        press("일정 만들기");
+        press("취소");
+
+        await act(async () => resolveRequest({ itineraryId: "late" }));
+        expect(getTrip).not.toHaveBeenCalled();
+        expect(heading("원하는 여행 스타일이 있나요?")).toBeInTheDocument();
+      });
+
+      it("지역 팝업이 열린 채로 일정 만들기를 누르면 팝업을 닫는다", () => {
+        goToOptionalStep();
+        fireEvent.click(screen.getByRole("button", { name: "부산", expanded: false }));
+        expect(screen.getByRole("dialog", { name: "지역 바꾸기" })).toBeInTheDocument();
+
+        // 키보드로 누른 경우처럼 바깥 mousedown 없이 click 만 보낸다
+        fireEvent.click(submitButton());
+        expect(screen.queryByRole("dialog", { name: "지역 바꾸기" })).not.toBeInTheDocument();
+        expect(overlay()).toBeInTheDocument();
+      });
     });
   });
 

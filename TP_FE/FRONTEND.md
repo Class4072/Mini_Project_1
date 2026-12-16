@@ -65,6 +65,7 @@ open http://localhost:5173
 
 - 새 worktree 에는 `TP_FE/.env.local` 이 없다. 지도 키(`VITE_KAKAO_MAP_API_KEY`)는 각자 직접 넣는다 (배포본은 저장소 루트 `.env` 의 값을 빌드 때 사용).
 - BE 없이 mock 응답으로 볼 때는 1단계를 `VITE_USE_MOCK=true npm run dev` 로 띄운다.
+  - mock 일정 생성은 3초 걸린다. 생성 중 화면을 오래 보려면 브라우저 콘솔에서 `localStorage.setItem("tp.mock.generateDelayMs", "40000")` (되돌리기: `removeItem`).
 - `/api` 는 맥미니의 Vite proxy 를 거쳐 맥미니에 배포된 BE(`localhost:8080`)로 간다. 로컬 코드가 아니라 배포된 develop 기준 BE 다.
 - 카카오맵 JavaScript 키의 사이트 도메인에 `http://localhost:5173` 이 등록돼 있어야 지도가 뜬다.
 - 작업이 끝나면 맥미니의 dev 서버(`Ctrl+C`)와 맥북의 터널을 모두 종료한다.
@@ -120,6 +121,8 @@ TP_FE/
 
 답한 내용은 칩으로 쌓이고 칩을 누르면 해당 질문으로 돌아간다. 생성 중에는 답을 바꿀 수 없다.
 
+생성 중 화면(F-25, 결정 0034): 공용 `components/GeneratingOverlay` 가 질문 패널과 지도를 함께 덮고(헤더 제외) 덮인 영역은 `inert`. 지난 시간에 따라 단계 문구(0·15·30·75초, 마지막에서 멈춤)와 "N초"/"N분 N초"를 보이고 진행률은 보이지 않는다. [취소]는 요청만 끊고(`AbortController`, 서버 생성은 계속됨) 답을 그대로 둔 채 [일정 만들기]로 포커스를 돌린다. Esc 로는 취소하지 않는다. 생성 중에만 `beforeunload` 경고, 화면을 떠나면 요청을 끊고 늦게 온 응답은 무시한다.
+
 ### 5.2 일정 편집 (순서 변경·삭제·저장·동선 최적화)
 
 - 장소마다 `uid`(`scheduleId-placeId`, 같은 일차에 같은 장소가 또 나오면 등장 순서대로 `-2`·`-3`)를 `toTripView` 에서 붙인다. 저장해도 같은 장소는 같은 uid 라 선택이 그대로 유지된다. 선택·지도 마커 콜백·드래그 항목은 모두 uid 기준이고, 화면 번호(`step`)는 지금 순서로 다시 매긴다. mapProvider 는 그대로 step 으로 마커를 다루고 `ItineraryMap` 이 uid ↔ step 을 바꾼다.
@@ -159,6 +162,7 @@ TP_FE/
   - 저장 중: 버튼 "저장 중…" 비활성, 드래그·삭제·패널 버튼 막음
   - 실패: 그 일차 draft 를 남기고 문구를 보인다 (BE `ApiResponse.message` 가 있으면 그 문구). 여러 일차 중 일부만 실패하면 성공한 일차는 반영
 - 나갈 때 경고: 저장 안 한 변경이 있으면 `beforeunload`(새로고침·탭 닫기). 앱 안 이동 확인 창(`useBlocker`)은 data router(`createBrowserRouter`)에서만 쓸 수 있어 지금 구조(`BrowserRouter`)에서는 하지 않는다.
+  - 대신 헤더 로고(메인 `/` 링크)만 클릭 때 확인한다: 저장 중 → 최적화 중 → 저장 안 한 변경 순으로 맞는 `window.confirm` 하나를 띄우고, 취소하면 머문다. 수정키·가운데 클릭(새 탭)은 확인 없음 (결정 0034). 헤더 "내 일정"(AuthMenu)은 아직 확인 없이 이동한다.
 - 타임라인 드래그: `@dnd-kit/core`·`sortable`·`utilities`. 같은 일차 안에서만, 손잡이에서만 시작(포인터 6px 이상), 키보드(스페이스·엔터, 화살표, Esc 취소), 안내문 한국어. 드래그 중에는 이동 정보를 모두 숨긴다. 장소 1곳 이하면 손잡이 없음. 손잡이도 마우스로 누를 때는 포커스를 옮기지 않는다 (`preventMouseFocus`, 키보드 포커스만 테두리).
 - 순서를 바꿔도 지도 범위 맞춤·이동은 하지 않고 마커 번호·선만 다시 그린다 (결정 0017).
 

@@ -5,7 +5,12 @@ import {
   GENERATE_ITINERARY_TIMEOUT_MS,
   generateItinerary,
 } from "./tripRequestApi";
-import { generateItineraryMock, MOCK_DELAY_MS } from "./tripRequestApi.mock";
+import {
+  generateItineraryMock,
+  getMockDelayMs,
+  MOCK_DELAY_MS,
+  MOCK_DELAY_STORAGE_KEY,
+} from "./tripRequestApi.mock";
 
 jest.mock("../../api/client", () => ({ apiClient: { post: jest.fn() } }));
 
@@ -26,6 +31,48 @@ describe("generateItineraryMock", () => {
     await promise;
     expect(onResolved).toHaveBeenCalledWith({ itineraryId: expect.stringMatching(/^mock-\d+$/) });
   });
+
+  it("signal 로 중단하면 취소 오류로 끝나고 응답을 주지 않는다", async () => {
+    const controller = new AbortController();
+    const onResolved = jest.fn();
+    const promise = generateItineraryMock(REQUEST_BODY, { signal: controller.signal });
+    promise.then(onResolved, () => {});
+
+    await jest.advanceTimersByTimeAsync(1000);
+    controller.abort();
+    await expect(promise).rejects.toMatchObject({ code: "ERR_CANCELED" });
+
+    await jest.advanceTimersByTimeAsync(MOCK_DELAY_MS);
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it("이미 중단된 signal 이면 바로 취소 오류로 끝난다", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      generateItineraryMock(REQUEST_BODY, { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: "ERR_CANCELED" });
+  });
+
+  it(`localStorage ${MOCK_DELAY_STORAGE_KEY} 로 지연을 바꿀 수 있고, 잘못된 값이면 기본값이다`, async () => {
+    try {
+      window.localStorage.setItem(MOCK_DELAY_STORAGE_KEY, "40000");
+      expect(getMockDelayMs()).toBe(40000);
+
+      const onResolved = jest.fn();
+      generateItineraryMock(REQUEST_BODY).then(onResolved);
+      await jest.advanceTimersByTimeAsync(39999);
+      expect(onResolved).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(onResolved).toHaveBeenCalled();
+
+      window.localStorage.setItem(MOCK_DELAY_STORAGE_KEY, "abc");
+      expect(getMockDelayMs()).toBe(MOCK_DELAY_MS);
+    } finally {
+      window.localStorage.removeItem(MOCK_DELAY_STORAGE_KEY);
+    }
+    expect(getMockDelayMs()).toBe(MOCK_DELAY_MS);
+  });
 });
 
 describe("generateItinerary", () => {
@@ -44,6 +91,28 @@ describe("generateItinerary", () => {
       timeout: GENERATE_ITINERARY_TIMEOUT_MS,
     });
     expect(GENERATE_ITINERARY_TIMEOUT_MS).toBe(120000);
+  });
+
+  it("signal 을 넘기면 요청 설정에 그대로 넣는다", async () => {
+    env.useMock = false;
+    apiClient.post.mockResolvedValue({ data: { success: true, data: { tripId: 12 } } });
+    const controller = new AbortController();
+
+    await generateItinerary(REQUEST_BODY, { signal: controller.signal });
+    expect(apiClient.post).toHaveBeenCalledWith(GENERATE_ITINERARY_PATH, REQUEST_BODY, {
+      timeout: GENERATE_ITINERARY_TIMEOUT_MS,
+      signal: controller.signal,
+    });
+  });
+
+  it("useMock 이면 signal 을 mock 에도 넘겨 중단할 수 있다", async () => {
+    jest.useFakeTimers();
+    env.useMock = true;
+    const controller = new AbortController();
+    const promise = generateItinerary(REQUEST_BODY, { signal: controller.signal });
+    controller.abort();
+    await expect(promise).rejects.toMatchObject({ code: "ERR_CANCELED" });
+    jest.useRealTimers();
   });
 
   it("요청이 실패하면 그 오류를 그대로 던진다", async () => {

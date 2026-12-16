@@ -3,7 +3,15 @@
   background-color: var(--color-surface);
 }
 
+/* 생성 중 덮개(GeneratingOverlay)의 기준 영역: 질문 패널 + 지도 */
+.workspace {
+  position: relative;
+  border-radius: var(--radius-2xl);
+}
+
 .grid {
+  /* 지도 SDK 의 z-index 가 덮개 위로 올라오지 않게 쌓임 맥락을 가둔다 */
+  isolation: isolate;
   display: grid;
   grid-template-columns: 520px 1fr;
   gap: 56px;
