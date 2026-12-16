@@ -85,7 +85,10 @@ class MyTripsApiTest : IntegrationTestSupport() {
     }
 
     private fun createTripAs(cookie: Cookie, placeId: Long, tripName: String): Long {
-        AiServerStub.respondJson(AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(placeId))), tripName = tripName))
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(placeId))), tripName = tripName),
+        )
         return perform(post("/api/v1/trips").cookie(cookie).jsonBody(tripRequest(end = tripStart)))
             .andExpect(status().isOk)
             .data()["tripId"]
