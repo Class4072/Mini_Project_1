@@ -38,7 +38,7 @@ class ScheduleCommandService(
      * 아니면 비워 두고, 돌려준 RouteStops로 ScheduleService가 다시 계산한다.
      */
     @Transactional
-    fun replacePlaces(request: ScheduleSaveRequest, owner: TripOwner? = null): ReplacedPlaces {
+    fun replacePlaces(request: ScheduleSaveRequest, owner: TripOwner): ReplacedPlaces {
         val scheduleId = requireNotNull(request.scheduleId)
         val items = requireNotNull(request.places)
         items.forEachIndexed { index, item ->
@@ -55,7 +55,7 @@ class ScheduleCommandService(
         tripRepository.findActiveByIdForUpdate(tripId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
         val schedule =
             scheduleRepository.findActiveById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-        owner?.let { TripOwnership.verify(schedule.trip, it) }
+        TripOwnership.verify(schedule.trip, owner)
 
         val placeIds = items.map { requireNotNull(it.placeId) }.toSet()
         val places =
@@ -236,10 +236,10 @@ class ScheduleCommandService(
 
     /** PLAN-001 원본: TR-001로 AI가 처음 만든 일정 (이슈 #45). V6 전에 만든 일정은 원본이 없어 404다. */
     @Transactional(readOnly = true)
-    fun getOriginalSchedule(scheduleId: Long, owner: TripOwner? = null): ScheduleResponse {
+    fun getOriginalSchedule(scheduleId: Long, owner: TripOwner): ScheduleResponse {
         val schedule =
             scheduleRepository.findActiveById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-        owner?.let { TripOwnership.verify(schedule.trip, it) }
+        TripOwnership.verify(schedule.trip, owner)
         if (!schedule.hasOriginal) throw BusinessException(ErrorCode.SCHEDULE_ORIGINAL_NOT_FOUND)
         return ScheduleResponse(schedule.trip.id, DailyScheduleResponse.original(schedule))
     }

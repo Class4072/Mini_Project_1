@@ -23,17 +23,17 @@ class ExportService(
     private val excelWriter: TripExcelWriter,
     private val pdfWriter: TripPdfWriter,
 ) {
-    fun exportExcel(scheduleId: Long, owner: TripOwner? = null): ExportFile =
+    fun exportExcel(scheduleId: Long, owner: TripOwner): ExportFile =
         export(scheduleId, "xlsx", XLSX, owner, excelWriter::write)
 
-    fun exportPdf(scheduleId: Long, owner: TripOwner? = null): ExportFile =
+    fun exportPdf(scheduleId: Long, owner: TripOwner): ExportFile =
         export(scheduleId, "pdf", MediaType.APPLICATION_PDF, owner, pdfWriter::write)
 
     private fun export(
         scheduleId: Long,
         extension: String,
         mediaType: MediaType,
-        owner: TripOwner?,
+        owner: TripOwner,
         writer: (TripDetailResponse) -> ByteArray,
     ): ExportFile {
         val tripId =

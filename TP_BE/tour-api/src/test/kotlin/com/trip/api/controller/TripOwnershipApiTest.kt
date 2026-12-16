@@ -10,11 +10,13 @@ import com.trip.api.support.AiResponses
 import com.trip.api.support.AiServerStub
 import com.trip.api.support.AiStop
 import com.trip.api.support.IntegrationTestSupport
+import com.trip.api.support.TestDatabase
 import com.trip.core.domain.user.AuthProvider
 import jakarta.servlet.http.Cookie
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
@@ -45,28 +47,16 @@ class TripOwnershipApiTest : IntegrationTestSupport() {
         val emptyPlacesBody = mapOf("scheduleId" to scheduleId, "places" to emptyList<Any>())
 
         // 쿠키 없음 & 위조 쿠키로 trips/schedules/map/route 접근 시 모두 403 FORBIDDEN
-        for (req in listOf(
-            get("/api/v1/trips/$tripId"),
-            put("/api/v1/trips/$tripId").jsonBody(mapOf("title" to "탈취")),
-            delete("/api/v1/trips/$tripId"),
-            post("/api/v1/schedules").jsonBody(emptyPlacesBody),
-            post("/api/v1/schedules/preview").jsonBody(emptyPlacesBody),
-            post("/api/v1/schedules/$scheduleId/optimize"),
-            get("/api/v1/schedules/$scheduleId/alternatives"),
-            get("/api/v1/schedules/$scheduleId/original"),
-            post("/api/v1/schedules/share").jsonBody(mapOf("scheduleId" to scheduleId)),
-            get("/api/v1/schedules/$scheduleId/export/excel"),
-            get("/api/v1/schedules/$scheduleId/export/pdf"),
-            get("/api/v1/map/route").param("tripId", tripId.toString()).param("dayNumber", "1"),
-        )) {
+        for (req in forbiddenRequests(tripId, scheduleId, emptyPlacesBody)) {
             performRaw(req)
                 .andExpect(status().isForbidden)
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"))
         }
-
-        performRaw(get("/api/v1/trips/$tripId").cookie(forgedCookie))
-            .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+        for (req in forbiddenRequests(tripId, scheduleId, emptyPlacesBody)) {
+            performRaw(req.cookie(forgedCookie))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+        }
 
         // 본인 게스트 쿠키로는 공유 링크 생성 가능
         val shareToken = perform(post("/api/v1/schedules/share").jsonBody(mapOf("scheduleId" to scheduleId)))
@@ -106,6 +96,11 @@ class TripOwnershipApiTest : IntegrationTestSupport() {
         performRaw(get("/api/v1/trips/$tripId").cookie(ownerCookie))
             .andExpect(status().isOk)
 
+        // 비로그인(토큰 만료 포함)으로 회원 여행 접근 시 401 UNAUTHORIZED (FE가 refresh 후 재시도)
+        performRaw(get("/api/v1/trips/$tripId"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+
         performRaw(get("/api/v1/trips/$tripId").cookie(otherCookie))
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.code").value("FORBIDDEN"))
@@ -113,4 +108,57 @@ class TripOwnershipApiTest : IntegrationTestSupport() {
         performRaw(delete("/api/v1/trips/$tripId").cookie(otherCookie))
             .andExpect(status().isForbidden)
     }
+
+    @Test
+    fun `비회원으로 만든 여행은 로그인한 상태에서도 guest 쿠키로 계속 접근할 수 있다`() {
+        givenBusan()
+        val place = fixtures.place("해운대 해수욕장", "HAEUNDAE")
+        val detail = createTrip(AiDay("SUNNY", listOf(AiStop(place))))
+        val tripId = detail["tripId"].asLong()
+        val savedGuestCookie = requireNotNull(guestCookie)
+
+        val member = authService.findOrCreateOAuthUser(
+            OAuth2UserInfo(AuthProvider.KAKAO, "guest-then-login", null, "로그인유저"),
+        )
+        val memberCookie = Cookie(AuthCookieManager.ACCESS_TOKEN_COOKIE, jwtTokenProvider.createAccessToken(member))
+
+        performRaw(get("/api/v1/trips/$tripId").cookie(savedGuestCookie, memberCookie))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.tripId").value(tripId))
+    }
+
+    @Test
+    fun `소유자가 없는 기존 레거시 여행은 임시로 접근이 허용된다`() {
+        // TODO(#92): 소유자 없는 여행 정책 확정 시 이 테스트를 변경한다
+        givenBusan()
+        val place = fixtures.place("해운대 해수욕장", "HAEUNDAE")
+        val detail = createTrip(AiDay("SUNNY", listOf(AiStop(place))))
+        val tripId = detail["tripId"].asLong()
+
+        TestDatabase.ownerJdbc.update("UPDATE trips SET user_id = NULL, guest_id = NULL WHERE id = ?", tripId)
+
+        performRaw(get("/api/v1/trips/$tripId"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.tripId").value(tripId))
+    }
+
+    private fun forbiddenRequests(
+        tripId: Long,
+        scheduleId: Long,
+        emptyPlacesBody: Map<String, Any>,
+    ): List<MockHttpServletRequestBuilder> = listOf(
+        get("/api/v1/trips/$tripId"),
+        put("/api/v1/trips/$tripId").jsonBody(mapOf("title" to "탈취")),
+        put("/api/v1/trips/$tripId/conditions").jsonBody(tripRequest(end = tripStart)),
+        delete("/api/v1/trips/$tripId"),
+        post("/api/v1/schedules").jsonBody(emptyPlacesBody),
+        post("/api/v1/schedules/preview").jsonBody(emptyPlacesBody),
+        post("/api/v1/schedules/$scheduleId/optimize"),
+        get("/api/v1/schedules/$scheduleId/alternatives"),
+        get("/api/v1/schedules/$scheduleId/original"),
+        post("/api/v1/schedules/share").jsonBody(mapOf("scheduleId" to scheduleId)),
+        get("/api/v1/schedules/$scheduleId/export/excel"),
+        get("/api/v1/schedules/$scheduleId/export/pdf"),
+        get("/api/v1/map/route").param("tripId", tripId.toString()).param("dayNumber", "1"),
+    )
 }

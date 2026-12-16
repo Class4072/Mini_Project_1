@@ -14,9 +14,9 @@ import java.util.UUID
  */
 @Component
 class GuestTokenManager(private val jwtTokenProvider: JwtTokenProvider, private val authProperties: AuthProperties) {
+    /** 비회원 쿠키가 있으면 같은 guestId로 만료를 30일 연장하고, 없으면 새로 발급한다 */
     fun resolveOrIssueGuestId(request: HttpServletRequest, response: HttpServletResponse): String {
-        extractGuestId(request)?.let { return it }
-        val guestId = UUID.randomUUID().toString()
+        val guestId = extractGuestId(request) ?: UUID.randomUUID().toString()
         val token = jwtTokenProvider.createGuestToken(guestId, GUEST_TTL_SECONDS)
         val cookie = ResponseCookie.from(GUEST_COOKIE, token)
             .httpOnly(true)

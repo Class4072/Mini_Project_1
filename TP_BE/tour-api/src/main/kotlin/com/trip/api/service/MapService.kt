@@ -51,11 +51,11 @@ class MapService(
 
     /** MAP-002 여행 일차별 동선 좌표 (방문 순서대로) */
     @Transactional(readOnly = true)
-    fun getRoute(tripId: Long, dayNumber: Int, owner: TripOwner? = null): RoutePolylineResponse {
+    fun getRoute(tripId: Long, dayNumber: Int, owner: TripOwner): RoutePolylineResponse {
         val schedule =
             scheduleRepository.findActiveByTripIdAndDayNumber(tripId, dayNumber)
                 ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-        owner?.let { TripOwnership.verify(schedule.trip, it) }
+        TripOwnership.verify(schedule.trip, owner)
         return RoutePolylineResponse(
             tripId = tripId,
             dayNumber = dayNumber,

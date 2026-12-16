@@ -61,7 +61,7 @@ class ScheduleService(
      * PLAN-001: 방문 장소를 다시 쓰고 그날 일정을 돌려준다.
      * 순서가 바뀌었거나 이전 이동 정보가 비어 있을 때만 길찾기로 다시 계산한다 (시간·이유·메모만 고치면 그대로 둔다).
      */
-    suspend fun saveSchedule(request: ScheduleSaveRequest, owner: TripOwner? = null): ScheduleResponse =
+    suspend fun saveSchedule(request: ScheduleSaveRequest, owner: TripOwner): ScheduleResponse =
         withContext(MDCContext()) {
             val replaced = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request, owner) }
             val stops = replaced.stops
@@ -79,7 +79,7 @@ class ScheduleService(
         }
 
     /** PLAN-001 원본: TR-001로 AI가 처음 만든 일정 (이슈 #45) */
-    fun getOriginalSchedule(scheduleId: Long, owner: TripOwner? = null): ScheduleResponse =
+    fun getOriginalSchedule(scheduleId: Long, owner: TripOwner): ScheduleResponse =
         scheduleCommandService.getOriginalSchedule(scheduleId, owner)
 
     /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장한다. 여행은 이미 COMPLETED로 저장돼 있다. */
@@ -116,7 +116,7 @@ class ScheduleService(
      * PLAN-001 편집 미리보기: DB에 저장하지 않고 구간 이동 시간·거리 및 방문 시각을 다시 계산한다 (이슈 #41).
      * 길찾기 호출은 DB 트랜잭션 밖에서 실행한다.
      */
-    suspend fun previewSchedule(request: ScheduleSaveRequest, owner: TripOwner? = null): ScheduleResponse {
+    suspend fun previewSchedule(request: ScheduleSaveRequest, owner: TripOwner): ScheduleResponse {
         val context = loadPreviewContext(request, owner)
         val items = context.items
         if (items.isEmpty()) {
@@ -208,7 +208,7 @@ class ScheduleService(
         )
     }
 
-    private fun loadPreviewContext(request: ScheduleSaveRequest, owner: TripOwner?): PreviewContext {
+    private fun loadPreviewContext(request: ScheduleSaveRequest, owner: TripOwner): PreviewContext {
         val scheduleId = requireNotNull(request.scheduleId)
         val items = requireNotNull(request.places)
         validateTimeRanges(items)
@@ -218,7 +218,7 @@ class ScheduleService(
                 val schedule: Schedule =
                     scheduleRepository.findActiveById(scheduleId)
                         ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-                owner?.let { TripOwnership.verify(schedule.trip, it) }
+                TripOwnership.verify(schedule.trip, owner)
                 val places = loadPlacesById(items)
                 val existingStay =
                     schedule.places.associate { sp ->
@@ -281,7 +281,7 @@ class ScheduleService(
         category: Category?,
         radiusMeter: Int,
         size: Int,
-        owner: TripOwner? = null,
+        owner: TripOwner,
     ): List<PlaceSummaryResponse> {
         val ctx =
             requireNotNull(
@@ -289,7 +289,7 @@ class ScheduleService(
                     val schedule =
                         scheduleRepository.findActiveById(scheduleId)
                             ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-                    owner?.let { TripOwnership.verify(schedule.trip, it) }
+                    TripOwnership.verify(schedule.trip, owner)
 
                     val excludeIds =
                         schedule.trip.schedules
@@ -383,7 +383,7 @@ class ScheduleService(
     suspend fun optimizeSchedule(
         scheduleId: Long,
         request: ScheduleOptimizeRequest,
-        owner: TripOwner? = null,
+        owner: TripOwner,
     ): ScheduleOptimizeResponse {
         val aiRequest =
             requireNotNull(
@@ -391,7 +391,7 @@ class ScheduleService(
                     val schedule =
                         scheduleRepository.findActiveById(scheduleId)
                             ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-                    owner?.let { TripOwnership.verify(schedule.trip, it) }
+                    TripOwnership.verify(schedule.trip, owner)
                     val transport = schedule.trip.transport.name
                     val placeInputs =
                         if (request.places != null) {

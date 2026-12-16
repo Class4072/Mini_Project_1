@@ -32,10 +32,17 @@ class TripQueryService(private val tripRepository: TripRepository, private val r
      * TR-002. 일정·방문 장소·장소 정보는 default_batch_fetch_size(100)로 묶어서 읽는다.
      * (여행 1건 + 일정 + 방문 장소 + 장소, 일정 수와 상관없이 쿼리 몇 번으로 끝남)
      */
-    fun getTripDetail(tripId: Long, owner: TripOwner? = null): TripDetailResponse {
+    fun getTripDetail(tripId: Long, owner: TripOwner): TripDetailResponse {
         val trip =
             tripRepository.findByIdAndDeletedAtIsNull(tripId) ?: throw BusinessException(ErrorCode.TRIP_NOT_FOUND)
-        owner?.let { TripOwnership.verify(trip, it) }
+        TripOwnership.verify(trip, owner)
+        return TripDetailResponse.of(trip, regionRepository.findAllById(trip.regionCodes))
+    }
+
+    /** 공유 조회·내부 후처리처럼 소유권 검사를 건너뛰는 경우에만 사용한다 */
+    fun getSharedTripDetail(tripId: Long): TripDetailResponse {
+        val trip =
+            tripRepository.findByIdAndDeletedAtIsNull(tripId) ?: throw BusinessException(ErrorCode.TRIP_NOT_FOUND)
         return TripDetailResponse.of(trip, regionRepository.findAllById(trip.regionCodes))
     }
 }

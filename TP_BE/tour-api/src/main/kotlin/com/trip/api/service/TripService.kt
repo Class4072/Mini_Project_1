@@ -31,8 +31,8 @@ class TripService(
 ) {
     suspend fun createTripWithAiSchedule(
         request: TripCreateRequest,
-        userId: Long? = null,
-        guestId: String? = null,
+        userId: Long?,
+        guestId: String?,
     ): TripDetailResponse = // 코루틴이 스레드를 옮겨 다녀도 로그의 traceId가 유지되도록 MDC를 넘긴다
         withContext(MDCContext()) {
             val startedAt = System.nanoTime()
@@ -48,7 +48,10 @@ class TripService(
                 }
             // 구간 이동 정보(길찾기)는 일정을 저장한 뒤 트랜잭션 밖에서 채운다. 실패해도 여행은 COMPLETED다.
             scheduleService.refreshTripMoves(generating.tripId)
-            val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(generating.tripId) }
+            val detail =
+                withContext(Dispatchers.IO) {
+                    tripQueryService.getTripDetail(generating.tripId, TripOwner(userId, guestId))
+                }
             log.info(
                 "여행 일정 생성 완료 | tripId={}, placesCount={}, durationMs={}",
                 generating.tripId,
@@ -69,7 +72,7 @@ class TripService(
     suspend fun updateConditions(
         tripId: Long,
         request: TripConditionsRequest,
-        owner: TripOwner? = null,
+        owner: TripOwner,
     ): TripConditionsResponse = withContext(MDCContext()) {
         val plan = withContext(Dispatchers.IO) { tripCommandService.planConditionChange(tripId, request, owner) }
         applyConditionChange(plan)
@@ -105,7 +108,7 @@ class TripService(
                     TripConditionChange.REWRITTEN to result.allApplied
                 }
             }
-        val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(tripId) }
+        val detail = withContext(Dispatchers.IO) { tripQueryService.getSharedTripDetail(tripId) }
         log.info("여행 조건 변경 | tripId={}, change={}, descriptionsRefreshed={}", tripId, change, refreshed)
         return TripConditionsResponse(change, refreshed, detail)
     }

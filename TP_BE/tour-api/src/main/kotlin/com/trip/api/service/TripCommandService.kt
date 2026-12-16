@@ -55,11 +55,8 @@ class TripCommandService(
      * 지역이 여러 개면 모두 trip_regions에 저장하고, 날씨는 대표 지역(첫 지역) 것을 쓴다.
      */
     @Transactional
-    fun createGeneratingTrip(
-        request: TripCreateRequest,
-        userId: Long? = null,
-        guestId: String? = null,
-    ): GeneratingTrip {
+    fun createGeneratingTrip(request: TripCreateRequest, userId: Long?, guestId: String?): GeneratingTrip {
+        require(userId != null || guestId != null) { "여행 생성 시 회원 또는 비회원 식별자가 필요합니다." }
         val command = request.toCommand()
         validate(command)
         val regions = regionResolver.resolveAll(command.regionCodes)
@@ -196,13 +193,9 @@ class TripCommandService(
      * 취향·하루 장소 수·시작 시각은 이 API로 바꾸지 않고 여행에 저장된 값을 쓴다.
      */
     @Transactional(readOnly = true)
-    fun planConditionChange(
-        tripId: Long,
-        request: TripConditionsRequest,
-        owner: TripOwner? = null,
-    ): ConditionChangePlan {
+    fun planConditionChange(tripId: Long, request: TripConditionsRequest, owner: TripOwner): ConditionChangePlan {
         val trip = findCompletedTrip(tripId)
-        owner?.let { TripOwnership.verify(trip, it) }
+        TripOwnership.verify(trip, owner)
         val command =
             TripCreateCommand(
                 regionCodes = requireNotNull(request.regionCodes).map { it.trim() }.distinct(),
@@ -415,9 +408,9 @@ class TripCommandService(
 
     /** TR-003 */
     @Transactional
-    fun updateTrip(tripId: Long, request: TripUpdateRequest, owner: TripOwner? = null): TripResponse {
+    fun updateTrip(tripId: Long, request: TripUpdateRequest, owner: TripOwner): TripResponse {
         val trip = lockActiveTrip(tripId)
-        owner?.let { TripOwnership.verify(trip, it) }
+        TripOwnership.verify(trip, owner)
         trip.updateInfo(
             title = requireNotNull(request.title).trim(),
             memo = request.memo?.trim()?.ifBlank { null },
@@ -427,9 +420,9 @@ class TripCommandService(
 
     /** TR-004 Soft Delete. 하위 일정은 여행과 함께 보이지 않게 된다. */
     @Transactional
-    fun deleteTrip(tripId: Long, owner: TripOwner? = null): CommonResultResponse {
+    fun deleteTrip(tripId: Long, owner: TripOwner): CommonResultResponse {
         val trip = lockActiveTrip(tripId)
-        owner?.let { TripOwnership.verify(trip, it) }
+        TripOwnership.verify(trip, owner)
         trip.delete(Instant.now(clock))
         log.info("여행 삭제 | tripId={}", tripId)
         return CommonResultResponse(tripId)
