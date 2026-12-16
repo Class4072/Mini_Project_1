@@ -5,6 +5,10 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { getTrip } from "../../features/itinerary/tripApi";
 import { REAL_TRIP_RESPONSE } from "../../features/itinerary/__fixtures__/tripDetail.real";
 import { MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
+import {
+  WEATHER_TRIP,
+  WEATHER_TRIP_NOW,
+} from "../../features/itinerary/__fixtures__/tripDetail.weather";
 import { TripNotFoundError } from "../../features/itinerary/tripErrors";
 import { toTripView } from "../../features/itinerary/toTripView";
 import { createMap, loadMapSdk } from "../../features/map/mapProvider";
@@ -800,5 +804,30 @@ describe("ItineraryPage", () => {
     const { unmount } = await renderReady();
     unmount();
     expect(handle().destroy).toHaveBeenCalledTimes(1);
+  });
+
+  describe("날씨 (결정 0033)", () => {
+    async function renderWeather(raw = WEATHER_TRIP) {
+      const view = toTripView(raw, { now: WEATHER_TRIP_NOW });
+      getTrip.mockResolvedValue(view);
+      renderPage();
+      await screen.findByRole("heading", { level: 1, name: view.title });
+      await waitFor(() => expect(createMap).toHaveBeenCalled());
+    }
+
+    it("예보가 붙은 일차가 있으면 타임라인 제목 줄에 여행 날씨 요약을 보인다", async () => {
+      await renderWeather();
+      expect(screen.getByText(WEATHER_TRIP.weatherSummary)).toBeInTheDocument();
+    });
+
+    it("예보가 붙은 일차가 없으면 여행 날씨 요약을 숨긴다", async () => {
+      const raw = clone(WEATHER_TRIP);
+      raw.dailySchedules.forEach((d) => {
+        d.temperature = null;
+        d.precipitationProbability = null;
+      });
+      await renderWeather(raw);
+      expect(screen.queryByText(WEATHER_TRIP.weatherSummary)).not.toBeInTheDocument();
+    });
   });
 });
