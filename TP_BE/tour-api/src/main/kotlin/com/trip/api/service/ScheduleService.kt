@@ -376,23 +376,25 @@ class ScheduleService(
         val excludeIds: Set<Long>,
     )
 
+    private data class OptimizeContext(val transport: Transport, val aiRequest: AiOptimizeRequest)
+
     /**
-     * 하루 일정 동선 최적화 제안 (저장하지 않음, 이슈 #42).
-     * 요청 places가 없으면 DB에 저장된 현재 일정 순서를 기준으로 최적화한다.
+     * 하루 일정 동선 최적화 제안 (저장하지 않음, 이슈 #42, #74).
+     * 순서는 AI가 추천하고, 전후 이동 시간·거리 및 제안 문구 수치는 미리보기와 동일한 RouteLegCalculator로 계산한다.
      */
     suspend fun optimizeSchedule(
         scheduleId: Long,
         request: ScheduleOptimizeRequest,
         owner: TripOwner,
     ): ScheduleOptimizeResponse {
-        val aiRequest =
+        val context =
             requireNotNull(
                 readOnlyTx.execute {
                     val schedule =
                         scheduleRepository.findActiveById(scheduleId)
                             ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
                     TripOwnership.verify(schedule.trip, owner)
-                    val transport = schedule.trip.transport.name
+                    val transport = schedule.trip.transport
                     val placeInputs =
                         if (request.places != null) {
                             val ids = request.places.map { requireNotNull(it.placeId) }.toSet()
@@ -430,18 +432,24 @@ class ScheduleService(
                                 )
                             }
                         }
-                    AiOptimizeRequest(
+                    OptimizeContext(
                         transport = transport,
-                        pinFirst = request.pinFirst,
-                        places = placeInputs,
+                        aiRequest =
+                        AiOptimizeRequest(
+                            transport = transport.name,
+                            pinFirst = request.pinFirst,
+                            places = placeInputs,
+                        ),
                     )
                 },
             )
 
-        if (aiRequest.places.size <= 2) {
-            val samePlaces = aiRequest.places.mapIndexed { idx, p ->
+        val beforeInputs = context.aiRequest.places
+        val samePlaces =
+            beforeInputs.mapIndexed { idx, p ->
                 ScheduleOptimizePlaceResponse(idx + 1, p.placeId, p.placeName)
             }
+        if (beforeInputs.size <= 1) {
             return ScheduleOptimizeResponse(
                 scheduleId = scheduleId,
                 places = samePlaces,
@@ -453,19 +461,103 @@ class ScheduleService(
             )
         }
 
-        val optimized = aiServiceClient.optimizeSchedule(aiRequest)
-        val optimizedPlaces = optimized.places.map { p ->
-            ScheduleOptimizePlaceResponse(p.step, p.placeId, p.placeName)
+        val beforeCoords = beforeInputs.map { Coordinate(it.latitude, it.longitude) }
+        val beforeLegs = routeLegCalculator.calculate(beforeCoords, context.transport)
+        val beforeMinutes = beforeLegs.sumOf { it.durationMinutes }
+        val beforeMeters = beforeLegs.sumOf { it.distanceMeters }
+
+        if (beforeInputs.size == 2) {
+            return ScheduleOptimizeResponse(
+                scheduleId = scheduleId,
+                places = samePlaces,
+                beforeTotalMoveMinutes = beforeMinutes,
+                beforeTotalDistanceMeters = beforeMeters,
+                afterTotalMoveMinutes = beforeMinutes,
+                afterTotalDistanceMeters = beforeMeters,
+                suggestion = null,
+            )
         }
+
+        val optimized = aiServiceClient.optimizeSchedule(context.aiRequest)
+        val beforeOrder = beforeInputs.map { it.placeId }
+        val afterOrder = optimized.places.map { it.placeId }
+        if (beforeOrder == afterOrder) {
+            return ScheduleOptimizeResponse(
+                scheduleId = scheduleId,
+                places = samePlaces,
+                beforeTotalMoveMinutes = beforeMinutes,
+                beforeTotalDistanceMeters = beforeMeters,
+                afterTotalMoveMinutes = beforeMinutes,
+                afterTotalDistanceMeters = beforeMeters,
+                suggestion = null,
+            )
+        }
+
+        val byId = beforeInputs.associateBy { it.placeId }
+        val afterCoords = optimized.places.map {
+            byId.getValue(it.placeId).let { p -> Coordinate(p.latitude, p.longitude) }
+        }
+        val afterLegs = routeLegCalculator.calculate(afterCoords, context.transport)
+        val afterMinutes = afterLegs.sumOf { it.durationMinutes }
+        val afterMeters = afterLegs.sumOf { it.distanceMeters }
+
+        if (afterMinutes > beforeMinutes || (afterMinutes == beforeMinutes && afterMeters >= beforeMeters)) {
+            return ScheduleOptimizeResponse(
+                scheduleId = scheduleId,
+                places = samePlaces,
+                beforeTotalMoveMinutes = beforeMinutes,
+                beforeTotalDistanceMeters = beforeMeters,
+                afterTotalMoveMinutes = beforeMinutes,
+                afterTotalDistanceMeters = beforeMeters,
+                suggestion = null,
+            )
+        }
+
+        val optimizedPlaces =
+            optimized.places.mapIndexed { idx, p ->
+                ScheduleOptimizePlaceResponse(idx + 1, p.placeId, p.placeName)
+            }
+        val suggestion =
+            buildOptimizeSuggestion(
+                beforeInputs = beforeInputs,
+                afterPlaces = optimizedPlaces,
+                savedMinutes = beforeMinutes - afterMinutes,
+                savedMeters = beforeMeters - afterMeters,
+            )
         return ScheduleOptimizeResponse(
             scheduleId = scheduleId,
             places = optimizedPlaces,
-            beforeTotalMoveMinutes = optimized.beforeTotalMoveMinutes,
-            beforeTotalDistanceMeters = optimized.beforeTotalDistanceMeters,
-            afterTotalMoveMinutes = optimized.afterTotalMoveMinutes,
-            afterTotalDistanceMeters = optimized.afterTotalDistanceMeters,
-            suggestion = optimized.suggestion,
+            beforeTotalMoveMinutes = beforeMinutes,
+            beforeTotalDistanceMeters = beforeMeters,
+            afterTotalMoveMinutes = afterMinutes,
+            afterTotalDistanceMeters = afterMeters,
+            suggestion = suggestion,
         )
+    }
+
+    private fun buildOptimizeSuggestion(
+        beforeInputs: List<AiOptimizePlaceInput>,
+        afterPlaces: List<ScheduleOptimizePlaceResponse>,
+        savedMinutes: Int,
+        savedMeters: Int,
+    ): String? {
+        val beforeIndexById = beforeInputs.mapIndexed { idx, p -> p.placeId to idx }.toMap()
+        var targetIdx = 1
+        var maxShift = -1
+        for (idx in 1 until afterPlaces.size) {
+            val shift = kotlin.math.abs((beforeIndexById[afterPlaces[idx].placeId] ?: idx) - idx)
+            if (shift > maxShift) {
+                maxShift = shift
+                targetIdx = idx
+            }
+        }
+        val prevName = afterPlaces[targetIdx - 1].placeName
+        val currName = afterPlaces[targetIdx].placeName
+        return when {
+            savedMinutes >= 1 -> "${currName}은(는) $prevName 바로 다음 순서가 ${savedMinutes}분 더 짧아요"
+            savedMeters > 0 -> "${currName}을(를) $prevName 바로 다음으로 옮기면 이동 거리가 ${savedMeters}m 줄어요"
+            else -> null
+        }
     }
 
     private fun resolveStayMinutes(item: SchedulePlaceRequest, existingStay: Int?): Int {
