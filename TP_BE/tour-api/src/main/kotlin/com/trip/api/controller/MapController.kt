@@ -6,8 +6,12 @@ import com.trip.api.dto.NavigationResponse
 import com.trip.api.dto.PlaceMarkerResponse
 import com.trip.api.dto.PlaceSummaryResponse
 import com.trip.api.dto.RoutePolylineResponse
+import com.trip.api.security.AuthPrincipal
+import com.trip.api.security.GuestTokenManager
+import com.trip.api.security.TripOwner
 import com.trip.api.service.MapService
 import com.trip.core.domain.place.Category
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.constraints.DecimalMax
 import jakarta.validation.constraints.DecimalMin
 import jakarta.validation.constraints.Max
@@ -15,6 +19,7 @@ import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
+import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -23,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController
 /** 지도 및 장소 탐색 API (BACKEND.md 3.3). page는 0부터 센다. */
 @RestController
 @RequestMapping("/api/v1/map")
-class MapController(private val mapService: MapService) {
+class MapController(private val mapService: MapService, private val guestTokenManager: GuestTokenManager) {
     /**
      * MAP-001 카카오맵 마커용 장소 목록. regionCode는 region_code 또는 TourAPI 지역코드이고,
      * 여러 지역은 반복(regionCode=38&regionCode=5)이나 쉼표(regionCode=38,5)로 최대 5개까지 보낸다.
@@ -42,7 +47,12 @@ class MapController(private val mapService: MapService) {
     fun getRoute(
         @RequestParam tripId: Long,
         @RequestParam @Min(1) dayNumber: Int,
-    ): ApiResponse<RoutePolylineResponse> = ApiResponse.success(mapService.getRoute(tripId, dayNumber))
+        @AuthenticationPrincipal principal: AuthPrincipal?,
+        httpRequest: HttpServletRequest,
+    ): ApiResponse<RoutePolylineResponse> {
+        val owner = TripOwner(principal?.userId, guestTokenManager.extractGuestId(httpRequest))
+        return ApiResponse.success(mapService.getRoute(tripId, dayNumber, owner))
+    }
 
     /** MAP-003 출발-도착 길찾기 (시간, 거리) */
     @GetMapping("/navigation")

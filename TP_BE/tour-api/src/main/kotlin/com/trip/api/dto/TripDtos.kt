@@ -27,6 +27,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 
 /**
  * TR-001 일정 생성 요청. 필드와 코드값은 FE·AI 일정 생성 요청 초안을 따른다 (DATABASE.md 3장).
@@ -109,6 +110,33 @@ data class TripConditionsResponse(
     @get:JsonUnwrapped
     val detail: TripDetailResponse,
 )
+
+/** 내 여행 목록 항목 응답 (GET /api/v1/trips, 이슈 #38, FE tripListApi.js 규격) */
+data class TripSummaryResponse(
+    val tripId: Long,
+    val title: String?,
+    val status: TripStatus,
+    val regionNames: List<String>,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val dayCount: Int,
+    val createdAt: OffsetDateTime,
+    val updatedAt: OffsetDateTime,
+) {
+    companion object {
+        fun of(trip: Trip, regionNameByCode: Map<String, String>): TripSummaryResponse = TripSummaryResponse(
+            tripId = trip.id,
+            title = trip.title,
+            status = trip.status,
+            regionNames = trip.regionCodes.mapNotNull { regionNameByCode[it] },
+            startDate = trip.startDate,
+            endDate = trip.endDate,
+            dayCount = ChronoUnit.DAYS.between(trip.startDate, trip.endDate).toInt() + 1,
+            createdAt = trip.createdAt.atZone(KST).toOffsetDateTime(),
+            updatedAt = trip.updatedAt.atZone(KST).toOffsetDateTime(),
+        )
+    }
+}
 
 /** TR-003 응답, 그리고 TR-001·TR-002 응답의 여행 정보 부분 */
 data class TripResponse(

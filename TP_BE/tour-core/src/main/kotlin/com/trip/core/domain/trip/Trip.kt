@@ -42,6 +42,8 @@ class Trip(
     val startTime: StartTimeOption,
     @Column(name = "user_id")
     val userId: Long? = null,
+    @Column(name = "guest_id", length = 64)
+    val guestId: String? = null,
 ) : BaseTimeEntity() {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

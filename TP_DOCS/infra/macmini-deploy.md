@@ -33,7 +33,7 @@ batch: 상주 스케줄러, 매일 04:00 TourAPI 수집 (aidb), 3시간마다 �
 | 파일 | 필요한 키 |
 | :--- | :--- |
 | 루트 `.env` | `AI_DATABASE_URL`(필수, `tour_db` 접속 URL), `VITE_KAKAO_MAP_API_KEY`, `FE_PORT`·`BE_PORT`·`AI_PORT`, `TAG` |
-| `TP_BE/.env` | `DB_USER`·`DB_PASSWORD`(tp_backend), `FLYWAY_USER`·`FLYWAY_PASSWORD`(tp_owner), `FLYWAY_ENABLED`, `CACHE_TYPE`, `AI_SERVICE_TIMEOUT_SECONDS`, `SHARE_BASE_URL`, `KAKAO_MOBILITY_REST_API_KEY`(선택) |
+| `TP_BE/.env` | `DB_USER`·`DB_PASSWORD`(tp_backend), `FLYWAY_USER`·`FLYWAY_PASSWORD`(tp_owner), `FLYWAY_ENABLED`, `CACHE_TYPE`, `AI_SERVICE_TIMEOUT_SECONDS`, `SHARE_BASE_URL`, `KAKAO_MOBILITY_REST_API_KEY`(선택), `JWT_SECRET`(필수, 32바이트 이상 랜덤 값), `AUTH_COOKIE_SECURE`(`true`), `AUTH_FRONTEND_CALLBACK_URL`(`https://tp.ricebug.dev/auth/callback`), OAuth 키(`KAKAO_*`·`NAVER_*`·`GOOGLE_*`, 선택) |
 | `TP_AI/.env` | `.env.example` 그대로 (DB 주소는 루트 `AI_DATABASE_URL` 이 덮어씀) |
 | `TP_BATCH/.env` | `DB_NAME`·`DB_USER`·`DB_PASSWORD`(aidb), `TOUR_API_SERVICE_KEY`, `TOUR_DB_PASSWORD`(tp_batch, 날씨 예보용), `KMA_API_KEY`(선택, 비우면 `TOUR_API_SERVICE_KEY` 를 씀) |
 

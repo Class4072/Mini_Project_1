@@ -5,6 +5,7 @@ import com.lowagie.text.pdf.parser.PdfTextExtractor
 import com.trip.api.support.AiDay
 import com.trip.api.support.AiServerStub
 import com.trip.api.support.AiStop
+import com.trip.api.support.AsyncTasks
 import com.trip.api.support.IntegrationTestSupport
 import okhttp3.mockwebserver.MockResponse
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
@@ -60,10 +61,6 @@ class ScheduleApiTest : IntegrationTestSupport() {
             )
         tripId = detail["tripId"].asLong()
         day1ScheduleId = detail["dailySchedules"][0]["scheduleId"].asLong()
-        // TR-001 요청을 비우고, 이후 AI 호출은 테스트가 응답을 정하지 않으면 실패(500)로 답하게 한다.
-        // 그대로 두면 순서를 바꿔 저장할 때 도는 비동기 문구 갱신(#46)이 TR-001 응답을 받아 그 안의 동선 설명을
-        // 다시 채우고, 조회 시점에 따라 테스트가 흔들린다 (CI에서만 실패하던 문제)
-        AiServerStub.reset()
     }
 
     @Test
@@ -110,9 +107,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
     fun `순서를 바꾸면 AI 동선 설명을 비운다`() {
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(startsWith("비가 와서")))
-
-        // setUp()이 남긴 AI 스텁 응답을 비워 비동기 문구 재생성이 이전 routeDescription을 다시 채우지 않게 한다
-        AiServerStub.reset()
+        val submittedBefore = AsyncTasks.submittedCount
 
         perform(
             post("/api/v1/schedules").jsonBody(
@@ -124,6 +119,10 @@ class ScheduleApiTest : IntegrationTestSupport() {
         ).andExpect(status().isOk)
             .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
 
+        // 대기 장치가 비동기 실행기에 붙어 있는지 여기서 확인한다. 떨어지면 awaitAsyncTasks를 쓰는 테스트가 기다리지 않고 통과한다
+        assertThat(AsyncTasks.submittedCount).isGreaterThan(submittedBefore)
+        // 비동기 문구 갱신은 가짜 AI가 실패로 답해 설명이 비어 있는 채로 끝난다
+        awaitAsyncTasks()
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(nullValue()))
     }
@@ -363,7 +362,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
               ]
             }
             """.trimIndent()
-        AiServerStub.respondJson(aiRewriteResponse)
+        AiServerStub.respondJson(AiServerStub.REASONS, aiRewriteResponse)
 
         val request =
             mapOf(
@@ -384,26 +383,14 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
 
-        val recorded = AiServerStub.takeRequest()
-        assertThat(recorded.path).isEqualTo("/api/v1/ai/reasons")
+        val recorded = AiServerStub.takeRequest(AiServerStub.REASONS)
 
-        // 비동기 DB 반영이 끝날 때까지 최대 3초 대기 후 재조회 확인
-        var updatedDesc: String? = null
-        var cafeReason: String? = null
-        var restaurantReason: String? = null
-        val deadline = System.currentTimeMillis() + 3_000L
-        while (System.currentTimeMillis() < deadline) {
-            val res = perform(get("/api/v1/trips/$tripId")).andReturn().response.contentAsString
-            if (res.contains("해운대 대구탕으로 점심을 먹고")) {
-                val root = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(res)
-                val day1 = root["data"]["dailySchedules"][0]
-                updatedDesc = day1["routeDescription"].asText(null)
-                restaurantReason = day1["places"][0]["reason"].asText(null)
-                cafeReason = day1["places"][1]["reason"].asText(null)
-                break
-            }
-            Thread.sleep(50)
-        }
+        // 비동기 DB 반영이 끝난 뒤 다시 조회해 확인
+        awaitAsyncTasks()
+        val day1 = perform(get("/api/v1/trips/$tripId")).data()["dailySchedules"][0]
+        val updatedDesc = day1["routeDescription"].asText(null)
+        val restaurantReason = day1["places"][0]["reason"].asText(null)
+        val cafeReason = day1["places"][1]["reason"].asText(null)
 
         assertThat(updatedDesc)
             .isEqualTo("해운대 대구탕으로 점심을 먹고 달맞이길 카페로 이어지는 비 오는 날 동선입니다.")
@@ -430,6 +417,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
             """.trimIndent()
         // AI 재생성 응답은 1초 늦게 준다
         AiServerStub.respond(
+            AiServerStub.REASONS,
             MockResponse()
                 .setHeader("Content-Type", "application/json")
                 .setBody(aiRewriteResponse)
@@ -445,7 +433,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
                 ),
             ),
         ).andExpect(status().isOk)
-        assertThat(AiServerStub.takeRequest().path).isEqualTo("/api/v1/ai/reasons")
+        AiServerStub.takeRequest(AiServerStub.REASONS)
 
         // 2) AI가 답하기 전에 같은 순서로 2번 장소 이유만 고쳐 다시 저장 (장소 행이 새로 만들어진다)
         perform(
@@ -461,8 +449,8 @@ class ScheduleApiTest : IntegrationTestSupport() {
             ),
         ).andExpect(status().isOk)
 
-        // 3) AI 응답(1초 뒤)과 비동기 반영이 끝날 시간을 기다린 뒤, 고친 이유가 남아 있는지 본다
-        Thread.sleep(2_500)
+        // 3) AI 응답(1초 뒤)과 비동기 반영이 끝나기를 기다린 뒤, 고친 이유가 남아 있는지 본다
+        awaitAsyncTasks()
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[1].reason").value("내가 고친 아쿠아리움 이유"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[0].reason").value(nullValue()))
@@ -503,7 +491,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
               ]
             }
             """.trimIndent()
-        AiServerStub.respondJson(aiAltResponse)
+        AiServerStub.respondJson(AiServerStub.ALTERNATIVES, aiAltResponse)
 
         perform(get("/api/v1/schedules/$day1ScheduleId/alternatives").param("placeId", aquarium.toString()))
             .andExpect(status().isOk)
@@ -513,11 +501,10 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data[0].distanceMeters").value(950))
             .andExpect(jsonPath("$.data[0].reason").value(containsString("실내 대체 장소")))
 
-        val recorded = AiServerStub.takeRequest()
-        assertThat(recorded.path).isEqualTo("/api/v1/ai/alternatives")
+        val recorded = AiServerStub.takeRequest(AiServerStub.ALTERNATIVES)
 
         // AI 서비스 오류 시 MAP-004 주변 조회(중복 제외)로 폴백
-        AiServerStub.reset()
+        AiServerStub.respond(AiServerStub.ALTERNATIVES, MockResponse().setResponseCode(500))
         perform(get("/api/v1/schedules/$day1ScheduleId/alternatives").param("placeId", aquarium.toString()))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data[0].placeId").value(museum))
@@ -548,7 +535,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
               "suggestion": "AI 자체 계산 문구(BE가 덮어써야 함)"
             }
             """.trimIndent()
-        AiServerStub.respondJson(aiOptimizeResponse)
+        AiServerStub.respondJson(AiServerStub.OPTIMIZE, aiOptimizeResponse)
 
         val beforePreview =
             perform(
@@ -608,8 +595,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.afterTotalDistanceMeters").value(expectedAfterMeters))
             .andExpect(jsonPath("$.data.suggestion").value(containsString("${expectedSavedMin}분 더 짧아요")))
 
-        val recorded = AiServerStub.takeRequest()
-        assertThat(recorded.path).isEqualTo("/api/v1/ai/optimize")
+        val recorded = AiServerStub.takeRequest(AiServerStub.OPTIMIZE)
 
         // DB에는 저장되지 않아 기존 순서(aquarium -> cafe -> restaurant)가 그대로 유지돼야 한다
         perform(get("/api/v1/trips/$threeStopTripId"))
