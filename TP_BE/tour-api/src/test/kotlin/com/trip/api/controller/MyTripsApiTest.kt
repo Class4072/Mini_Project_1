@@ -60,7 +60,7 @@ class MyTripsApiTest : IntegrationTestSupport() {
             .andExpect(status().isOk)
 
         // trip1 제목 수정 → updated_at이 최신이 되어 목록 맨 앞에 와야 한다
-        perform(put("/api/v1/trips/$trip1Id").jsonBody(mapOf("title" to "수정한 첫 번째 여행")))
+        perform(put("/api/v1/trips/$trip1Id").cookie(cookieA).jsonBody(mapOf("title" to "수정한 첫 번째 여행")))
             .andExpect(status().isOk)
 
         perform(get("/api/v1/trips").cookie(cookieA))
