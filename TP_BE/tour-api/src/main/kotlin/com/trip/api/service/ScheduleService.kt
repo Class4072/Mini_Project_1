@@ -411,6 +411,14 @@ class ScheduleService(
                                     "존재하지 않는 장소가 포함되어 있습니다: ${missing.sorted()}",
                                 )
                             }
+                            val schedulePlaceIds = schedule.places.map { it.place.id }.toSet()
+                            val notInSchedule = ids - schedulePlaceIds
+                            if (notInSchedule.isNotEmpty()) {
+                                throw BusinessException(
+                                    ErrorCode.INVALID_REQUEST,
+                                    "해당 일정에 속하지 않은 장소가 포함되어 있습니다: ${notInSchedule.sorted()}",
+                                )
+                            }
                             request.places.map { item ->
                                 val place = placesById.getValue(requireNotNull(item.placeId))
                                 AiOptimizePlaceInput(
@@ -481,6 +489,12 @@ class ScheduleService(
         val optimized = aiServiceClient.optimizeSchedule(context.aiRequest)
         val beforeOrder = beforeInputs.map { it.placeId }
         val afterOrder = optimized.places.map { it.placeId }
+        if (beforeOrder.sorted() != afterOrder.sorted()) {
+            throw BusinessException(
+                ErrorCode.AI_INVALID_RESPONSE,
+                "AI가 요청과 다른 장소 구성을 반환했습니다.",
+            )
+        }
         if (beforeOrder == afterOrder) {
             return ScheduleOptimizeResponse(
                 scheduleId = scheduleId,
@@ -517,13 +531,18 @@ class ScheduleService(
             optimized.places.mapIndexed { idx, p ->
                 ScheduleOptimizePlaceResponse(idx + 1, p.placeId, p.placeName)
             }
+        val hasRepeatedPlaces = beforeOrder.size != beforeOrder.toSet().size
         val suggestion =
-            buildOptimizeSuggestion(
-                beforeInputs = beforeInputs,
-                afterPlaces = optimizedPlaces,
-                savedMinutes = beforeMinutes - afterMinutes,
-                savedMeters = beforeMeters - afterMeters,
-            )
+            if (hasRepeatedPlaces) {
+                null
+            } else {
+                buildOptimizeSuggestion(
+                    beforeInputs = beforeInputs,
+                    afterPlaces = optimizedPlaces,
+                    savedMinutes = beforeMinutes - afterMinutes,
+                    savedMeters = beforeMeters - afterMeters,
+                )
+            }
         return ScheduleOptimizeResponse(
             scheduleId = scheduleId,
             places = optimizedPlaces,

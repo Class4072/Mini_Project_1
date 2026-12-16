@@ -513,7 +513,13 @@ class ScheduleApiTest : IntegrationTestSupport() {
     @Test
     fun `하루 동선 최적화는 저장하지 않고 미리보기와 같은 기준의 비교 수치와 제안을 돌려준다`() {
         // 위도 순서: aquarium(35.150) < restaurant(35.159) < cafe(35.177)
-        // 요청은 되돌아가는 순서(aquarium -> cafe -> restaurant), AI 제안은 직진 순서(aquarium -> restaurant -> cafe)
+        // 저장 순서(aquarium -> cafe -> restaurant)는 되돌아가고, AI 제안(aquarium -> restaurant -> cafe)은 직진 순서
+        val threeStopTrip =
+            createTrip(AiDay("RAIN", listOf(AiStop(aquarium), AiStop(cafe), AiStop(restaurant))))
+        AiServerStub.reset()
+        val threeStopTripId = threeStopTrip["tripId"].asLong()
+        val threeStopScheduleId = threeStopTrip["dailySchedules"][0]["scheduleId"].asLong()
+
         val aiOptimizeResponse =
             """
             {
@@ -535,7 +541,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
             perform(
                 post("/api/v1/schedules/preview").jsonBody(
                     mapOf(
-                        "scheduleId" to day1ScheduleId,
+                        "scheduleId" to threeStopScheduleId,
                         "places" to
                             listOf(
                                 mapOf("placeId" to aquarium),
@@ -549,7 +555,7 @@ class ScheduleApiTest : IntegrationTestSupport() {
             perform(
                 post("/api/v1/schedules/preview").jsonBody(
                     mapOf(
-                        "scheduleId" to day1ScheduleId,
+                        "scheduleId" to threeStopScheduleId,
                         "places" to
                             listOf(
                                 mapOf("placeId" to aquarium),
@@ -578,9 +584,9 @@ class ScheduleApiTest : IntegrationTestSupport() {
                     ),
             )
 
-        perform(post("/api/v1/schedules/$day1ScheduleId/optimize").jsonBody(request))
+        perform(post("/api/v1/schedules/$threeStopScheduleId/optimize").jsonBody(request))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.data.scheduleId").value(day1ScheduleId))
+            .andExpect(jsonPath("$.data.scheduleId").value(threeStopScheduleId))
             .andExpect(jsonPath("$.data.places.length()").value(3))
             .andExpect(jsonPath("$.data.places[1].placeId").value(restaurant))
             .andExpect(jsonPath("$.data.beforeTotalMoveMinutes").value(expectedBeforeMin))
@@ -591,9 +597,10 @@ class ScheduleApiTest : IntegrationTestSupport() {
 
         val recorded = AiServerStub.takeRequest(AiServerStub.OPTIMIZE)
 
-        // DB에는 저장되지 않아 기존 2개 장소가 그대로 유지돼야 한다
-        perform(get("/api/v1/trips/$tripId"))
-            .andExpect(jsonPath("$.data.dailySchedules[0].places.length()").value(2))
+        // DB에는 저장되지 않아 기존 순서(aquarium -> cafe -> restaurant)가 그대로 유지돼야 한다
+        perform(get("/api/v1/trips/$threeStopTripId"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places.length()").value(3))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].placeId").value(cafe))
     }
 
     @Test
@@ -616,6 +623,103 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(jsonPath("$.data.afterTotalMoveMinutes").value(preview["totalMoveMinutes"].asInt()))
             .andExpect(jsonPath("$.data.afterTotalDistanceMeters").value(preview["totalDistanceMeters"].asInt()))
             .andExpect(jsonPath("$.data.suggestion").value(nullValue()))
+    }
+
+    @Test
+    fun `다른 일정에 속한 장소를 동선 최적화에 보내면 400 INVALID_REQUEST를 반환한다`() {
+        val request =
+            mapOf(
+                "places" to
+                    listOf(
+                        mapOf("placeId" to aquarium),
+                        mapOf("placeId" to beach),
+                        mapOf("placeId" to restaurant),
+                    ),
+            )
+
+        perform(post("/api/v1/schedules/$day1ScheduleId/optimize").jsonBody(request))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+    }
+
+    @Test
+    fun `동선 최적화 요청에 같은 장소가 중복되면 허용하되 suggestion은 null을 반환한다`() {
+        val aiOptimizeResponse =
+            """
+            {
+              "places": [
+                {"step": 1, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
+                {"step": 2, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
+                {"step": 3, "placeId": $restaurant, "placeName": "해운대 대구탕"}
+              ],
+              "beforeTotalMoveMinutes": 10,
+              "beforeTotalDistanceMeters": 2000,
+              "afterTotalMoveMinutes": 5,
+              "afterTotalDistanceMeters": 1000,
+              "suggestion": "부산 아쿠아리움은(는) 부산 아쿠아리움 바로 다음 순서가 5분 더 짧아요"
+            }
+            """.trimIndent()
+        AiServerStub.respondJson(AiServerStub.OPTIMIZE, aiOptimizeResponse)
+
+        val request =
+            mapOf(
+                "places" to
+                    listOf(
+                        mapOf("placeId" to aquarium),
+                        mapOf("placeId" to restaurant),
+                        mapOf("placeId" to aquarium),
+                    ),
+            )
+
+        perform(post("/api/v1/schedules/$day1ScheduleId/optimize").jsonBody(request))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places.length()").value(3))
+            .andExpect(jsonPath("$.data.suggestion").value(nullValue()))
+    }
+
+    @Test
+    fun `AI가 동선 최적화 응답에 요청과 다른 장소 구성을 돌려주면 502 AI_INVALID_RESPONSE를 반환한다`() {
+        val threeStopTrip =
+            createTrip(AiDay("RAIN", listOf(AiStop(aquarium), AiStop(cafe), AiStop(restaurant))))
+        AiServerStub.reset()
+        val threeStopScheduleId = threeStopTrip["dailySchedules"][0]["scheduleId"].asLong()
+
+        val aiInvalidResponse =
+            """
+            {
+              "places": [
+                {"step": 1, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
+                {"step": 2, "placeId": $beach, "placeName": "해운대 해수욕장"},
+                {"step": 3, "placeId": $restaurant, "placeName": "해운대 대구탕"}
+              ],
+              "beforeTotalMoveMinutes": 20,
+              "beforeTotalDistanceMeters": 4000,
+              "afterTotalMoveMinutes": 10,
+              "afterTotalDistanceMeters": 2000,
+              "suggestion": null
+            }
+            """.trimIndent()
+        AiServerStub.respondJson(AiServerStub.OPTIMIZE, aiInvalidResponse)
+
+        perform(post("/api/v1/schedules/$threeStopScheduleId/optimize"))
+            .andExpect(status().isBadGateway)
+            .andExpect(jsonPath("$.code").value("AI_INVALID_RESPONSE"))
+    }
+
+    @Test
+    fun `존재하지 않는 장소를 동선 최적화에 보내면 400 PLACE_NOT_FOUND를 반환한다`() {
+        val request =
+            mapOf(
+                "places" to
+                    listOf(
+                        mapOf("placeId" to aquarium),
+                        mapOf("placeId" to 999_999_999L),
+                    ),
+            )
+
+        perform(post("/api/v1/schedules/$day1ScheduleId/optimize").jsonBody(request))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("PLACE_NOT_FOUND"))
     }
 
     @Test

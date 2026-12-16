@@ -315,7 +315,7 @@ class RoutePlanner:
         고정 규칙:
         - pin_first=True 이면 index 0(첫 장소) 위치 고정
         - place.fixed=True 인 장소는 원래 인덱스 위치에 고정
-        - 나머지 자유 슬롯을 Nearest Neighbor + 2-opt로 최적화
+        - 나머지 자유 슬롯을 Nearest Neighbor + 자유 슬롯 맞바꾸기(pair swap)로 최적화
         """
         n = len(places)
 
@@ -389,7 +389,7 @@ class RoutePlanner:
 
         ordered: List[Any] = [p for p in result if p is not None]
 
-        # 2. 자유 슬롯 대상 2-opt 개선 (지그재그 교차 제거)
+        # 2. 자유 슬롯 대상 pair swap 개선 (두 자유 슬롯을 맞바꿔 더 짧으면 채택)
         best_min, best_m = total_metrics(ordered)
         improved = True
         while improved:
