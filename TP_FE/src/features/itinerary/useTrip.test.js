@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { getTrip } from "./tripApi";
-import { TripNotFoundError } from "./tripErrors";
+import { TripForbiddenError, TripNotFoundError } from "./tripErrors";
 import { useTrip } from "./useTrip";
 
 jest.mock("./tripApi");
@@ -23,6 +23,13 @@ describe("useTrip", () => {
     getTrip.mockRejectedValue(new TripNotFoundError());
     const { result } = renderHook(() => useTrip("99"));
     await waitFor(() => expect(result.current.status).toBe("notFound"));
+    expect(result.current.trip).toBeNull();
+  });
+
+  it("권한이 없는 일정이면 forbidden", async () => {
+    getTrip.mockRejectedValue(new TripForbiddenError());
+    const { result } = renderHook(() => useTrip("7"));
+    await waitFor(() => expect(result.current.status).toBe("forbidden"));
     expect(result.current.trip).toBeNull();
   });
 

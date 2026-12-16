@@ -193,6 +193,8 @@ TP_FE/
 - 응답 필드는 **camelCase 그대로** 쓴다. 이름 변환 레이어를 만들지 않는다
 - 엔드포인트는 [BACKEND.md](../TP_BE/BACKEND.md) 를 따른다. 일정 생성은 `POST /api/v1/trips`
 - `VITE_USE_MOCK=true` 이면 `features/*/…Api.mock.js` 의 mock 응답을 쓴다
+- 일정 조회(`GET /api/v1/trips/{id}`) 오류는 화면을 나눈다: 404·`TRIP_NOT_FOUND` → "일정을 찾을 수 없어요"([처음으로]), 403·`FORBIDDEN`(남의 일정, 다른 브라우저·기기의 비회원 일정, PR #87) → "이 일정을 볼 권한이 없어요"([TP에서 나도 일정 만들기], 다시 시도 없음), 그 밖 → "일정을 불러오지 못했어요"([다시 시도]). 분류는 `features/itinerary/tripApi.js` 에서 `tripErrors.js` 의 오류로 바꿔 한다
+- 저장·미리보기·최적화의 403 등 오류는 따로 나누지 않고 BE `message` 를 그대로 보여 준다
 - 일정 생성 요청 형태는 AI 담당과 협의 중인 초안이다. 확정 전에는 `features/trip-request/toTripRequest.js` 에서만 변환한다
 
 ### 8.1 인증 (가정 API, 결정 0028·0029)
