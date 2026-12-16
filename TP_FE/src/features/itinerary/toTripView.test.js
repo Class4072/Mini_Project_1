@@ -93,7 +93,6 @@ describe("toTripView", () => {
     expect(day).toMatchObject({
       shortDateLabel: "10.11",
       longDateLabel: "10월 11일 (일)",
-      weatherLabel: "맑음 21°",
     });
     expect(day.places[3]).toMatchObject({
       step: 4,
@@ -259,11 +258,8 @@ describe("toTripView", () => {
     });
   });
 
-  it("날씨 값이 없으면 weatherLabel 이 null 이다", () => {
-    const raw = clone(MOCK_TRIP);
-    raw.dailySchedules[0].weatherCondition = null;
-    raw.dailySchedules[0].temperature = null;
-    expect(toTripView(raw).days[0].weatherLabel).toBeNull();
+  it("옛 날씨 글자(weatherLabel)는 더 이상 만들지 않는다 (결정 0033, day.weather 로 통일)", () => {
+    expect(toTripView(MOCK_TRIP).days[1]).not.toHaveProperty("weatherLabel");
   });
 
   describe("날씨 (dayWeather)", () => {

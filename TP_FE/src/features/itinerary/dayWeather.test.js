@@ -7,6 +7,7 @@ import {
   isForecastDay,
   isPastDate,
   toDayWeather,
+  toRouteCardWeatherLabel,
 } from "./dayWeather";
 import { WEATHER_TRIP, WEATHER_TRIP_NOW } from "./__fixtures__/tripDetail.weather";
 
@@ -184,5 +185,50 @@ describe("hasAnyForecast", () => {
     expect(hasAnyForecast([pending, noCondition])).toBe(false);
     expect(hasAnyForecast([])).toBe(false);
     expect(hasAnyForecast(undefined)).toBe(false);
+  });
+});
+
+describe("toRouteCardWeatherLabel (동선 설명 카드)", () => {
+  const now = new Date("2026-12-12T12:00:00+09:00");
+  it("예보면 칩과 같은 상태·최고기온에 강수확률(30% 이상)을 붙인다", () => {
+    const weather = toDayWeather(
+      {
+        date: "2026-12-15",
+        weatherCondition: "CLOUDY",
+        temperature: 19.4,
+        precipitationProbability: 40,
+      },
+      { now },
+    );
+    expect(toRouteCardWeatherLabel(weather)).toBe("흐림 최고 19° · 강수 40%");
+  });
+
+  it("강수확률이 30% 미만이면 상태·최고기온만", () => {
+    const weather = toDayWeather(
+      {
+        date: "2026-12-15",
+        weatherCondition: "SUNNY",
+        temperature: 21.2,
+        precipitationProbability: 0,
+      },
+      { now },
+    );
+    expect(toRouteCardWeatherLabel(weather)).toBe("맑음 최고 21°");
+  });
+
+  it("AI 상태만 있는 예보 전 일차·날씨 없음·null 이면 null", () => {
+    const pending = toDayWeather(
+      {
+        date: "2026-12-15",
+        weatherCondition: "SUNNY",
+        temperature: null,
+        precipitationProbability: null,
+      },
+      { now },
+    );
+    expect(pending.isForecast).toBe(false);
+    expect(toRouteCardWeatherLabel(pending)).toBeNull();
+    expect(toRouteCardWeatherLabel(null)).toBeNull();
+    expect(toRouteCardWeatherLabel(undefined)).toBeNull();
   });
 });

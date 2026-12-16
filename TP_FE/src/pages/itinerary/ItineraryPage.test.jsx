@@ -127,7 +127,7 @@ describe("ItineraryPage", () => {
     expect(handle().fitRoute).toHaveBeenCalledTimes(2);
 
     expect(within(routeCard()).getByRole("heading")).toHaveTextContent("2일차 · 10월 11일 (일)");
-    expect(within(routeCard()).getByText("맑음 21°")).toBeInTheDocument();
+    expect(within(routeCard()).getByText("맑음 최고 21°")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "2일차 타임라인" })).toBeInTheDocument();
     expect(card("1번 성산일출봉")).toHaveAttribute("aria-pressed", "true");
     expect(within(popup()).getByRole("heading", { name: "성산일출봉" })).toBeInTheDocument();
@@ -187,7 +187,7 @@ describe("ItineraryPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
     expect(routeCard()).not.toBeInTheDocument();
-    expect(screen.getByText("1일차 · 흐림 19°")).toBeInTheDocument();
+    expect(screen.getByText("1일차 · 흐림 최고 19° · 강수 30%")).toBeInTheDocument();
     expect(screen.getByText("4곳 · 52분 · 31.2km")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "동선 설명 펼치기" }));
@@ -776,9 +776,10 @@ describe("ItineraryPage", () => {
         "1일차 · 12.06",
         "2일차 · 12.07",
       ]);
-      // 동선 카드: 날씨(기온 없음), 장소 수만. AI 설명·이동 시간·거리 없음
+      // 동선 카드: 장소 수만. 날씨는 AI 상태뿐(기온·강수 없음)이라 예보 전 → 보이지 않음 (결정 0033).
+      // AI 설명·이동 시간·거리 없음
       const summary = within(routeCard());
-      expect(summary.getByText("맑음")).toBeInTheDocument();
+      expect(summary.queryByText(/맑음|흐림|예보 전/)).not.toBeInTheDocument();
       expect(summary.getByText("3곳")).toBeInTheDocument();
       expect(summary.queryByText("AI 동선 설명")).not.toBeInTheDocument();
       expect(summary.queryByText("이동 시간")).not.toBeInTheDocument();
@@ -828,6 +829,33 @@ describe("ItineraryPage", () => {
       });
       await renderWeather(raw);
       expect(screen.queryByText(WEATHER_TRIP.weatherSummary)).not.toBeInTheDocument();
+    });
+
+    it("동선 설명 카드는 예보 일차에 타임라인 칩과 같은 날씨를 보인다", async () => {
+      await renderWeather();
+      const head = within(routeCard()).getByRole("heading").parentElement;
+      expect(head).toHaveTextContent("흐림 최고 19° · 강수 40%");
+    });
+
+    it("예보 전·날씨 없는 일차의 동선 설명 카드는 날씨 없이 N일차만 보인다", async () => {
+      await renderWeather();
+      for (const [name, heading] of [
+        ["4일차 · 12.18", "4일차 · 12월 18일 (금)"],
+        ["5일차 · 12.19", "5일차 · 12월 19일 (토)"],
+      ]) {
+        fireEvent.click(tab(name));
+        const head = within(routeCard()).getByRole("heading").parentElement;
+        expect(within(routeCard()).getByRole("heading")).toHaveTextContent(heading);
+        expect(head).not.toHaveTextContent(/맑음|예보 전|최고/);
+      }
+    });
+
+    it("접힌 동선 설명 카드 제목도 같은 규칙을 따른다", async () => {
+      await renderWeather();
+      fireEvent.click(screen.getByRole("button", { name: "동선 설명 접기" }));
+      expect(screen.getByText("1일차 · 흐림 최고 19° · 강수 40%")).toBeInTheDocument();
+      fireEvent.click(tab("4일차 · 12.18"));
+      expect(screen.getByText("4일차")).toBeInTheDocument();
     });
   });
 });

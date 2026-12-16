@@ -6,7 +6,7 @@ import {
   formatShortDate,
   formatTime,
 } from "./format";
-import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS, WEATHER_LABELS } from "./itineraryLabels";
+import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS } from "./itineraryLabels";
 import { hasAnyForecast, toDayWeather } from "./dayWeather";
 
 /*
@@ -106,13 +106,6 @@ function toPlace(raw, isLast, uid) {
   };
 }
 
-function toWeatherLabel(condition, temperature) {
-  const label = WEATHER_LABELS[condition];
-  const temp = finiteOrNull(temperature);
-  if (!label && temp === null) return null;
-  return [label, temp === null ? null : `${Math.round(temp)}°`].filter(Boolean).join(" ");
-}
-
 // 일차 하나(DailyScheduleResponse, PLAN-001 응답 ScheduleResponse 도 같은 모양) → 화면용 일차
 // options.now: 날씨 "예보 전" 의 지난 날짜 판정 기준 시각 (기본 현재 시각, dayWeather.js)
 export function toDayView(raw, { now } = {}) {
@@ -134,7 +127,6 @@ export function toDayView(raw, { now } = {}) {
     weatherCondition: raw.weatherCondition ?? null,
     temperature: finiteOrNull(raw.temperature),
     precipitationProbability: finiteOrNull(raw.precipitationProbability),
-    weatherLabel: toWeatherLabel(raw.weatherCondition, raw.temperature),
     weather: toDayWeather(raw, { now }),
     places,
     totalMoveMinutes,

@@ -83,6 +83,14 @@ export function toDayWeather(raw, { now = new Date() } = {}) {
   };
 }
 
+// 동선 설명 카드(RouteSummaryCard)의 날씨 글자. 예보인 일차만 칩과 같은 정보("흐림 최고 19° · 강수 40%")를 보이고,
+// 예보 전·날씨 없음(weather null 포함)은 null 이다. 카드는 "예보 전" 문구 없이 "N일차"만 보인다.
+// 비·눈 배지는 상태 이름(비·눈)과 겹쳐 넣지 않는다.
+export function toRouteCardWeatherLabel(weather) {
+  if (!weather?.isForecast) return null;
+  return [weather.label, weather.precipitationLabel].filter(Boolean).join(" · ");
+}
+
 // 날짜(YYYY-MM-DD)가 KST 오늘보다 이전인지. 날짜가 없거나 잘못되면 false
 export function isPastDate(date, now = new Date()) {
   return isValidDateString(date) && date < getTodayKST(now);
