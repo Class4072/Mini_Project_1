@@ -78,6 +78,11 @@ class ScheduleController(
         scheduleService.findAlternatives(id, placeId, lat, lng, category, radiusMeter, size),
     )
 
+    /** PLAN-001 원본: TR-001로 AI가 처음 만든 일정. 편집 화면 [처음 일정으로 되돌리기]의 기준 (이슈 #45) */
+    @GetMapping("/{scheduleId}/original")
+    fun getOriginalSchedule(@PathVariable scheduleId: Long): ApiResponse<ScheduleResponse> =
+        ApiResponse.success(scheduleService.getOriginalSchedule(scheduleId))
+
     /** PLAN-002 읽기 전용 공유 URL 생성 */
     @PostMapping("/share")
     fun createShare(@Valid @RequestBody request: ShareCreateRequest): ApiResponse<ShareCreateResponse> =

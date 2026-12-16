@@ -2,6 +2,8 @@ package com.trip.api.controller
 
 import com.trip.api.common.ApiResponse
 import com.trip.api.dto.CommonResultResponse
+import com.trip.api.dto.TripConditionsRequest
+import com.trip.api.dto.TripConditionsResponse
 import com.trip.api.dto.TripCreateRequest
 import com.trip.api.dto.TripDetailResponse
 import com.trip.api.dto.TripResponse
@@ -41,6 +43,17 @@ class TripController(
     @PutMapping("/{id}")
     fun updateTrip(@PathVariable id: Long, @Valid @RequestBody request: TripUpdateRequest): ApiResponse<TripResponse> =
         ApiResponse.success(tripCommandService.updateTrip(id, request))
+
+    /**
+     * TR-003 조건 여행 조건 변경 (지역·일자·동행·인원·이동수단, 이슈 #43).
+     * 지역·일자가 바뀌면 AI로 일정을 다시 만들어 TR-001처럼 오래 걸릴 수 있다 (suspend).
+     */
+    @PutMapping("/{id}/conditions")
+    suspend fun updateConditions(
+        @PathVariable id: Long,
+        @Valid @RequestBody request: TripConditionsRequest,
+    ): ApiResponse<TripConditionsResponse> =
+        ApiResponse.success(tripService.updateConditions(id, request), "여행 조건을 바꿨습니다.")
 
     /** TR-004 여행 삭제 (Soft Delete) */
     @DeleteMapping("/{id}")

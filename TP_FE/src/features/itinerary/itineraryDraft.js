@@ -249,6 +249,61 @@ export function toScheduleSaveRequest(viewDay) {
   };
 }
 
+/*
+ * 하루 동선 최적화(#42) 요청 본문 { pinFirst, places: [{ placeId, fixed }] }. 보내는 순서는 지금 화면 순서다.
+ * 고정은 화면의 "고정" 체크 하나로만 다룬다 → pinFirst 는 항상 false 로 보내고 첫 장소도 fixedUids 로 고정한다.
+ * fixedUids: 고정할 장소 uid 목록 (Set 또는 배열)
+ */
+export function toScheduleOptimizeRequest(viewDay, fixedUids = []) {
+  const fixed = new Set(fixedUids);
+  return {
+    pinFirst: false,
+    places: viewDay.places.map((place) => ({
+      placeId: place.placeId,
+      fixed: fixed.has(place.uid),
+    })),
+  };
+}
+
+// 그 일차에 같은 장소(placeId)가 두 번 이상 있는가. 있으면 최적화 suggestion 을 쓰지 않는다
+export function hasRepeatedPlaces(viewDay) {
+  const ids = viewDay.places.map((place) => place.placeId);
+  return new Set(ids).size !== ids.length;
+}
+
+/*
+ * 최적화 응답의 placeId 순서 → 화면 순서(uid[]). 응답 장소 구성이 지금 일차와 다르면 null.
+ * 같은 placeId 가 여러 번 있으면(uid -2, -3) 응답에서 나온 차례대로 지금 순서의 uid 를 짝짓는다
+ * (같은 장소라 어느 uid 든 내용은 같다).
+ */
+export function orderFromOptimized(viewDay, placeIds) {
+  const queues = new Map();
+  viewDay.places.forEach((place) => {
+    const queue = queues.get(place.placeId) ?? [];
+    queue.push(place.uid);
+    queues.set(place.placeId, queue);
+  });
+  if (!Array.isArray(placeIds) || placeIds.length !== viewDay.places.length) return null;
+  const order = [];
+  for (const placeId of placeIds) {
+    const uid = queues.get(placeId)?.shift();
+    if (uid === undefined) return null;
+    order.push(uid);
+  }
+  return order;
+}
+
+// dayIndex 일차를 order(uid[]) 순서로. order 가 지금 순서(draft 또는 저장 순서)의 재배열이 아니면 그대로.
+export function reorderDay(draft, days, dayIndex, order) {
+  const day = days[dayIndex];
+  if (!day || !Array.isArray(order)) return draft;
+  const current = draft[dayIndex] ?? originalOrder(day);
+  const sorted = (list) => [...list].sort();
+  if (!sameOrder(sorted(current), sorted(order))) return draft;
+  if (sameOrder(current, order)) return draft;
+  return withOrder(draft, days, dayIndex, [...order]);
+}
+
 // ---- 상태 전이 (useItineraryDraft 의 reducer) ----
 
 export function createEditState(days) {
@@ -258,6 +313,7 @@ export function createEditState(days) {
 // action:
 //   { type: "move", dayIndex, fromIndex, toIndex }
 //   { type: "remove", dayIndex, uid }
+//   { type: "reorder", dayIndex, order }  — 순서를 통째로 (동선 최적화 #42 결과·최적화 전으로). 재배열만 받는다
 //   { type: "revert", dayIndex }          — 마지막 저장 상태로
 //   { type: "restoreInitial", dayIndex }  — 처음 일정으로 (draft, 저장 안 함)
 //   { type: "saved", dayIndex, day }  — 저장 응답(화면용 일차)으로 그 일차를 바꾸고 draft 를 비운다
@@ -274,6 +330,9 @@ export function editReducer(state, action) {
       break;
     case "remove":
       nextDraft = removePlace(draft, baseDays, action.dayIndex, action.uid);
+      break;
+    case "reorder":
+      nextDraft = reorderDay(draft, baseDays, action.dayIndex, action.order);
       break;
     case "revert":
       nextDraft = revertDay(draft, action.dayIndex);

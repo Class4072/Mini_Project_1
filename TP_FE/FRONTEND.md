@@ -78,10 +78,11 @@ TP_FE/
 │  │  ├─ main/        # 메인페이지 (일정 생성 질문 흐름)
 │  │  ├─ itinerary/   # 일정 화면
 │  │  ├─ my-trips/    # 내 일정 목록
+│  │  ├─ my-withdraw/ # 회원 탈퇴
 │  │  └─ auth/        # 로그인 콜백 화면
-│  ├─ components/     # 도메인 무관 재사용 UI만 (Button, Chip, layout/, icons/ …)
+│  ├─ components/     # 도메인 무관 재사용 UI만 (Button, Chip, Notice, layout/, icons/ …)
 │  ├─ features/       # 도메인별 상태·규칙·API 호출
-│  │  ├─ auth/        # 로그인 상태(AuthProvider·useAuth), 인증 API, 가정 경로 상수(authPaths.js), 헤더 인증 메뉴(AuthMenu·LoginButton)
+│  │  ├─ auth/        # 로그인 상태(AuthProvider·useAuth), 인증 API, 가정 경로 상수(authPaths.js), 헤더 인증 메뉴(AuthMenu·LoginButton), 로그인 화면 관문(AuthGate), 구현 선택(authBackend)·개발용 mock
 │  │  ├─ itinerary/   # 일정 조회·편집·저장, 내 일정 목록(tripListApi·useMyTrips)
 │  │  ├─ map/         # 지도. SDK 직접 호출은 map/mapProvider/ 안에서만
 │  │  └─ trip-request/# 일정 생성 요청 (질문 상태, 요청 변환, API, mock)
@@ -104,9 +105,10 @@ TP_FE/
 | 화면 | 경로 | 기능 ID | 상태 |
 | :--- | :--- | :--- | :--- |
 | 메인 (지도 탐색 + 질문 흐름) | `/` | — | 구현됨 (mock 응답) |
-| 일정 결과·편집 (지도 전체 + 플로팅 패널, B안) | `/itinerary/:id` | D-16~20, E-21~22 | 조회 + 편집(순서 변경·삭제·저장·미리보기) 구현됨. 미리보기는 BE #51 머지 전이라 mock 기준. 추가·대체·최적화는 다음 단계. AppLayout 밖 |
+| 일정 결과·편집 (지도 전체 + 플로팅 패널, B안) | `/itinerary/:id` | D-16~20, E-21~22 | 조회 + 편집(순서 변경·삭제·저장·미리보기·동선 최적화) 구현됨. 미리보기는 BE PR #51·FE PR #60 머지로 실제 API 연결. 추가·대체는 다음 단계. AppLayout 밖 |
 | 로그인 콜백 | `/auth/callback` | A-01 | 구현됨 (가정 API, 8.1). AppLayout 안 |
-| 내 일정 목록 | `/my/trips` | E-24 (#38) | 구현됨 (가정 API, 8.2). 플래그 false 면 준비 중 안내, 비회원은 로그인 안내 (결정 0031). AppLayout 안 |
+| 내 일정 목록 | `/my/trips` | E-24 (#38) | 구현됨 (가정 API, 8.2). 플래그 false 면 준비 중 안내, 비회원은 로그인 안내 (결정 0031). 하단 [회원 탈퇴] 링크. AppLayout 안 |
+| 회원 탈퇴 | `/my/withdraw` | A-03 | 구현됨 (가정 API, 8.1). `/my/trips` 와 같은 AuthGate. AppLayout 안 |
 | 한눈에 보기 (읽기 전용, C안) | 미정 | — | 예정 |
 | 공유 (링크·이미지) | 미정 | F-26 | 예정 |
 
@@ -118,13 +120,25 @@ TP_FE/
 
 답한 내용은 칩으로 쌓이고 칩을 누르면 해당 질문으로 돌아간다. 생성 중에는 답을 바꿀 수 없다.
 
-### 5.2 일정 편집 (순서 변경·삭제·저장)
+### 5.2 일정 편집 (순서 변경·삭제·저장·동선 최적화)
 
 - 장소마다 `uid`(`scheduleId-placeId`, 같은 일차에 같은 장소가 또 나오면 등장 순서대로 `-2`·`-3`)를 `toTripView` 에서 붙인다. 저장해도 같은 장소는 같은 uid 라 선택이 그대로 유지된다. 선택·지도 마커 콜백·드래그 항목은 모두 uid 기준이고, 화면 번호(`step`)는 지금 순서로 다시 매긴다. mapProvider 는 그대로 step 으로 마커를 다루고 `ItineraryMap` 이 uid ↔ step 을 바꾼다.
 - 상태: `features/itinerary/itineraryDraft.js`(순수 함수·reducer) + `useItineraryDraft.js`. `{ initialDays, baseDays, draft, preview }` 로 처음 받은 일정, 마지막으로 받은 일정(조회·저장 응답), 일차별 순서(`{ [일차 index]: uid[] }`), 일차별 미리보기 결과(`{ [일차 index]: { order, day } }`)를 따로 둔다. 순서 변경(`movePlace`)·삭제(`removePlace`)는 draft 만 바꾸고, 원래와 같아지면 그 일차 키를 지워 `dirty` 가 풀린다. 다른 일차로 가도 draft 는 남는다. 되돌리기는 baseDays(마지막 저장 상태)로 돌아간다.
 - 미리보기(#41, 결정 0024, `useSchedulePreview`): 바뀐 일차의 순서가 바뀌면 400ms 뒤 `POST /api/v1/schedules/preview`(본문은 저장과 같음)를 부르고, 같은 일차의 이전 요청은 취소한다. 처음 일정 그대로면 부르지 않는다.
-  - 지금 순서와 같은 순서의 결과만 반영한다(`previewed`). 반영되면 아래 숨김·"시간 미정" 대신 미리보기의 방문 시각·이동 정보·일자 합계·지도 구간 칩을 보이고, 되돌아가는 구간(`backtrack`, PR #51 가정 필드)은 타임라인 "되돌아감"·경고색 칩으로 표시한다. AI 동선 설명은 계속 숨긴다.
+  - 지금 순서와 같은 순서의 결과만 반영한다(`previewed`). 반영되면 아래 숨김·"시간 미정" 대신 미리보기의 방문 시각·이동 정보·일자 합계·지도 구간 칩을 보이고, 되돌아가는 구간(`moveToNext.backtrack`, PR #51)은 타임라인 "되돌아감"·경고색 칩으로 표시한다. AI 동선 설명은 계속 숨긴다.
   - 비교 패널: 계산 중 / 저장된 값 대비 이동·거리 차이(두 줄)와 되돌아가는 구간 수 / 실패 시 [다시 계산]. 계산 중·실패여도 [이대로 적용]은 된다.
+- 동선 최적화(#42, 결정 0030, `useScheduleOptimize`·`scheduleApi.optimizeSchedule`, `POST /api/v1/schedules/{scheduleId}/optimize`, 저장 안 함):
+  - 동선 카드 [처음 일정으로 되돌리기] 옆 [동선 최적화 다시 하기]. 장소 2곳 이하(`canOptimize`)·저장 중·최적화 중이면 비활성, 최적화 중에는 "최적화 중…"
+  - 누르면 카드 아래 `OptimizePanel`: 그날 장소 체크 목록(체크 = 지금 자리에 고정, 첫 장소 기본 체크) + [최적화]·[닫기]. 요청은 `pinFirst: false` + 장소별 `fixed`(`toScheduleOptimizeRequest`)
+  - 결과 순서는 바로 그 일차 draft 에 적용(`applyOrder`, reducer `reorder`)하고 패널을 닫는다 → 미리보기·비교 패널·저장은 위 흐름 그대로. 응답 placeId → uid 는 `orderFromOptimized`(같은 장소 반복은 나온 차례대로)
+  - AI 이동 합계(`before*`·`after*`)는 보이지 않는다. 비교는 미리보기 수치로만
+  - 비교 패널 맨 위에 `suggestion` 한 줄 + "직선거리 기준 추정"(AI 직선거리 기준이라 미리보기와 다를 수 있음), 그리고 [최적화 전으로](최적화 직전 순서로). 둘 다 지금 순서가 결과 순서일 때만 보인다. 같은 일차에 같은 장소가 두 번 이상이면 `suggestion` 은 숨긴다
+  - 이미 최적(순서 그대로): draft 를 바꾸지 않고 패널에 "이미 이동이 가장 짧은 순서예요"
+  - 실패: draft 그대로, 패널에 BE `message`(없으면 기본 문구)와 [다시 시도](같은 체크로)
+  - 최적화 중에는 드래그·삭제를 막는다. 패널 [닫기]·일차 변경·화면 이탈 때 요청을 취소하고, 응답 때 순서가 요청 때와 다르면 버린다
+  - mock(`scheduleApi.mock.js`)은 TP_AI `route_planner.optimize_day_route` 를 옮긴 것이다 (같은 입력으로 실제 AI 와 결과 비교함). BE 처럼 2곳 이하면 합계 0
+  - 카드·최적화 패널·비교 패널이 함께 열려 높이가 넘치면 왼쪽 열(`routeColumn`)만 세로 스크롤 (타임라인 위까지, 1024×720 확인)
+  - 알려진 제한(BE·AI 후속): AI 이동 합계·`suggestion` 수치가 미리보기와 기준이 다름 → [#74](https://github.com/Class4072/Mini_Project_1/issues/74). 요청 검증(일정 소속·중복 placeId)·2곳 이하 합계 0·문서 보완 → [#75](https://github.com/Class4072/Mini_Project_1/issues/75)
 - 바뀐 일차(`dirty`: 순서 변경 또는 삭제)에 미리보기 결과가 없을 때(계산 중·실패) 표시 규칙:
   - 카드 사이 이동 정보, 일자 이동 시간·거리, 지도 구간 칩 → 숨김
   - 방문 시각 → "시간 미정"
@@ -195,13 +209,21 @@ BE 인증(#70, 담당 조재오)이 나오기 전이라 **가정한 API 로 먼�
 - 토큰은 BE 가 HttpOnly 쿠키로 다룬다고 가정한다. FE 는 토큰을 저장하거나 읽지 않는다. FE 와 `/api` 가 같은 origin(nginx proxy)이라 `withCredentials` 는 쓰지 않는다.
 - 구조
   - `authApi.js`: `fetchMe`·`refreshSession`·`logout`·`withdraw`·`startLogin`. 인증 요청에는 `skipAuthRefresh: true` 를 붙인다
-  - `AuthProvider.jsx` + `useAuth.js`: `{ enabled, status: 'loading'|'authenticated'|'anonymous', user, login(provider), logout(), reload() }`. 앱 시작 시 me 를 부르고 **401·404·네트워크 오류는 모두 anonymous** (BE 가 없는 지금도 화면이 깨지지 않음). Provider 밖에서는 인증 꺼짐 + anonymous
+  - `authBackend.js`: **인증 API 구현을 고르는 유일한 곳** (`loadAuthApi()`, `isAuthMock()`). AuthProvider 는 여기서 받은 구현만 쓴다. 실제는 `authApi.js`, 개발용 mock 은 `authApi.mock.js` (아래)
+  - `AuthProvider.jsx` + `useAuth.js`: `{ enabled, status: 'loading'|'authenticated'|'anonymous', user, login(provider), logout(), withdraw(), reload() }`. `withdraw()` 는 실패하면 오류를 던지고 성공하면 anonymous. 앱 시작 시 me 를 부르고 **401·404·네트워크 오류는 모두 anonymous** (BE 가 없는 지금도 화면이 깨지지 않음). Provider 밖에서는 인증 꺼짐 + anonymous
   - `login(provider)`: 지금 경로를 sessionStorage `tp.auth.returnTo` 에 두고 로그인 시작 주소로 이동. 콜백은 `reload()` 뒤 returnTo(없으면 `/`)로 이동하고 지운다. 앱 안 경로(`/…`, `//` 아님)만 받는다
   - `LoginProviderPopup.jsx`: 헤더 [로그인] 아래 제공자 선택 창 (RegionPopup 과 같은 Esc·바깥 클릭·포커스 규칙). 버튼은 텍스트만, 공식 로고는 TODO
   - `LoginButton.jsx`: [로그인] 버튼 + 제공자 선택 팝업. 헤더 메뉴와 내 일정 화면 로그인 안내가 함께 쓴다 (`align`: 헤더 `end`, 본문 `center`)
   - **헤더 인증 메뉴 `AuthMenu.jsx`**: [내 일정](`/my/trips`) + 비로그인 [로그인] / 로그인 "닉네임님" + [로그아웃] / 확인 중에는 [내 일정]만. `AppHeader` 와 `ItineraryHeader`(저장 버튼 뒤, `compact` 면 닉네임 숨김)가 함께 쓴다. 플래그가 꺼져 있으면 아무것도 그리지 않는다 (결정 0031)
+  - `AuthGate.jsx`: 로그인한 사용자만 보는 화면(`/my/*`)의 공통 관문. 플래그 false → "준비 중인 기능" / 확인 중 → 로딩 / 비회원 → 로그인 안내 + `LoginButton` / 로그인 → children (그 안의 API 호출도 로그인일 때만)
+  - 회원 탈퇴(`pages/my-withdraw/WithdrawPage.jsx`, `/my/withdraw`): 안내 + "안내를 확인했습니다" 체크(체크 전 [탈퇴하기] 비활성) + [취소](이전 화면, 바로 들어왔으면 `/my/trips`). 탈퇴 중에는 버튼을 막아 한 번만 요청. 실패하면 오류 문구 + [다시 시도]. 성공하면 anonymous 로 바뀌고 `/` 로 이동해 `FlashMessage`(`components/layout`, 이동 state `{ flash }` 를 한 번 보이고 history state 를 비움)로 "탈퇴가 완료되었습니다" 를 보인다. **저장한 일정 처리 안내 문구는 BE 정책이 없어 단정하지 않는다 (`TODO(#70)`)**
 - `api/client.js` interceptor: 401 이면 refresh 를 **한 번** 부르고 원래 요청을 재시도한다. 동시에 여러 401 이 오면 진행 중인 refresh promise 를 함께 기다린다. `skipAuthRefresh` 요청(me·refresh·logout)과 이미 재시도한 요청은 제외. refresh 실패 시 AuthProvider 를 anonymous 로 바꾸고 원래 오류를 그대로 던진다. **AuthProvider 가 인증을 켤 때만 등록**되므로 플래그가 꺼져 있으면 기존 동작과 같다.
 - 플래그 `VITE_AUTH_ENABLED`(기본 false): false 면 헤더 로그인 UI 를 숨기고 me 도 부르지 않는다. `/auth/callback` 라우트는 항상 있다.
+- **개발용 인증 mock** (`VITE_AUTH_MOCK`, 기본 false): BE 없이 로그인·콜백·내 일정·탈퇴 흐름을 볼 때 쓴다.
+  - **dev 서버 + `VITE_AUTH_ENABLED=true` + `VITE_AUTH_MOCK=true` 세 가지가 모두 참일 때만** 동작한다 (`authBackend.isAuthMock`). 배포 빌드(`npm run build`)에서는 mock 로더가 `config/env.js` 에서 `import.meta.env.DEV` 로 막혀 null 이고, mock 코드는 dist 에 들어가지 않는다
+  - 실행: `VITE_AUTH_ENABLED=true VITE_AUTH_MOCK=true npm run dev` (일정·지도 화면도 BE 없이 보려면 `VITE_USE_MOCK=true` 를 같이)
+  - 동작: [로그인] → 제공자 선택 → 외부로 가지 않고 sessionStorage `tp.auth.mockSession` 에 세션을 만든 뒤 `/auth/callback` 으로 이동 (콜백 → returnTo 흐름 그대로). me 는 세션이 있으면 `{ userId: 1, nickname: "테스트 사용자", provider }`, 없으면 401. 로그아웃·탈퇴는 세션 삭제. 내 일정 목록은 `tripListApi.mock.js` 데이터
+  - 세션은 탭을 닫으면 사라진다. 다시 비로그인으로 보려면 로그아웃하거나 sessionStorage 를 지운다
 - **BE 확정 시 바꿀 곳**
   1. 경로: `features/auth/authPaths.js`
   2. 응답 형태(me 필드, ApiResponse 여부): `authApi.js` 의 `fetchMe`·`unwrap`
@@ -216,7 +238,7 @@ BE 인증(#70, 담당 조재오)이 나오기 전이라 **가정한 API 로 먼�
 - 정렬은 BE 가 정한다. FE 는 받은 순서 그대로 보인다. 페이지네이션은 정의가 없어 전체를 받는다고 가정 (`TODO(#38)`)
 - 화면(`pages/my-trips/MyTripsPage.jsx`, `useMyTrips`): 플래그 false → "준비 중인 기능" (API 호출 안 함) / 인증 확인 중 → 로딩 / 비회원 → 로그인 안내 + `LoginButton` / 로그인 → 카드 목록·빈 목록([새 일정 만들기])·오류([다시 시도])
 - 카드(`components/TripCard.jsx`, 값은 `tripCardFormat.js`): 제목(없으면 "지역 N박 M일"), 지역명, 기간 "2026.10.11 – 10.13 · 3일", 수정일(KST 날짜, 없으면 생성일). 카드 전체가 `/itinerary/:tripId` 링크
-- mock: `tripListApi.mock.js` (`VITE_USE_MOCK=true`). 단, 인증 API 에는 mock 이 없어 로그인 상태 목록 화면은 BE 가 나오기 전까지 테스트로만 확인한다
+- mock: `tripListApi.mock.js` (`VITE_USE_MOCK=true` 또는 개발용 인증 mock 일 때). 로그인 상태 목록 화면은 개발용 인증 mock(8.1)으로 볼 수 있다
 - **BE 확정 시 바꿀 곳**
   1. 경로·응답 형태·필드 이름: `tripListApi.js` (`TRIP_LIST_PATH`, `normalizeTripList`)
   2. 페이지네이션: `tripListApi.js` 의 `getMyTrips` 파라미터 + `MyTripsPage` 의 "더 보기"
@@ -232,6 +254,7 @@ BE 인증(#70, 담당 조재오)이 나오기 전이라 **가정한 API 로 먼�
 | `VITE_KAKAO_MAP_API_KEY` | 카카오맵 JavaScript 키 | 각자 발급 키 |
 | `VITE_USE_MOCK` | mock 응답 사용 | `true` / `false` |
 | `VITE_AUTH_ENABLED` | 로그인 UI·인증 호출 켜기 (결정 0029, 이름은 가정) | 기본 `false`. BE #70 머지 후 `true` |
+| `VITE_AUTH_MOCK` | 개발용 인증 mock (8.1). dev 서버 + `VITE_AUTH_ENABLED=true` 일 때만 동작, 배포 빌드에는 포함 안 됨 | 기본 `false` |
 
 로컬에서 `VITE_API_BASE_URL` 에 `http://localhost:8080` 을 직접 넣으면 proxy 를 거치지 않아 CORS 오류가 난다.
 

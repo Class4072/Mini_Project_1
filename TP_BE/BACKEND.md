@@ -76,10 +76,12 @@ flowchart TD
 | **TR-001** 일정 생성 (AI) | `POST` | `/api/v1/trips` | 메인 질문 흐름의 [일정 만들기] |
 | **TR-002** 여행·일정 조회 | `GET` | `/api/v1/trips/{tripId}` | 일정 화면 `/itinerary/:id` |
 | **TR-003** 여행 이름·메모 수정 | `PUT` | `/api/v1/trips/{tripId}` | 일정 화면의 제목·메모 편집 |
+| **TR-003 조건** 여행 조건 변경 | `PUT` | `/api/v1/trips/{tripId}/conditions` | 일정 화면 [여행 정보 편집] (지역·일자·동행·인원·이동수단) |
 | **TR-004** 여행 삭제 | `DELETE` | `/api/v1/trips/{tripId}` | 여행 삭제 |
 | **PLAN-001** 하루 일정 편집 저장 | `POST` | `/api/v1/schedules` | 일정 편집 (순서 변경, 장소 추가·삭제, 시간 수정) |
 | **PLAN-001 미리보기** 편집 미리보기 | `POST` | `/api/v1/schedules/preview` | 일정 편집 중 저장 전 이동 시간·거리·방문 시각 재계산 |
 | **PLAN-001 최적화** 하루 동선 최적화 | `POST` | `/api/v1/schedules/{scheduleId}/optimize` | [동선 최적화 다시 하기]·AI 제안 문구 조회 |
+| **PLAN-001 원본** 처음 만든 일정 조회 | `GET` | `/api/v1/schedules/{scheduleId}/original` | [처음 일정으로 되돌리기]의 기준 (AI 생성본) |
 | **E-23 대체 추천** 대체 장소 추천 | `GET` | `/api/v1/schedules/{scheduleId}/alternatives` | 일정 편집 [대체] 화면 맞춤 장소 후보 조회 |
 | **PLAN-002** 공유 링크 만들기 | `POST` | `/api/v1/schedules/share` | [일정 공유 링크 복사] |
 | **공유 조회** (추가) | `GET` | `/api/v1/shares/{token}` | 공유 링크를 연 사람의 화면 |
@@ -90,6 +92,9 @@ flowchart TD
 | **MAP-003** 길찾기 | `GET` | `/api/v1/map/navigation` | 두 장소 사이 이동 시간·거리 |
 | **MAP-004** 주변 장소 | `GET` | `/api/v1/map/nearby` | 대체 장소 찾기, 내 주변 |
 | **MAP-005** 장소 검색 | `GET` | `/api/v1/map/search` | 장소 이름 검색 (추가·대체) |
+| **A-01** 소셜 로그인 시작 | `GET` | `/api/v1/auth/oauth2/{provider}` | 카카오·네이버·구글 OAuth2 로그인 |
+| **A-02** 내 정보·토큰 갱신·로그아웃 | `GET`/`POST` | `/api/v1/auth/me`, `/refresh`, `/logout` | 로그인 상태 확인, Access 재발급, 쿠키 삭제 |
+| **A-03** 회원 탈퇴 | `DELETE` | `/api/v1/users/me` | 회원 soft delete 및 인증 쿠키 삭제 |
 
 공유 조회는 표에 없던 API로, PLAN-002로 만든 링크를 열려면 필요해서 추가했습니다.
 
@@ -98,19 +103,22 @@ flowchart TD
 - **응답 형식**: 성공·실패 모두 [5.1 `ApiResponse`](#51-공통-응답-wrapper-apiresponset)로 감쌉니다. 실제 데이터는 `data`에 있습니다. 실패하면 `success: false`와 함께 `code`(오류 코드)와 `message`(화면에 그대로 보여 줘도 되는 한국어 문구)가 오고 `data`는 `null`입니다. 파일 다운로드(PLAN-003·004)만 감싸지 않고 파일을 그대로 보냅니다.
 - **날짜·시간**: 날짜는 `"2026-11-14"`, 시각은 `"10:30"`입니다 (요청에서는 `"10:30:00"`도 받음). 생성 시각은 한국 시간 ISO-8601 `"2026-11-11T13:59:51.176126+09:00"`입니다 (초 아래 자리는 길이가 달라질 수 있음).
 - **이름**: JSON 필드는 camelCase, 코드값은 영문 대문자 그대로입니다 (예: `"PUBLIC_TRANSIT"`).
-- **로그인**: 아직 없습니다. 모든 API를 로그인 없이 씁니다.
+- **로그인**: 소셜 로그인(`A-01~03`, 이슈 #70)으로 `HttpOnly` 쿠키(`tp_access_token`, `tp_refresh_token`)를 발급합니다. 무상태(Stateless) JWT 구조상 로그아웃·탈퇴로 쿠키가 삭제되더라도 이미 발급된 access 토큰은 만료(기본 30분) 전까지 유효합니다.
 - **추적 ID**: 모든 응답 헤더에 `X-Trace-Id`가 있습니다. 오류를 알릴 때 이 값을 같이 주면 서버 로그에서 바로 찾을 수 있습니다.
 - **페이지**: `page`는 0부터 셉니다. 목록 API는 전체 개수를 주지 않으므로, 받은 개수가 `size`보다 적으면 마지막 페이지입니다.
 
 | 오류 코드 | HTTP | 언제 |
 | :--- | :--- | :--- |
 | `INVALID_REQUEST` | 400 | 필수값 누락, 형식·코드값 오류, 날짜·인원 규칙 위반 (`message`에 필드와 이유) |
+| `UNAUTHORIZED` | 401 | 인증이 필요한 API에 미인증 요청 |
+| `INVALID_TOKEN` | 401 | 유효하지 않거나 만료된 토큰으로 갱신(`/auth/refresh`) 시도 |
 | `REGION_NOT_FOUND` | 400 | 모르는 지역 코드 |
 | `PLACE_NOT_FOUND` | 400 | 일정 편집에 없는(또는 폐업한) 장소가 들어 있음 |
 | `TRIP_NOT_FOUND` | 404 | 없는 여행, 삭제된 여행 |
 | `SCHEDULE_NOT_FOUND` | 404 | 없는 일정, 삭제된 여행의 일정 |
 | `SHARE_NOT_FOUND` | 404 | 없는 공유 링크, 삭제된 여행의 링크 |
 | `SHARE_EXPIRED` | 410 | 만료된 공유 링크 |
+| `TRIP_CONDITIONS_CONFLICT` | 409 | 여행 조건 변경(TR-003 조건)이 AI를 기다리는 사이 다른 조건 변경이 먼저 끝났거나, 일정을 다시 만드는 중 그 여행의 일정이 편집됨 |
 | `AI_SERVICE_ERROR` | 502 | AI 서비스 오류, 연결 실패 |
 | `AI_INVALID_RESPONSE` | 502 | AI가 장소 목록에 없는 장소만 돌려줌 |
 | `AI_SERVICE_TIMEOUT` | 504 | AI가 100초 안에 답하지 않음 |
@@ -152,7 +160,7 @@ flowchart TD
 
 응답 `data`: [`TripDetailResponse`](#36-응답-객체). 만들어진 여행 ID는 `data.tripId`입니다.
 
-실패하면 400(요청 값) 또는 502·504(AI)입니다. 실패한 여행은 `FAILED` 상태로 남고, 다시 요청하면 새 여행이 만들어집니다.
+실패하면 400(요청 값) 또는 502·504(AI)입니다. 실패한 여행은 `FAILED` 상태로 남고, 다시 요청하면 새 여행이 만들어집니다. AI를 기다리는 사이 그 여행이 삭제되면 일정을 저장하지 않고 `404 TRIP_NOT_FOUND`입니다 (이슈 #67).
 
 #### TR-002 `GET /api/v1/trips/{tripId}` — 여행·일정 조회
 
@@ -168,6 +176,35 @@ flowchart TD
 - PUT이라 보낸 값으로 바꿉니다. `memo`를 빼거나 비우면 메모가 지워지므로, 제목만 바꿀 때도 기존 메모를 같이 보냅니다.
 
 응답 `data`: `TripResponse` (일정 목록 없이 여행 정보만).
+
+#### TR-003 조건 `PUT /api/v1/trips/{tripId}/conditions` — 여행 조건 변경
+
+일정 화면 [여행 정보 편집]에서 지역·일자·동행·인원·이동수단을 바꿉니다 (이슈 #43, [decisions/0027](../TP_DOCS/decisions/0027-여행-조건-변경.md)). 바꾸지 않는 값도 지금 값으로 **통째로** 보냅니다. 검증 규칙은 TR-001과 같습니다.
+
+```json
+{
+  "regionCodes": ["6"],
+  "startDate": "2026-12-20",
+  "endDate": "2026-12-21",
+  "companionType": "FAMILY_WITH_KIDS",
+  "travelerCount": 4,
+  "transport": "WALK"
+}
+```
+
+BE가 지금 조건과 비교해 할 일을 고르고, 응답 `data`는 TR-002 여행 상세에 아래 두 필드를 더한 모양입니다.
+
+| `change` | 언제 | 하는 일 |
+| :--- | :--- | :--- |
+| `REGENERATED` | 지역이나 일자가 바뀜 | TR-001처럼 AI로 일정을 **다시 만듭니다.** 요청이 AI 응답까지 기다리므로(최대 약 2분) FE는 생성 중 화면(F-25)을 씁니다. 일차·장소 ID가 새로 생기고, 새 일정이 새 원본(PLAN-001 원본)이 됩니다. 여행 이름·날씨 요약은 AI가 새로 준 값으로 바뀝니다(사용자가 바꾼 이름도 바뀌며, TR-003으로 다시 고칠 수 있음). 메모는 그대로입니다. |
+| `REWRITTEN` | 동행·인원·이동수단만 바뀜 | 장소·순서·시각·메모는 그대로 두고 **추천 이유와 동선 설명을 AI로 다시 씁니다** (사용자가 고친 이유도 새로 씀). 이동수단이 바뀌면 이동 정보도 다시 계산합니다. 지금 순서가 원본과 같은 일차는 원본 문구도 새 조건 문구로 바꿉니다. |
+| `UNCHANGED` | 바뀐 것이 없음 | 아무것도 하지 않습니다 (AI를 부르지 않음). |
+
+- `descriptionsRefreshed`: 추천 이유·동선 설명을 새 조건으로 다시 썼는지입니다. `REWRITTEN`인데 `false`면 AI가 실패했거나 그 사이 편집된 일차가 있어 일부 문구가 옛 조건 그대로입니다 (조건과 이동 정보는 바뀌었음). 그 사이 편집된 일차는 BE가 새 조건으로 비동기로 다시 쓰므로, PLAN-001 저장 뒤처럼 잠시 뒤 다시 불러오면 채워집니다 (이슈 #67).
+- 요청이 AI를 기다리는 사이 다른 탭 등에서 조건 변경이 먼저 끝났거나, 일정을 다시 만드는(`REGENERATED`) 중 그 여행의 일정이 편집되면 **아무것도 바꾸지 않고 `409 TRIP_CONDITIONS_CONFLICT`**입니다. 그대로 적용하면 먼저 끝난 변경을 옛 값으로 되돌리거나 편집한 일정을 알리지 않고 지우기 때문입니다. FE는 여행을 다시 불러온 뒤 다시 시도하도록 안내합니다 (이슈 #67).
+- 다시 만들다 AI가 실패하면 `502 AI_SERVICE_ERROR` 등 TR-001과 같은 오류이고, **여행과 일정은 바뀌지 않습니다** (조건 변경과 일정 교체는 AI 응답을 받은 뒤 한 번에 합니다).
+- 일정이 만들어진(`COMPLETED`) 여행만 바꿀 수 있습니다. 다시 만들 때는 출발일이 오늘 이후여야 하는 등 TR-001의 기간 규칙을 다시 보고, 문구만 다시 쓸 때는 인원 규칙만 봅니다.
+- 취향·하루 장소 수·시작 시각은 이 API로 바꾸지 않습니다.
 
 #### TR-004 `DELETE /api/v1/trips/{tripId}` — 여행 삭제
 
@@ -196,6 +233,7 @@ flowchart TD
 - `memo`: 장소 메모 (500자 이하). 장소 목록을 통째로 다시 쓰므로 **기존 메모·추천 이유도 같이 보내야 남습니다.** 빼거나 비우면 지워집니다.
 - 방문 순서가 바뀌면 바뀐 순서로 구간 이동 정보(`moveToNext`, 일자별 합계)를 다시 계산해 응답에 담습니다 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 카카오 길찾기를 부르므로 조금 더 걸릴 수 있습니다 (최대 `KAKAO_ROUTE_BUDGET_SECONDS`, 기본 10초).
 - 순서가 그대로면(시간·이유·메모만 고친 저장) 이전 이동 정보를 그대로 두고 길찾기를 부르지 않습니다. 이전 값이 비어 있으면(V5 전에 만든 일정 등) 이번에 계산합니다.
+- **다른 순서에서 원본(AI 생성본)과 같은 장소·순서로 되돌려 저장하면** 동선 설명(`routeDescription`)·이동 정보와, 이번 저장에서 고치지 않은 추천 이유(지금 값 그대로이거나 비어 있음)를 원본 값으로 되살리고, 길찾기와 AI 문구 재생성을 부르지 않습니다 (이슈 #45). [처음 일정으로 되돌리기] 뒤 저장이 여기에 해당합니다. 순서를 바꾸지 않은 저장은 지금 설명을 그대로 둡니다.
 - 방문 장소나 순서가 바뀌면 AI 동선 설명(`routeDescription`)은 즉시 `null`이 되며, 저장 트랜잭션 커밋 이후 **비동기로 AI(`/api/v1/ai/reasons`)를 호출해 `routeDescription`과 변경된 장소의 `reason`을 다시 채웁니다** (이슈 #46). 사용자가 직접 수정한 `reason`과 위치가 그대로인 장소의 기존 `reason`은 유지하며, AI 응답 전 재편집이 발생하면 이전 결과는 버립니다. 시간·추천 이유·메모만 바꾸면 기존 `routeDescription`을 그대로 둡니다.
 
 응답 `data`: `ScheduleResponse` (`tripId`와 그날 일정). 오류: 400 `PLACE_NOT_FOUND`(없는·폐업한 장소), 400 `INVALID_REQUEST`(끝 시각이 시작보다 앞, 메모·추천 이유 500자 초과), 404 `SCHEDULE_NOT_FOUND`.
@@ -213,6 +251,17 @@ flowchart TD
   1. 첫 장소의 시작 시각은 요청 `places[0].startTime` → 기존 일정 첫 장소 `startTime` → 기본 `10:00` 순으로 유지합니다.
   2. 각 장소의 체류 시간(`stayTimeMinutes`)은 요청에 `startTime`·`endTime`이 모두 있으면 그 차이를, 없으면 기존 일정에서 해당 장소의 체류 시간을, 신규 추가 장소는 기본 `60분`을 사용합니다.
   3. 두 번째 장소부터는 `직전 장소 endTime + 직전 장소 moveToNext.durationMinutes`를 시작 시각으로 두고 체류 시간을 더해 `endTime`을 계산합니다 (`23:59` 상한).
+
+#### PLAN-001 원본 `GET /api/v1/schedules/{scheduleId}/original` — 처음 만든 일정 (AI 생성본)
+
+TR-001로 AI가 처음 만든 그날 일정을 돌려줍니다 (이슈 #45, V6). PLAN-001로 편집해도 바뀌지 않아서, 편집 화면의 [처음 일정으로 되돌리기]가 새로고침 뒤에도 같은 기준을 씁니다. 응답은 PLAN-001과 같은 `ScheduleResponse` 모양입니다.
+
+- 장소·순서·방문 시각·추천 이유·동선 설명은 AI가 처음 준 값입니다. 날씨는 지금 일정과 같습니다.
+- `moveToNext`·일자 합계는 원본 순서로 계산한 이동 정보입니다 (TR-001 직후 계산이 기록됨).
+- `memo`는 원본에 없습니다. 지금 일정에서 같은 장소의 메모를 넣어 줍니다. 원본으로 되돌려 저장해도 메모가 지워지지 않게 하려는 것입니다.
+- 다른 순서에서 원본과 같은 장소·순서로 되돌려 PLAN-001로 저장하면 동선 설명·이동 정보와 그 저장에서 고치지 않은 추천 이유가 원본 값으로 돌아옵니다.
+- 미리보기(`POST /api/v1/schedules/preview`)는 원본 순서를 모르고 늘 새로 계산합니다. 원본 순서로 되돌린 draft를 미리 보면 저장 뒤 돌아오는 원본 이동 정보와 다를 수 있으므로, FE는 원본과 같은 순서면 미리보기를 부르지 않고 원본 응답 값을 그대로 보여 줍니다 (PR #65 리뷰).
+- V6 전에 만든 일정은 원본이 없어 `404 SCHEDULE_ORIGINAL_NOT_FOUND`입니다. 없는 일정은 `404 SCHEDULE_NOT_FOUND`입니다.
 
 #### PLAN-001 최적화 `POST /api/v1/schedules/{scheduleId}/optimize` — 하루 동선 최적화 제안 (저장 안 함)
 
@@ -506,8 +555,8 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 | `schedules` | `Schedule` | 만들기, 일정 편집 때 지우고 다시 씀 |
 | `schedule_places` | `SchedulePlace` | 만들기, 일정 편집 때 지우고 다시 씀 |
 | `trip_shares` | `TripShare` | 공유 링크 만들기·지우기 |
+| `users` | `User` | 소셜 로그인 가입·조회·탈퇴(`deleted_at` 채움, V8) |
 
-- `users`는 로그인이 정해지지 않아 아직 엔티티가 없습니다 (`trips.user_id`는 비어 있음).
 - JPA는 `ddl-auto: validate`라 테이블을 만들거나 바꾸지 않습니다. 엔티티와 테이블이 다르면 BE가 시작하지 않습니다.
 
 ### 6.2 마이그레이션 (Flyway)
@@ -516,7 +565,7 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`, `V7__trip_conditions_update.sql`, `V8__auth_users.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |
@@ -536,6 +585,8 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 - **Docker도 `TEST_DB_URL`도 없으면 통합 테스트는 실패가 아니라 '건너뜀'으로 끝납니다.** 테스트 결과에서 건너뛴 개수를 꼭 확인합니다.
   - 테스트가 끝나면 모듈마다 `테스트 결과 [:tour-api:test]: 전체 N개, 통과 N, 실패 0, 건너뜀 0` 한 줄이 찍힙니다 (이슈 #47).
   - CI(`CI=true`)에서는 건너뛴 테스트가 하나라도 있으면 빌드가 실패합니다. 테스트가 실패하면 CI 실행 화면의 `be-test-reports` artifact로 리포트를 받을 수 있습니다.
+- AI 서비스는 가짜 서버(`AiServerStub`)로 대신합니다. 경로마다 응답을 정하고(`respondJson(AiServerStub.REASONS, ...)`), 정하지 않은 경로는 500으로 답합니다. 보낸 요청도 경로별로 꺼냅니다(`takeRequest(경로)`).
+- 편집 저장 뒤 AI 문구 갱신처럼 비동기로 도는 결과는 `awaitAsyncTasks()`로 작업이 끝날 때까지 기다린 뒤 확인합니다. `Thread.sleep`으로 시간을 정해 기다리지 않습니다 (이슈 #82).
 
 ---
 
@@ -612,6 +663,7 @@ tour-api/
 - **AI 리뷰어 체크 포인트 (Review Point)**:
   - [ ] 트랜잭션(`@Transactional`) 범위가 외부 AI REST API 호출까지 불필요하게 물려있지 않은가? (DB 커넥션 고갈 방지)
   - [ ] 연관 엔티티 조회 시 N+1 쿼리 발생 가능성이 없는가?
+  - [ ] 여행 조건이나 일정을 쓰는 트랜잭션이 `TripRepository.findActiveByIdForUpdate`로 여행을 먼저 잠그고 일정을 읽는가? (동시에 고친 값을 서로 덮어쓰지 않게. 잠그는 순서를 여행 → 일정으로 맞춰 교착도 막는다, 이슈 #67)
 
 ---
 
@@ -634,6 +686,11 @@ tour-api/
 | `KAKAO_MOBILITY_REST_API_KEY` | (없음) | 카카오 디벨로퍼스 앱 REST API 키. MAP-003 길찾기와 구간 이동 정보(자동차). 비우면 직선거리로 추정 |
 | `KAKAO_MAP_REST_API_KEY` | `KAKAO_MOBILITY_REST_API_KEY`와 같음 | 구간 이동 정보(대중교통·도보, 카카오맵 경로 조회). 앱 설정에서 카카오맵 API를 켜야 함. 무료 각 하루 1,000건, 넘으면 그날은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 비즈월렛은 연결하지 않음 |
 | `KAKAO_ROUTE_BUDGET_SECONDS` | `10` | 구간 이동 정보를 계산할 때 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). AI 타임아웃 + 이 값이 130초보다 작아야 함 |
+| `JWT_SECRET` | (없음, **필수**) | JWT HMAC-SHA 서명 키 (32바이트 이상 랜덤 문자열). 미설정 시 서버 기동 실패 |
+| `JWT_ACCESS_EXPIRATION_SECONDS`, `JWT_REFRESH_EXPIRATION_SECONDS` | `1800`, `1209600` | Access(30분)·Refresh(14일) JWT 만료 시간(초) |
+| `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAME_SITE` | `false`, `Lax` | 인증 쿠키 `Secure`·`SameSite` 속성 (운영 HTTPS에서는 `AUTH_COOKIE_SECURE=true`) |
+| `AUTH_FRONTEND_CALLBACK_URL` | `http://localhost:5173/auth/callback` | 소셜 로그인 성공/실패 시 리다이렉트할 FE 콜백 URL |
+| `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET`, `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (application.yml 참고) | 소셜 로그인 OAuth2 클라이언트 ID·Secret |
 
 - 일정 생성 요청은 AI 응답을 기다리므로 `spring.mvc.async.request-timeout`을 130초로 둡니다 (AI 타임아웃보다 길게).
 - 맥미니 배포에서 쓰는 값은 [infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)를 봅니다.
