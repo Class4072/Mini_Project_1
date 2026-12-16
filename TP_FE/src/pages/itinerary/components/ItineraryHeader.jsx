@@ -2,6 +2,7 @@ import PencilIcon from "../../../components/icons/PencilIcon";
 import AuthMenu from "../../../features/auth/AuthMenu";
 import PinIcon from "../../../components/icons/PinIcon";
 import { useRef } from "react";
+import { Link } from "react-router-dom";
 import ShareIcon from "../../../components/icons/ShareIcon";
 import styles from "./ItineraryHeader.module.css";
 import { preventMouseFocus } from "../../../utils/preventMouseFocus";
@@ -49,12 +50,34 @@ export default function ItineraryHeader({
       className={[styles.header, compact && styles.compact].filter(Boolean).join(" ")}
       data-map-inset="top"
     >
-      <div className={styles.brand}>
+      {/* 로고 → 메인. 저장 중·최적화 중·저장 안 한 변경이 있으면 확인 후 이동, 새 탭 열기(수정키·가운데 클릭)는 그대로 */}
+      <Link
+        to="/"
+        className={styles.brand}
+        onClick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          const message = saving
+            ? "저장 중이에요. 지금 나가면 저장이 끝나지 않을 수 있어요. 메인으로 이동할까요?"
+            : optimizing
+              ? "동선을 최적화하고 있어요. 지금 나가면 결과가 반영되지 않아요. 메인으로 이동할까요?"
+              : canSave
+                ? "저장하지 않은 변경이 있어요. 메인으로 이동할까요?"
+                : null;
+          if (message && !window.confirm(message)) event.preventDefault();
+        }}
+      >
         <span className={styles.logoMark}>
           <PinIcon size={18} />
         </span>
         <span className={styles.logoText}>TP</span>
-      </div>
+      </Link>
       <span className={styles.divider} aria-hidden="true" />
       <div className={styles.titleBlock}>
         <h1 className={styles.title}>{trip.title}</h1>
