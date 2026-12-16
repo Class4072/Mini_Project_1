@@ -13,9 +13,15 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object AsyncTasks {
     private val running = AtomicInteger()
+    private val submitted = AtomicInteger()
+
+    /** 지금까지 실행기에 들어온 작업 수. 늘지 않으면 아래 데코레이터가 실행기에 붙지 않아 [awaitIdle]이 기다리지 않는 것이다 */
+    val submittedCount: Int
+        get() = submitted.get()
 
     val decorator =
         TaskDecorator { task ->
+            submitted.incrementAndGet()
             running.incrementAndGet()
             Runnable {
                 try {

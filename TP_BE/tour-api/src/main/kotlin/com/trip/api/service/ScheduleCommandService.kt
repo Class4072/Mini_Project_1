@@ -48,6 +48,11 @@ class ScheduleCommandService(
                 throw BusinessException(ErrorCode.INVALID_REQUEST, "places[$index]: 끝나는 시각이 시작 시각보다 앞입니다.")
             }
         }
+        // 여행을 먼저 잠그고 일정을 읽는다 (이슈 #67). 여행 조건 변경이 이 여행을 쓰는 중이면 끝날 때까지 기다렸다가
+        // 바뀐 일정을 읽는다 (다시 만들어져 이 일차가 없어졌으면 404)
+        val tripId =
+            scheduleRepository.findActiveTripIdById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
+        tripRepository.findActiveByIdForUpdate(tripId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
         val schedule =
             scheduleRepository.findActiveById(scheduleId) ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
         owner?.let { TripOwnership.verify(schedule.trip, it) }
@@ -187,13 +192,24 @@ class ScheduleCommandService(
     /**
      * 계산한 이동 정보를 장소 행에 저장한다.
      * 계산하는 사이에 그 일정이 다시 편집됐으면(장소 행이 달라졌으면) 그 일정은 건너뛴다. 새 편집이 다시 계산한다.
+     * 이동수단이 바뀌었어도 건너뛴다 (옛 이동수단 값, 이슈 #67). 여행 조건 변경이 새 이동수단으로 다시 계산한다.
      */
     @Transactional
     fun saveMoves(moves: List<ScheduleMoves>) {
+        // 여행을 먼저 잠그고 일정을 읽는다 (이슈 #67)
+        moves
+            .mapNotNull { scheduleRepository.findActiveTripIdById(it.stops.scheduleId) }
+            .distinct()
+            .sorted()
+            .forEach { tripRepository.findActiveByIdForUpdate(it) }
         moves.forEach { (stops, legs) ->
             val schedule = scheduleRepository.findActiveById(stops.scheduleId) ?: return@forEach
             if (schedule.places.map { it.id } != stops.schedulePlaceIds) {
                 log.info("이동 정보 저장 건너뜀, 그 사이 일정이 바뀜 | scheduleId={}", stops.scheduleId)
+                return@forEach
+            }
+            if (schedule.trip.transport != stops.transport) {
+                log.info("이동 정보 저장 건너뜀, 그 사이 이동수단이 바뀜 | scheduleId={}", stops.scheduleId)
                 return@forEach
             }
             schedule.places.forEachIndexed { index, place ->

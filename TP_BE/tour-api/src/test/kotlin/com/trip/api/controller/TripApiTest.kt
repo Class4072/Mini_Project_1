@@ -186,6 +186,23 @@ class TripApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `일정을 만드는 사이 여행을 삭제하면 일정을 저장하지 않고 404다`() {
+        val beach = fixtures.place("해운대 해수욕장", "HAEUNDAE")
+        AiServerStub.respondJsonAfter(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(beach)))),
+        ) { perform(delete("/api/v1/trips/1")).andExpect(status().isOk) }
+
+        perform(post("/api/v1/trips").jsonBody(tripRequest(end = tripStart)))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("TRIP_NOT_FOUND"))
+
+        assertThat(fixtures.isSoftDeleted(1)).isTrue()
+        assertThat(fixtures.tripStatuses()).containsExactly("GENERATING")
+        assertThat(fixtures.count("schedules")).isZero()
+    }
+
+    @Test
     fun `AI가 돌려준 장소 중 장소 목록에 없는 것과 삭제된 것은 빼고 저장한다`() {
         val beach = fixtures.place("해운대 해수욕장", "HAEUNDAE")
         val closed = fixtures.place("폐업한 카페", "HAEUNDAE", category = "CAFE", deleted = true)

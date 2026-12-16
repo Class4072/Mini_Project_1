@@ -16,11 +16,11 @@ import javax.crypto.SecretKey
 /** Access/Refresh JWT 발급 및 서명·타입 검증기 (A-02) */
 @Component
 class JwtTokenProvider(private val properties: AuthProperties) {
-    private val signingKey: SecretKey by lazy {
-        val rawBytes = properties.jwtSecret.toByteArray(StandardCharsets.UTF_8)
-        require(rawBytes.size >= 32) { "JWT_SECRET은 최소 32바이트 이상이어야 합니다." }
-        Keys.hmacShaKeyFor(rawBytes)
-    }
+    private val signingKey: SecretKey =
+        properties.jwtSecret.toByteArray(StandardCharsets.UTF_8).let { rawBytes ->
+            require(rawBytes.size >= 32) { "JWT_SECRET은 최소 32바이트 이상이어야 합니다." }
+            Keys.hmacShaKeyFor(rawBytes)
+        }
 
     fun createAccessToken(user: User, now: Instant = Instant.now()): String {
         val expiry = now.plusSeconds(properties.accessExpirationSeconds)

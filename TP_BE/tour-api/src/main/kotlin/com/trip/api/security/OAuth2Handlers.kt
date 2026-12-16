@@ -24,10 +24,19 @@ class OAuth2SuccessHandler(private val authService: AuthService, private val aut
     ) {
         val oauthToken = authentication as OAuth2AuthenticationToken
         val registrationId = oauthToken.authorizedClientRegistrationId
-        val userInfo = OAuth2UserInfo.of(registrationId, oauthToken.principal.attributes)
-        val user = authService.findOrCreateOAuthUser(userInfo)
-        authService.issueTokensAndSetCookies(user, response)
-        response.sendRedirect(authProperties.frontendCallbackUrl)
+        try {
+            val userInfo = OAuth2UserInfo.of(registrationId, oauthToken.principal.attributes)
+            val user = authService.findOrCreateOAuthUser(userInfo)
+            authService.issueTokensAndSetCookies(user, response)
+            response.sendRedirect(authProperties.frontendCallbackUrl)
+        } catch (e: IllegalArgumentException) {
+            log.warn("OAuth2 사용자 정보 파싱 실패 | provider={}, message={}", registrationId, e.message)
+            response.sendRedirect(buildFailureRedirectUrl(authProperties.frontendCallbackUrl))
+        }
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(OAuth2SuccessHandler::class.java)
     }
 }
 
@@ -40,15 +49,16 @@ class OAuth2FailureHandler(private val authProperties: AuthProperties) : Authent
         exception: AuthenticationException,
     ) {
         log.warn("OAuth2 로그인 실패 | message={}", exception.message)
-        val redirectUrl = UriComponentsBuilder
-            .fromUriString(authProperties.frontendCallbackUrl)
-            .queryParam("error", "oauth2_failed")
-            .build()
-            .toUriString()
-        response.sendRedirect(redirectUrl)
+        response.sendRedirect(buildFailureRedirectUrl(authProperties.frontendCallbackUrl))
     }
 
     companion object {
         private val log = LoggerFactory.getLogger(OAuth2FailureHandler::class.java)
     }
 }
+
+private fun buildFailureRedirectUrl(callbackUrl: String): String = UriComponentsBuilder
+    .fromUriString(callbackUrl)
+    .queryParam("error", "oauth2_failed")
+    .build()
+    .toUriString()
