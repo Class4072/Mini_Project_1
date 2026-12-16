@@ -8,6 +8,11 @@ import org.springframework.data.jpa.repository.Query
 interface TripRepository : JpaRepository<Trip, Long> {
     fun findByIdAndDeletedAtIsNull(id: Long): Trip?
 
+    fun findAllByUserIdAndDeletedAtIsNullAndStatusNotOrderByUpdatedAtDescIdDesc(
+        userId: Long,
+        status: TripStatus,
+    ): List<Trip>
+
     /**
      * 여행 행을 잠그고 읽는다 (SELECT ... FOR UPDATE, 이슈 #67).
      * 여행 조건이나 일정을 쓰는 트랜잭션은 이것으로 여행을 먼저 잠근 뒤 일정을 읽는다. 같은 여행을 동시에 고치면

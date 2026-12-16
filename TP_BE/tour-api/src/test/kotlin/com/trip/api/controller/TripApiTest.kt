@@ -1,10 +1,13 @@
 package com.trip.api.controller
 
+import com.trip.api.security.GuestTokenManager
+import com.trip.api.security.JwtTokenProvider
 import com.trip.api.support.AiDay
 import com.trip.api.support.AiResponses
 import com.trip.api.support.AiServerStub
 import com.trip.api.support.AiStop
 import com.trip.api.support.IntegrationTestSupport
+import jakarta.servlet.http.Cookie
 import okhttp3.mockwebserver.MockResponse
 import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers.contains
@@ -12,6 +15,7 @@ import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
@@ -21,6 +25,9 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPat
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
 class TripApiTest : IntegrationTestSupport() {
+    @Autowired
+    private lateinit var jwtTokenProvider: JwtTokenProvider
+
     @BeforeEach
     fun setUp() {
         givenBusan()
@@ -188,6 +195,8 @@ class TripApiTest : IntegrationTestSupport() {
     @Test
     fun `일정을 만드는 사이 여행을 삭제하면 일정을 저장하지 않고 404다`() {
         val beach = fixtures.place("해운대 해수욕장", "HAEUNDAE")
+        // 생성 요청이 끝나기 전에 delete가 같은 비회원 소유자로 요청되도록 쿠키를 미리 준비한다
+        guestCookie = Cookie(GuestTokenManager.GUEST_COOKIE, jwtTokenProvider.createGuestToken("guest-1", 3600))
         AiServerStub.respondJsonAfter(
             AiServerStub.SCHEDULE,
             AiResponses.schedule(AiDay("SUNNY", listOf(AiStop(beach)))),

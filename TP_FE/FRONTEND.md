@@ -166,6 +166,17 @@ TP_FE/
 - 타임라인 드래그: `@dnd-kit/core`·`sortable`·`utilities`. 같은 일차 안에서만, 손잡이에서만 시작(포인터 6px 이상), 키보드(스페이스·엔터, 화살표, Esc 취소), 안내문 한국어. 드래그 중에는 이동 정보를 모두 숨긴다. 장소 1곳 이하면 손잡이 없음. 손잡이도 마우스로 누를 때는 포커스를 옮기지 않는다 (`preventMouseFocus`, 키보드 포커스만 테두리).
 - 순서를 바꿔도 지도 범위 맞춤·이동은 하지 않고 마커 번호·선만 다시 그린다 (결정 0017).
 
+### 5.3 일차 날씨 표시 (결정 0033)
+
+- 판별(`features/itinerary/dayWeather.js`): BE에 예보 여부 필드가 없어 값으로 판별한다. 일차의 `temperature` 또는 `precipitationProbability`가 있으면 **예보**(기상청 단기예보가 붙은 날), 둘 다 없으면 **예보 전**이다. AI가 넣은 `weatherCondition`만 있는 일차도 예보 전이다.
+- 일차 칩(`DayWeather`, 타임라인 일차 제목 옆):
+  - 예보: 아이콘 + 상태 + "최고 N°"(`temperature` = 그날 최고기온, 반올림, -0 → 0). 강수확률 30% 이상이면 "강수 N%", 비·눈이면 "비 예보"·"눈 예보" 배지
+  - 예보 전: 흐린 글씨 "예보 전"(안내는 title·aria-label). 이미 지난 날짜(KST 오늘 이전)면 그리지 않는다
+  - 상태가 없거나 SUNNY·CLOUDY·RAIN·SNOW 밖이면 그리지 않는다
+- 여행 날씨 요약(`weatherSummary`, 타임라인 제목 줄 오른쪽 한 줄 말줄임): 예보가 붙은 일차가 하나도 없으면 `toTripView`가 null로 비워 숨긴다. AI가 예보 없이도 "예보를 반영…" 문구를 쓰기 때문이다.
+- 동선 설명 카드(`RouteSummaryCard`, 펼침·접힘 모두): 예보 일차만 칩과 같은 정보를 "N일차 · 흐림 최고 19° · 강수 40%"처럼 보인다(`toRouteCardWeatherLabel`, 강수는 30% 이상만). 예보 전·날씨 없음이면 "예보 전" 문구 없이 "N일차"만 보인다. 옛 `day.weatherLabel`("맑음 21°")은 없앴다.
+- 2026-12 배포에는 날씨 batch가 등록되지 않아 `weather_forecast`가 비어 있다. 그래서 배포 화면의 모든 일차는 예보 전이고, 요약·카드 날씨는 보이지 않는다.
+
 ## 6. 디자인 토큰
 
 `src/styles/global.css` 의 `:root` 변수만 사용한다. 색·모서리·그림자를 컴포넌트에 직접 쓰지 않는다.
@@ -197,6 +208,8 @@ TP_FE/
 - 응답 필드는 **camelCase 그대로** 쓴다. 이름 변환 레이어를 만들지 않는다
 - 엔드포인트는 [BACKEND.md](../TP_BE/BACKEND.md) 를 따른다. 일정 생성은 `POST /api/v1/trips`
 - `VITE_USE_MOCK=true` 이면 `features/*/…Api.mock.js` 의 mock 응답을 쓴다
+- 일정 조회(`GET /api/v1/trips/{id}`) 오류는 화면을 나눈다: 404·`TRIP_NOT_FOUND` → "일정을 찾을 수 없어요"([처음으로]), 403·`FORBIDDEN`(남의 일정, 다른 브라우저·기기의 비회원 일정, PR #87) → "이 일정을 볼 권한이 없어요"([TP에서 나도 일정 만들기], 다시 시도 없음), 그 밖 → "일정을 불러오지 못했어요"([다시 시도]). 분류는 `features/itinerary/tripApi.js` 에서 `tripErrors.js` 의 오류로 바꿔 한다
+- 저장·미리보기·최적화의 403 등 오류는 따로 나누지 않고 BE `message` 를 그대로 보여 준다
 - 일정 생성 요청 형태는 AI 담당과 협의 중인 초안이다. 확정 전에는 `features/trip-request/toTripRequest.js` 에서만 변환한다
 
 ### 8.1 인증 (가정 API, 결정 0028·0029)

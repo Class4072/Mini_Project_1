@@ -1,0 +1,158 @@
+/* 공유 화면 (C안 "한눈에 보기"). 넓은 화면: 지도 왼쪽 + 목록 오른쪽. 좁은 화면(≤ 900px): 지도 위 + 목록 아래. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background-color: var(--color-bg);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--color-line);
+  background-color: var(--color-surface);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.logoMark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.logoText {
+  font-weight: 800;
+}
+
+.titleBlock {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-primary-ink);
+}
+
+.title {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--color-ink-soft);
+}
+
+.cta {
+  flex-shrink: 0;
+}
+
+.body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  min-height: 0;
+}
+
+.mapArea {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ItineraryMap 은 position:absolute; inset:0 으로 부모를 채운다 */
+.mapFrame {
+  position: relative;
+  flex: 1;
+  min-height: 420px;
+}
+
+.dayChips {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100% - 96px);
+}
+
+.dayChip {
+  padding: 6px 12px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.dayChip[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.dayChip:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+.listArea {
+  max-height: calc(100vh - 89px);
+  padding: 20px;
+  overflow-y: auto;
+  border-left: 1px solid var(--color-line);
+}
+
+@media (max-width: 900px) {
+  .header {
+    padding: 12px 16px;
+  }
+
+  .cta {
+    width: 100%;
+  }
+
+  .body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mapFrame {
+    flex: none;
+    height: 56vh;
+    min-height: 360px;
+  }
+
+  .listArea {
+    max-height: none;
+    padding: 16px;
+    overflow-y: visible;
+    border-left: 0;
+    border-top: 1px solid var(--color-line);
+  }
+}

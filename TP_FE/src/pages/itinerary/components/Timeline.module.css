@@ -21,14 +21,34 @@
 }
 
 .title {
+  flex-shrink: 0;
   margin: 0;
   font-size: 16px;
   font-weight: 700;
 }
 
+/* 제목 줄이 좁으면 줄어드는 순서: 날씨 요약(남는 폭만) → 안내문(말줄임). 제목·날씨 칩·배지는 줄지 않는다 */
 .hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: 13px;
   color: var(--color-ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 여행 날씨 요약: 제목 줄 오른쪽 한 줄 말줄임 (전체 문장은 title) */
+.weatherSummary {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-ink-soft);
+  font-size: 13px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dirtyBadge,
@@ -41,6 +61,7 @@
 }
 
 .dirtyBadge {
+  flex-shrink: 0;
   padding: 3px 10px;
   font-size: 12px;
 }

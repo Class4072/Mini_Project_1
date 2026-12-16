@@ -74,6 +74,7 @@ flowchart TD
 | 기능 | Method | URL | FE에서 쓰는 곳 |
 | :--- | :--- | :--- | :--- |
 | **TR-001** 일정 생성 (AI) | `POST` | `/api/v1/trips` | 메인 질문 흐름의 [일정 만들기] |
+| **E-24 내 여행 목록** | `GET` | `/api/v1/trips` | 내 여행 목록 화면 `/my-trips` |
 | **TR-002** 여행·일정 조회 | `GET` | `/api/v1/trips/{tripId}` | 일정 화면 `/itinerary/:id` |
 | **TR-003** 여행 이름·메모 수정 | `PUT` | `/api/v1/trips/{tripId}` | 일정 화면의 제목·메모 편집 |
 | **TR-003 조건** 여행 조건 변경 | `PUT` | `/api/v1/trips/{tripId}/conditions` | 일정 화면 [여행 정보 편집] (지역·일자·동행·인원·이동수단) |
@@ -103,7 +104,9 @@ flowchart TD
 - **응답 형식**: 성공·실패 모두 [5.1 `ApiResponse`](#51-공통-응답-wrapper-apiresponset)로 감쌉니다. 실제 데이터는 `data`에 있습니다. 실패하면 `success: false`와 함께 `code`(오류 코드)와 `message`(화면에 그대로 보여 줘도 되는 한국어 문구)가 오고 `data`는 `null`입니다. 파일 다운로드(PLAN-003·004)만 감싸지 않고 파일을 그대로 보냅니다.
 - **날짜·시간**: 날짜는 `"2026-11-14"`, 시각은 `"10:30"`입니다 (요청에서는 `"10:30:00"`도 받음). 생성 시각은 한국 시간 ISO-8601 `"2026-11-11T13:59:51.176126+09:00"`입니다 (초 아래 자리는 길이가 달라질 수 있음).
 - **이름**: JSON 필드는 camelCase, 코드값은 영문 대문자 그대로입니다 (예: `"PUBLIC_TRANSIT"`).
+- **소유권 검사 & 비회원 쿠키**: 여행·일정 조회/수정/삭제 API는 로그인 회원(`userId`) 또는 비회원 생성 시 발급되는 서명된 `HttpOnly` 쿠키(`tp_guest_id`, 30일)로 소유권을 검증합니다. 회원 소유 여행에 비로그인(토큰 만료 포함)으로 접근하면 `401 UNAUTHORIZED`(FE가 refresh 후 재시도)를, 다른 회원이나 비회원 쿠키 불일치·미보유 시에는 `403 FORBIDDEN`을 반환합니다. `tp_guest_id`는 새 여행을 만들 때마다 같은 `guestId`로 만료가 30일 연장되며, 쿠키가 브라우저에 저장되므로 다른 브라우저·기기에서는 비회원 여행을 열 수 없습니다. 공유 링크 조회(`GET /api/v1/shares/{token}`)는 쿠키 없이 공개 조회되며, `user_id`·`guest_id`가 모두 없는 기존 레거시 데이터는 이슈 #92 확정 전까지 임시 허용합니다.
 - **로그인**: 소셜 로그인(`A-01~03`, 이슈 #70)으로 `HttpOnly` 쿠키(`tp_access_token`, `tp_refresh_token`)를 발급합니다. 무상태(Stateless) JWT 구조상 로그아웃·탈퇴로 쿠키가 삭제되더라도 이미 발급된 access 토큰은 만료(기본 30분) 전까지 유효합니다.
+- **내 여행 목록 (`GET /api/v1/trips`, 이슈 #38)**: 로그인 필수(비로그인 시 `401 UNAUTHORIZED`), `FAILED` 상태 제외(`COMPLETED`·`GENERATING` 포함), `updatedAt desc, id desc` 정렬, 페이지네이션 없이 전체 배열을 반환합니다.
 - **추적 ID**: 모든 응답 헤더에 `X-Trace-Id`가 있습니다. 오류를 알릴 때 이 값을 같이 주면 서버 로그에서 바로 찾을 수 있습니다.
 - **페이지**: `page`는 0부터 셉니다. 목록 API는 전체 개수를 주지 않으므로, 받은 개수가 `size`보다 적으면 마지막 페이지입니다.
 
@@ -114,6 +117,7 @@ flowchart TD
 | `INVALID_TOKEN` | 401 | 유효하지 않거나 만료된 토큰으로 갱신(`/auth/refresh`) 시도 |
 | `REGION_NOT_FOUND` | 400 | 모르는 지역 코드 |
 | `PLACE_NOT_FOUND` | 400 | 일정 편집에 없는(또는 폐업한) 장소가 들어 있음 |
+| `FORBIDDEN` | 403 | 다른 회원·비회원의 여행·일정에 접근하거나 위조된 게스트 쿠키 사용 |
 | `TRIP_NOT_FOUND` | 404 | 없는 여행, 삭제된 여행 |
 | `SCHEDULE_NOT_FOUND` | 404 | 없는 일정, 삭제된 여행의 일정 |
 | `SHARE_NOT_FOUND` | 404 | 없는 공유 링크, 삭제된 여행의 링크 |
@@ -265,12 +269,13 @@ TR-001로 AI가 처음 만든 그날 일정을 돌려줍니다 (이슈 #45, V6).
 
 #### PLAN-001 최적화 `POST /api/v1/schedules/{scheduleId}/optimize` — 하루 동선 최적화 제안 (저장 안 함)
 
-편집 화면에서 [동선 최적화 다시 하기]를 눌렀을 때 `TP_AI`(`POST /api/v1/ai/optimize`)를 호출해 가장 짧은 방문 순서와 AI 제안 문구를 돌려줍니다. **DB에 저장하지 않으므로** FE가 제안 순서를 적용한 뒤 미리보기·저장을 이어서 진행합니다.
+편집 화면에서 [동선 최적화 다시 하기]를 눌렀을 때 `TP_AI`(`POST /api/v1/ai/optimize`)로 가장 짧은 방문 순서를 받은 뒤, BE가 미리보기(`POST /api/v1/schedules/preview`)와 동일한 `RouteLegCalculator`(카카오 길찾기 우선, 실패 시 추정식 · 10분 구간 캐시)로 최적화 전·후 이동 시간·거리(`before*`, `after*`)와 제안 문구(`suggestion`)를 계산해 돌려줍니다 (이슈 #74). **DB에 저장하지 않으므로** FE가 제안 순서를 적용한 뒤 미리보기·저장을 이어서 진행합니다.
 
 - 요청 본문(선택): `{ "pinFirst": true, "places": [{ "placeId": 1, "fixed": false }] }`
   - `places`를 보내면 현재 화면의 장소 순서를 기준으로 최적화하고, 생략하면 DB에 저장된 해당 일차 장소를 기준으로 최적화합니다.
   - **고정 규칙**: `pinFirst`(기본 `true`)면 첫 번째 장소가 고정되고, 개별 항목에 `fixed: true`를 주면 해당 위치가 고정됩니다.
-- 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`. 이미 최적이면 `suggestion`은 `null`입니다.
+- 응답 `data`: `{ scheduleId, places: [{ step, placeId, placeName }], beforeTotalMoveMinutes, beforeTotalDistanceMeters, afterTotalMoveMinutes, afterTotalDistanceMeters, suggestion }`.
+  - 실제 도로/추정 계산 기준으로도 이동이 줄어들지 않거나 장소가 2곳 이하이면 원래 순서를 유지하고 `suggestion`은 `null`입니다 (장소 2곳일 때 `before*`·`after*`에는 1개 구간 이동 합계를 동일하게 채움).
 
 #### E-23 대체 추천 `GET /api/v1/schedules/{scheduleId}/alternatives` — 장소 대체 추천
 
@@ -565,7 +570,7 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 
 | 항목 | 내용 |
 | :--- | :--- |
-| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`, `V7__trip_conditions_update.sql`, `V8__auth_users.sql`) |
+| SQL 위치 | 저장소 루트 [`db/migration/`](../db/migration/) 한 곳 (`V1__init_schema.sql`, `V2__trip_regions.sql`, `V3__schedule_place_memo.sql`, `V4__schedule_route_description.sql`, `V5__schedule_place_move.sql`, `V6__schedule_original.sql`, `V7__trip_conditions_update.sql`, `V8__auth_users.sql`, `V9__trip_guest_id.sql`) |
 | jar에 넣는 방법 | `tour-api/build.gradle.kts`의 `processResources`가 루트 `db/migration`을 `classpath:db/migration`으로 복사 |
 | 실행 계정 | `FLYWAY_USER`(기본 `tp_owner`), `FLYWAY_PASSWORD`. 테이블 소유자 계정이고, 앱 접속(`tp_backend`)과 다름 |
 | 켜고 끄기 | `FLYWAY_ENABLED` (기본 `true`). 새 마이그레이션이 없을 때만 `false`로 두고 `tp_owner` 비밀번호 없이 실행해도 됨 |

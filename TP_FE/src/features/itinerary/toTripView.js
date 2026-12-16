@@ -6,7 +6,8 @@ import {
   formatShortDate,
   formatTime,
 } from "./format";
-import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS, WEATHER_LABELS } from "./itineraryLabels";
+import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS } from "./itineraryLabels";
+import { hasAnyForecast, toDayWeather } from "./dayWeather";
 
 /*
  * TR-002 응답(TripDetailResponse) → 일정 화면용 객체.
@@ -23,6 +24,10 @@ import { CATEGORY_LABELS, TRANSPORT_LABELS, TRIP_STATUS, WEATHER_LABELS } from "
  *       → 동선 설명 카드의 이동 시간·거리. 그날 ESTIMATE 구간이 하나라도 있으면 "약 "
  *   - dailySchedules[].routeDescription → 동선 설명 카드의 AI 동선 설명 문단
  *   - dailySchedules[].places[].memo → 타임라인 카드 메모
+ *
+ * ── 날씨 (dayWeather.js) ─────────────────────────────────────────
+ *   - dailySchedules[].weather: toDayWeather 결과 (예보 / 예보 전 / null). 타임라인 일차 머리 칩
+ *   - weatherSummary: 예보가 붙은 일차가 하나도 없으면 null (AI 가 예보 없이도 "예보 반영" 문구를 쓴다)
  * ──────────────────────────────────────────────────────────────────
  */
 
@@ -101,15 +106,9 @@ function toPlace(raw, isLast, uid) {
   };
 }
 
-function toWeatherLabel(condition, temperature) {
-  const label = WEATHER_LABELS[condition];
-  const temp = finiteOrNull(temperature);
-  if (!label && temp === null) return null;
-  return [label, temp === null ? null : `${Math.round(temp)}°`].filter(Boolean).join(" ");
-}
-
 // 일차 하나(DailyScheduleResponse, PLAN-001 응답 ScheduleResponse 도 같은 모양) → 화면용 일차
-export function toDayView(raw) {
+// options.now: 날씨 "예보 전" 의 지난 날짜 판정 기준 시각 (기본 현재 시각, dayWeather.js)
+export function toDayView(raw, { now } = {}) {
   const sorted = [...(raw.places ?? [])].sort((a, b) => a.step - b.step);
   const uids = toPlaceUids(raw.scheduleId ?? raw.dayNumber, sorted);
   const places = sorted.map((place, index) =>
@@ -128,7 +127,7 @@ export function toDayView(raw) {
     weatherCondition: raw.weatherCondition ?? null,
     temperature: finiteOrNull(raw.temperature),
     precipitationProbability: finiteOrNull(raw.precipitationProbability),
-    weatherLabel: toWeatherLabel(raw.weatherCondition, raw.temperature),
+    weather: toDayWeather(raw, { now }),
     places,
     totalMoveMinutes,
     totalDistanceMeters,
@@ -154,10 +153,11 @@ function toDateRangeLabel(startDate, endDate) {
   return !end || start === end ? start : `${start} – ${end}`;
 }
 
-export function toTripView(raw) {
-  const days = [...(raw.dailySchedules ?? [])]
+export function toTripView(raw, { now } = {}) {
+  const rawDays = raw.dailySchedules ?? [];
+  const days = [...rawDays]
     .sort((a, b) => a.dayNumber - b.dayNumber)
-    .map(toDayView);
+    .map((day) => toDayView(day, { now }));
   return {
     tripId: raw.tripId,
     status: raw.status,
@@ -172,6 +172,7 @@ export function toTripView(raw) {
     travelerLabel: Number.isFinite(raw.travelerCount) ? `${raw.travelerCount}명` : null,
     transport: raw.transport,
     transportLabel: TRANSPORT_LABELS[raw.transport] ?? null,
+    weatherSummary: hasAnyForecast(rawDays) ? textOrNull(raw.weatherSummary) : null,
     days,
   };
 }

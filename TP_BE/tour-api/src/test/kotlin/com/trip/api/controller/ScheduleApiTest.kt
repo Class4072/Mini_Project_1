@@ -511,23 +511,61 @@ class ScheduleApiTest : IntegrationTestSupport() {
     }
 
     @Test
-    fun `하루 동선 최적화는 저장하지 않고 AI 제안 순서와 비교 수치를 돌려준다`() {
+    fun `하루 동선 최적화는 저장하지 않고 미리보기와 같은 기준의 비교 수치와 제안을 돌려준다`() {
+        // 위도 순서: aquarium(35.150) < restaurant(35.159) < cafe(35.177)
+        // 요청은 되돌아가는 순서(aquarium -> cafe -> restaurant), AI 제안은 직진 순서(aquarium -> restaurant -> cafe)
         val aiOptimizeResponse =
             """
             {
               "places": [
                 {"step": 1, "placeId": $aquarium, "placeName": "부산 아쿠아리움"},
-                {"step": 2, "placeId": $cafe, "placeName": "달맞이길 카페"},
-                {"step": 3, "placeId": $restaurant, "placeName": "해운대 대구탕"}
+                {"step": 2, "placeId": $restaurant, "placeName": "해운대 대구탕"},
+                {"step": 3, "placeId": $cafe, "placeName": "달맞이길 카페"}
               ],
-              "beforeTotalMoveMinutes": 45,
-              "beforeTotalDistanceMeters": 12000,
-              "afterTotalMoveMinutes": 17,
-              "afterTotalDistanceMeters": 4200,
-              "suggestion": "달맞이길 카페은(는) 부산 아쿠아리움 바로 다음 순서가 28분 더 짧아요"
+              "beforeTotalMoveMinutes": 999,
+              "beforeTotalDistanceMeters": 99999,
+              "afterTotalMoveMinutes": 1,
+              "afterTotalDistanceMeters": 100,
+              "suggestion": "AI 자체 계산 문구(BE가 덮어써야 함)"
             }
             """.trimIndent()
         AiServerStub.respondJson(AiServerStub.OPTIMIZE, aiOptimizeResponse)
+
+        val beforePreview =
+            perform(
+                post("/api/v1/schedules/preview").jsonBody(
+                    mapOf(
+                        "scheduleId" to day1ScheduleId,
+                        "places" to
+                            listOf(
+                                mapOf("placeId" to aquarium),
+                                mapOf("placeId" to cafe),
+                                mapOf("placeId" to restaurant),
+                            ),
+                    ),
+                ),
+            ).andExpect(status().isOk).data()
+        val afterPreview =
+            perform(
+                post("/api/v1/schedules/preview").jsonBody(
+                    mapOf(
+                        "scheduleId" to day1ScheduleId,
+                        "places" to
+                            listOf(
+                                mapOf("placeId" to aquarium),
+                                mapOf("placeId" to restaurant),
+                                mapOf("placeId" to cafe),
+                            ),
+                    ),
+                ),
+            ).andExpect(status().isOk).data()
+
+        val expectedBeforeMin = beforePreview["totalMoveMinutes"].asInt()
+        val expectedBeforeMeters = beforePreview["totalDistanceMeters"].asInt()
+        val expectedAfterMin = afterPreview["totalMoveMinutes"].asInt()
+        val expectedAfterMeters = afterPreview["totalDistanceMeters"].asInt()
+        val expectedSavedMin = expectedBeforeMin - expectedAfterMin
+        assertThat(expectedSavedMin).isGreaterThan(0)
 
         val request =
             mapOf(
@@ -535,8 +573,8 @@ class ScheduleApiTest : IntegrationTestSupport() {
                 "places" to
                     listOf(
                         mapOf("placeId" to aquarium, "fixed" to false),
-                        mapOf("placeId" to restaurant, "fixed" to false),
                         mapOf("placeId" to cafe, "fixed" to false),
+                        mapOf("placeId" to restaurant, "fixed" to false),
                     ),
             )
 
@@ -544,19 +582,40 @@ class ScheduleApiTest : IntegrationTestSupport() {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.scheduleId").value(day1ScheduleId))
             .andExpect(jsonPath("$.data.places.length()").value(3))
-            .andExpect(jsonPath("$.data.places[1].placeId").value(cafe))
-            .andExpect(jsonPath("$.data.beforeTotalMoveMinutes").value(45))
-            .andExpect(jsonPath("$.data.afterTotalMoveMinutes").value(17))
-            .andExpect(
-                jsonPath("$.data.suggestion")
-                    .value("달맞이길 카페은(는) 부산 아쿠아리움 바로 다음 순서가 28분 더 짧아요"),
-            )
+            .andExpect(jsonPath("$.data.places[1].placeId").value(restaurant))
+            .andExpect(jsonPath("$.data.beforeTotalMoveMinutes").value(expectedBeforeMin))
+            .andExpect(jsonPath("$.data.beforeTotalDistanceMeters").value(expectedBeforeMeters))
+            .andExpect(jsonPath("$.data.afterTotalMoveMinutes").value(expectedAfterMin))
+            .andExpect(jsonPath("$.data.afterTotalDistanceMeters").value(expectedAfterMeters))
+            .andExpect(jsonPath("$.data.suggestion").value(containsString("${expectedSavedMin}분 더 짧아요")))
 
         val recorded = AiServerStub.takeRequest(AiServerStub.OPTIMIZE)
 
         // DB에는 저장되지 않아 기존 2개 장소가 그대로 유지돼야 한다
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places.length()").value(2))
+    }
+
+    @Test
+    fun `장소가 2개일 때도 최적화 전후 이동 수치는 미리보기와 같고 제안 문구는 없다`() {
+        val preview =
+            perform(
+                post("/api/v1/schedules/preview").jsonBody(
+                    mapOf(
+                        "scheduleId" to day1ScheduleId,
+                        "places" to listOf(mapOf("placeId" to aquarium), mapOf("placeId" to restaurant)),
+                    ),
+                ),
+            ).andExpect(status().isOk).data()
+
+        perform(post("/api/v1/schedules/$day1ScheduleId/optimize"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places.length()").value(2))
+            .andExpect(jsonPath("$.data.beforeTotalMoveMinutes").value(preview["totalMoveMinutes"].asInt()))
+            .andExpect(jsonPath("$.data.beforeTotalDistanceMeters").value(preview["totalDistanceMeters"].asInt()))
+            .andExpect(jsonPath("$.data.afterTotalMoveMinutes").value(preview["totalMoveMinutes"].asInt()))
+            .andExpect(jsonPath("$.data.afterTotalDistanceMeters").value(preview["totalDistanceMeters"].asInt()))
+            .andExpect(jsonPath("$.data.suggestion").value(nullValue()))
     }
 
     @Test
