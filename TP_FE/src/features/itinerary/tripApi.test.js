@@ -2,7 +2,7 @@ import { apiClient } from "../../api/client";
 import { env } from "../../config/env";
 import { getTrip, tripPath } from "./tripApi";
 import { MOCK_DELAY_MS, MOCK_TRIP } from "./tripApi.mock";
-import { TripNotFoundError } from "./tripErrors";
+import { TripForbiddenError, TripNotFoundError } from "./tripErrors";
 
 jest.mock("../../api/client", () => ({ apiClient: { get: jest.fn() } }));
 
@@ -31,6 +31,19 @@ describe("getTrip", () => {
         response: { status: 404, data: { code: "TRIP_NOT_FOUND" } },
       });
       await expect(getTrip("99")).rejects.toBeInstanceOf(TripNotFoundError);
+    });
+
+    it("403 / FORBIDDEN 은 TripForbiddenError 로 바꾼다 (남의 일정, 다른 브라우저의 비회원 일정)", async () => {
+      apiClient.get.mockRejectedValue({
+        response: { status: 403, data: { code: "FORBIDDEN" } },
+      });
+      await expect(getTrip("7")).rejects.toBeInstanceOf(TripForbiddenError);
+    });
+
+    it("500 은 바꾸지 않고 그대로 던진다", async () => {
+      const error = { response: { status: 500, data: { code: "INTERNAL_ERROR" } } };
+      apiClient.get.mockRejectedValue(error);
+      await expect(getTrip("1")).rejects.toBe(error);
     });
 
     it("숫자가 아닌 id 는 요청 없이 TripNotFoundError", async () => {
