@@ -17,6 +17,8 @@ import com.trip.api.dto.SchedulePlaceRequest
 import com.trip.api.dto.SchedulePlaceResponse
 import com.trip.api.dto.ScheduleResponse
 import com.trip.api.dto.ScheduleSaveRequest
+import com.trip.api.security.TripOwner
+import com.trip.api.security.TripOwnership
 import com.trip.core.domain.place.Category
 import com.trip.core.domain.place.TourPlace
 import com.trip.core.domain.place.TourPlaceRepository
@@ -59,24 +61,26 @@ class ScheduleService(
      * PLAN-001: 방문 장소를 다시 쓰고 그날 일정을 돌려준다.
      * 순서가 바뀌었거나 이전 이동 정보가 비어 있을 때만 길찾기로 다시 계산한다 (시간·이유·메모만 고치면 그대로 둔다).
      */
-    suspend fun saveSchedule(request: ScheduleSaveRequest): ScheduleResponse = withContext(MDCContext()) {
-        val replaced = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request) }
-        val stops = replaced.stops
-        if (!replaced.movesKept) refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
-        replaced.refreshJob?.let { job ->
-            refreshService.refreshAfterEdit(
-                job.scheduleId,
-                job.schedulePlaceIds,
-                job.conditions,
-                job.preserveReasonSteps,
-                job.aiRequest,
-            )
+    suspend fun saveSchedule(request: ScheduleSaveRequest, owner: TripOwner): ScheduleResponse =
+        withContext(MDCContext()) {
+            val replaced = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request, owner) }
+            val stops = replaced.stops
+            if (!replaced.movesKept) refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
+            replaced.refreshJob?.let { job ->
+                refreshService.refreshAfterEdit(
+                    job.scheduleId,
+                    job.schedulePlaceIds,
+                    job.conditions,
+                    job.preserveReasonSteps,
+                    job.aiRequest,
+                )
+            }
+            withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
         }
-        withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
-    }
 
     /** PLAN-001 원본: TR-001로 AI가 처음 만든 일정 (이슈 #45) */
-    fun getOriginalSchedule(scheduleId: Long): ScheduleResponse = scheduleCommandService.getOriginalSchedule(scheduleId)
+    fun getOriginalSchedule(scheduleId: Long, owner: TripOwner): ScheduleResponse =
+        scheduleCommandService.getOriginalSchedule(scheduleId, owner)
 
     /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장한다. 여행은 이미 COMPLETED로 저장돼 있다. */
     suspend fun refreshTripMoves(tripId: Long) = withContext(MDCContext()) {
@@ -112,8 +116,8 @@ class ScheduleService(
      * PLAN-001 편집 미리보기: DB에 저장하지 않고 구간 이동 시간·거리 및 방문 시각을 다시 계산한다 (이슈 #41).
      * 길찾기 호출은 DB 트랜잭션 밖에서 실행한다.
      */
-    suspend fun previewSchedule(request: ScheduleSaveRequest): ScheduleResponse {
-        val context = loadPreviewContext(request)
+    suspend fun previewSchedule(request: ScheduleSaveRequest, owner: TripOwner): ScheduleResponse {
+        val context = loadPreviewContext(request, owner)
         val items = context.items
         if (items.isEmpty()) {
             val emptyRouteDesc = if (context.orderBefore.isEmpty()) context.baseResponse.routeDescription else null
@@ -204,7 +208,7 @@ class ScheduleService(
         )
     }
 
-    private fun loadPreviewContext(request: ScheduleSaveRequest): PreviewContext {
+    private fun loadPreviewContext(request: ScheduleSaveRequest, owner: TripOwner): PreviewContext {
         val scheduleId = requireNotNull(request.scheduleId)
         val items = requireNotNull(request.places)
         validateTimeRanges(items)
@@ -214,6 +218,7 @@ class ScheduleService(
                 val schedule: Schedule =
                     scheduleRepository.findActiveById(scheduleId)
                         ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
+                TripOwnership.verify(schedule.trip, owner)
                 val places = loadPlacesById(items)
                 val existingStay =
                     schedule.places.associate { sp ->
@@ -276,6 +281,7 @@ class ScheduleService(
         category: Category?,
         radiusMeter: Int,
         size: Int,
+        owner: TripOwner,
     ): List<PlaceSummaryResponse> {
         val ctx =
             requireNotNull(
@@ -283,6 +289,7 @@ class ScheduleService(
                     val schedule =
                         scheduleRepository.findActiveById(scheduleId)
                             ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
+                    TripOwnership.verify(schedule.trip, owner)
 
                     val excludeIds =
                         schedule.trip.schedules
@@ -369,18 +376,25 @@ class ScheduleService(
         val excludeIds: Set<Long>,
     )
 
+    private data class OptimizeContext(val transport: Transport, val aiRequest: AiOptimizeRequest)
+
     /**
-     * 하루 일정 동선 최적화 제안 (저장하지 않음, 이슈 #42).
-     * 요청 places가 없으면 DB에 저장된 현재 일정 순서를 기준으로 최적화한다.
+     * 하루 일정 동선 최적화 제안 (저장하지 않음, 이슈 #42, #74).
+     * 순서는 AI가 추천하고, 전후 이동 시간·거리 및 제안 문구 수치는 미리보기와 동일한 RouteLegCalculator로 계산한다.
      */
-    suspend fun optimizeSchedule(scheduleId: Long, request: ScheduleOptimizeRequest): ScheduleOptimizeResponse {
-        val aiRequest =
+    suspend fun optimizeSchedule(
+        scheduleId: Long,
+        request: ScheduleOptimizeRequest,
+        owner: TripOwner,
+    ): ScheduleOptimizeResponse {
+        val context =
             requireNotNull(
                 readOnlyTx.execute {
                     val schedule =
                         scheduleRepository.findActiveById(scheduleId)
                             ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
-                    val transport = schedule.trip.transport.name
+                    TripOwnership.verify(schedule.trip, owner)
+                    val transport = schedule.trip.transport
                     val placeInputs =
                         if (request.places != null) {
                             val ids = request.places.map { requireNotNull(it.placeId) }.toSet()
@@ -418,18 +432,24 @@ class ScheduleService(
                                 )
                             }
                         }
-                    AiOptimizeRequest(
+                    OptimizeContext(
                         transport = transport,
-                        pinFirst = request.pinFirst,
-                        places = placeInputs,
+                        aiRequest =
+                        AiOptimizeRequest(
+                            transport = transport.name,
+                            pinFirst = request.pinFirst,
+                            places = placeInputs,
+                        ),
                     )
                 },
             )
 
-        if (aiRequest.places.size <= 2) {
-            val samePlaces = aiRequest.places.mapIndexed { idx, p ->
+        val beforeInputs = context.aiRequest.places
+        val samePlaces =
+            beforeInputs.mapIndexed { idx, p ->
                 ScheduleOptimizePlaceResponse(idx + 1, p.placeId, p.placeName)
             }
+        if (beforeInputs.size <= 1) {
             return ScheduleOptimizeResponse(
                 scheduleId = scheduleId,
                 places = samePlaces,
@@ -441,19 +461,103 @@ class ScheduleService(
             )
         }
 
-        val optimized = aiServiceClient.optimizeSchedule(aiRequest)
-        val optimizedPlaces = optimized.places.map { p ->
-            ScheduleOptimizePlaceResponse(p.step, p.placeId, p.placeName)
+        val beforeCoords = beforeInputs.map { Coordinate(it.latitude, it.longitude) }
+        val beforeLegs = routeLegCalculator.calculate(beforeCoords, context.transport)
+        val beforeMinutes = beforeLegs.sumOf { it.durationMinutes }
+        val beforeMeters = beforeLegs.sumOf { it.distanceMeters }
+
+        if (beforeInputs.size == 2) {
+            return ScheduleOptimizeResponse(
+                scheduleId = scheduleId,
+                places = samePlaces,
+                beforeTotalMoveMinutes = beforeMinutes,
+                beforeTotalDistanceMeters = beforeMeters,
+                afterTotalMoveMinutes = beforeMinutes,
+                afterTotalDistanceMeters = beforeMeters,
+                suggestion = null,
+            )
         }
+
+        val optimized = aiServiceClient.optimizeSchedule(context.aiRequest)
+        val beforeOrder = beforeInputs.map { it.placeId }
+        val afterOrder = optimized.places.map { it.placeId }
+        if (beforeOrder == afterOrder) {
+            return ScheduleOptimizeResponse(
+                scheduleId = scheduleId,
+                places = samePlaces,
+                beforeTotalMoveMinutes = beforeMinutes,
+                beforeTotalDistanceMeters = beforeMeters,
+                afterTotalMoveMinutes = beforeMinutes,
+                afterTotalDistanceMeters = beforeMeters,
+                suggestion = null,
+            )
+        }
+
+        val byId = beforeInputs.associateBy { it.placeId }
+        val afterCoords = optimized.places.map {
+            byId.getValue(it.placeId).let { p -> Coordinate(p.latitude, p.longitude) }
+        }
+        val afterLegs = routeLegCalculator.calculate(afterCoords, context.transport)
+        val afterMinutes = afterLegs.sumOf { it.durationMinutes }
+        val afterMeters = afterLegs.sumOf { it.distanceMeters }
+
+        if (afterMinutes > beforeMinutes || (afterMinutes == beforeMinutes && afterMeters >= beforeMeters)) {
+            return ScheduleOptimizeResponse(
+                scheduleId = scheduleId,
+                places = samePlaces,
+                beforeTotalMoveMinutes = beforeMinutes,
+                beforeTotalDistanceMeters = beforeMeters,
+                afterTotalMoveMinutes = beforeMinutes,
+                afterTotalDistanceMeters = beforeMeters,
+                suggestion = null,
+            )
+        }
+
+        val optimizedPlaces =
+            optimized.places.mapIndexed { idx, p ->
+                ScheduleOptimizePlaceResponse(idx + 1, p.placeId, p.placeName)
+            }
+        val suggestion =
+            buildOptimizeSuggestion(
+                beforeInputs = beforeInputs,
+                afterPlaces = optimizedPlaces,
+                savedMinutes = beforeMinutes - afterMinutes,
+                savedMeters = beforeMeters - afterMeters,
+            )
         return ScheduleOptimizeResponse(
             scheduleId = scheduleId,
             places = optimizedPlaces,
-            beforeTotalMoveMinutes = optimized.beforeTotalMoveMinutes,
-            beforeTotalDistanceMeters = optimized.beforeTotalDistanceMeters,
-            afterTotalMoveMinutes = optimized.afterTotalMoveMinutes,
-            afterTotalDistanceMeters = optimized.afterTotalDistanceMeters,
-            suggestion = optimized.suggestion,
+            beforeTotalMoveMinutes = beforeMinutes,
+            beforeTotalDistanceMeters = beforeMeters,
+            afterTotalMoveMinutes = afterMinutes,
+            afterTotalDistanceMeters = afterMeters,
+            suggestion = suggestion,
         )
+    }
+
+    private fun buildOptimizeSuggestion(
+        beforeInputs: List<AiOptimizePlaceInput>,
+        afterPlaces: List<ScheduleOptimizePlaceResponse>,
+        savedMinutes: Int,
+        savedMeters: Int,
+    ): String? {
+        val beforeIndexById = beforeInputs.mapIndexed { idx, p -> p.placeId to idx }.toMap()
+        var targetIdx = 1
+        var maxShift = -1
+        for (idx in 1 until afterPlaces.size) {
+            val shift = kotlin.math.abs((beforeIndexById[afterPlaces[idx].placeId] ?: idx) - idx)
+            if (shift > maxShift) {
+                maxShift = shift
+                targetIdx = idx
+            }
+        }
+        val prevName = afterPlaces[targetIdx - 1].placeName
+        val currName = afterPlaces[targetIdx].placeName
+        return when {
+            savedMinutes >= 1 -> "${currName}은(는) $prevName 바로 다음 순서가 ${savedMinutes}분 더 짧아요"
+            savedMeters > 0 -> "${currName}을(를) $prevName 바로 다음으로 옮기면 이동 거리가 ${savedMeters}m 줄어요"
+            else -> null
+        }
     }
 
     private fun resolveStayMinutes(item: SchedulePlaceRequest, existingStay: Int?): Int {

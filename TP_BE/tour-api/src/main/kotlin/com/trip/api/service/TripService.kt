@@ -7,6 +7,7 @@ import com.trip.api.dto.TripConditionsRequest
 import com.trip.api.dto.TripConditionsResponse
 import com.trip.api.dto.TripCreateRequest
 import com.trip.api.dto.TripDetailResponse
+import com.trip.api.security.TripOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.slf4j.MDCContext
@@ -28,11 +29,15 @@ class TripService(
     private val scheduleService: ScheduleService,
     private val refreshService: ScheduleDescriptionRefreshService,
 ) {
-    suspend fun createTripWithAiSchedule(request: TripCreateRequest): TripDetailResponse =
-        // 코루틴이 스레드를 옮겨 다녀도 로그의 traceId가 유지되도록 MDC를 넘긴다
+    suspend fun createTripWithAiSchedule(
+        request: TripCreateRequest,
+        userId: Long?,
+        guestId: String?,
+    ): TripDetailResponse = // 코루틴이 스레드를 옮겨 다녀도 로그의 traceId가 유지되도록 MDC를 넘긴다
         withContext(MDCContext()) {
             val startedAt = System.nanoTime()
-            val generating = withContext(Dispatchers.IO) { tripCommandService.createGeneratingTrip(request) }
+            val generating =
+                withContext(Dispatchers.IO) { tripCommandService.createGeneratingTrip(request, userId, guestId) }
             val placesCount =
                 try {
                     val aiResponse = aiServiceClient.generateSchedule(generating.toAiRequest())
@@ -43,7 +48,10 @@ class TripService(
                 }
             // 구간 이동 정보(길찾기)는 일정을 저장한 뒤 트랜잭션 밖에서 채운다. 실패해도 여행은 COMPLETED다.
             scheduleService.refreshTripMoves(generating.tripId)
-            val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(generating.tripId) }
+            val detail =
+                withContext(Dispatchers.IO) {
+                    tripQueryService.getTripDetail(generating.tripId, TripOwner(userId, guestId))
+                }
             log.info(
                 "여행 일정 생성 완료 | tripId={}, placesCount={}, durationMs={}",
                 generating.tripId,
@@ -61,11 +69,14 @@ class TripService(
      *   문구만 그대로 둔다 (descriptionsRefreshed = false). 이동수단이 바뀌면 이동 정보를 다시 계산한다.
      * - AI를 기다리는 사이 다른 조건 변경이 먼저 끝났거나, 다시 만드는 중 일정이 편집됐으면 409다 (이슈 #67).
      */
-    suspend fun updateConditions(tripId: Long, request: TripConditionsRequest): TripConditionsResponse =
-        withContext(MDCContext()) {
-            val plan = withContext(Dispatchers.IO) { tripCommandService.planConditionChange(tripId, request) }
-            applyConditionChange(plan)
-        }
+    suspend fun updateConditions(
+        tripId: Long,
+        request: TripConditionsRequest,
+        owner: TripOwner,
+    ): TripConditionsResponse = withContext(MDCContext()) {
+        val plan = withContext(Dispatchers.IO) { tripCommandService.planConditionChange(tripId, request, owner) }
+        applyConditionChange(plan)
+    }
 
     /** 계획대로 AI를 부르고 적용한다. 테스트가 계획과 적용 사이에 다른 변경을 끼워 넣을 수 있도록 나눠 둔다 */
     internal suspend fun applyConditionChange(plan: ConditionChangePlan): TripConditionsResponse {
@@ -97,7 +108,7 @@ class TripService(
                     TripConditionChange.REWRITTEN to result.allApplied
                 }
             }
-        val detail = withContext(Dispatchers.IO) { tripQueryService.getTripDetail(tripId) }
+        val detail = withContext(Dispatchers.IO) { tripQueryService.getSharedTripDetail(tripId) }
         log.info("여행 조건 변경 | tripId={}, change={}, descriptionsRefreshed={}", tripId, change, refreshed)
         return TripConditionsResponse(change, refreshed, detail)
     }

@@ -9,7 +9,7 @@ import {
   WEATHER_TRIP,
   WEATHER_TRIP_NOW,
 } from "../../features/itinerary/__fixtures__/tripDetail.weather";
-import { TripNotFoundError } from "../../features/itinerary/tripErrors";
+import { TripForbiddenError, TripNotFoundError } from "../../features/itinerary/tripErrors";
 import { toTripView } from "../../features/itinerary/toTripView";
 import { createMap, loadMapSdk } from "../../features/map/mapProvider";
 import { REGION_GEO } from "../../features/map/regionGeo";
@@ -299,6 +299,18 @@ describe("ItineraryPage", () => {
       await screen.findByRole("heading", { name: "일정을 찾을 수 없어요" }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "처음으로" }));
+    expect(screen.getByRole("heading", { name: "메인" })).toBeInTheDocument();
+  });
+
+  it("권한이 없는 일정(403)이면 안내와 일정 만들기 버튼만 (다시 시도 없음)", async () => {
+    getTrip.mockRejectedValue(new TripForbiddenError());
+    renderPage("7");
+    expect(
+      await screen.findByRole("heading", { name: "이 일정을 볼 권한이 없어요" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("다른 브라우저나 기기에서 만든 일정은 열 수 없어요.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "다시 시도" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "TP에서 나도 일정 만들기" }));
     expect(screen.getByRole("heading", { name: "메인" })).toBeInTheDocument();
   });
 

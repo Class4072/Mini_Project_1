@@ -9,6 +9,8 @@ import com.trip.api.common.ErrorCode
 import com.trip.api.dto.TripConditionsRequest
 import com.trip.api.dto.TripConditionsResponse
 import com.trip.api.dto.TripCreateRequest
+import com.trip.api.security.JwtTokenProvider
+import com.trip.api.security.TripOwner
 import com.trip.api.service.ConditionChangePlan
 import com.trip.api.service.RouteLeg
 import com.trip.api.service.RouteStops
@@ -52,6 +54,9 @@ class TripConditionsApiTest : IntegrationTestSupport() {
 
     @Autowired
     private lateinit var scheduleCommandService: ScheduleCommandService
+
+    @Autowired
+    private lateinit var jwtTokenProvider: JwtTokenProvider
 
     private var aquarium = 0L
     private var restaurant = 0L
@@ -112,7 +117,11 @@ class TripConditionsApiTest : IntegrationTestSupport() {
     private fun plan(body: Map<String, Any>): ConditionChangePlan = tripCommandService.planConditionChange(
         tripId,
         objectMapper.convertValue(body, TripConditionsRequest::class.java),
+        TripOwner(null, currentGuestId()),
     )
+
+    private fun currentGuestId(): String =
+        requireNotNull(jwtTokenProvider.parseGuestToken(requireNotNull(guestCookie).value))
 
     private fun apply(plan: ConditionChangePlan): TripConditionsResponse =
         runBlocking { tripService.applyConditionChange(plan) }
@@ -516,7 +525,7 @@ class TripConditionsApiTest : IntegrationTestSupport() {
     @Test
     fun `일정이 만들어지지 않은 여행(GENERATING·FAILED)은 조건을 바꿀 수 없다`() {
         val request = objectMapper.convertValue(tripRequest(end = tripStart), TripCreateRequest::class.java)
-        val generatingId = tripCommandService.createGeneratingTrip(request).tripId
+        val generatingId = tripCommandService.createGeneratingTrip(request, null, currentGuestId()).tripId
         val body = conditions(transport = "WALK")
         perform(put("/api/v1/trips/$generatingId/conditions").jsonBody(body))
             .andExpect(status().isBadRequest)

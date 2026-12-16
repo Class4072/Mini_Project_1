@@ -321,6 +321,17 @@ function ItineraryContent() {
       </StatusScreen>
     );
   }
+  if (status === "forbidden") {
+    // 다시 시도해도 같은 결과라 [다시 시도] 는 두지 않는다 (PR #87 소유권 검사)
+    return (
+      <StatusScreen
+        title="이 일정을 볼 권한이 없어요"
+        description="다른 브라우저나 기기에서 만든 일정은 열 수 없어요."
+      >
+        <Button onClick={goHome}>TP에서 나도 일정 만들기</Button>
+      </StatusScreen>
+    );
+  }
   if (status === "error") {
     return (
       <StatusScreen

@@ -12,6 +12,8 @@ import com.trip.api.dto.PlaceMarkerResponse
 import com.trip.api.dto.PlaceSummaryResponse
 import com.trip.api.dto.RoutePoint
 import com.trip.api.dto.RoutePolylineResponse
+import com.trip.api.security.TripOwner
+import com.trip.api.security.TripOwnership
 import com.trip.core.domain.place.Category
 import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.schedule.ScheduleRepository
@@ -49,10 +51,11 @@ class MapService(
 
     /** MAP-002 여행 일차별 동선 좌표 (방문 순서대로) */
     @Transactional(readOnly = true)
-    fun getRoute(tripId: Long, dayNumber: Int): RoutePolylineResponse {
+    fun getRoute(tripId: Long, dayNumber: Int, owner: TripOwner): RoutePolylineResponse {
         val schedule =
             scheduleRepository.findActiveByTripIdAndDayNumber(tripId, dayNumber)
                 ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
+        TripOwnership.verify(schedule.trip, owner)
         return RoutePolylineResponse(
             tripId = tripId,
             dayNumber = dayNumber,

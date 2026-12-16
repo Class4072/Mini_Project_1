@@ -47,6 +47,18 @@ class JwtTokenProvider(private val properties: AuthProperties) {
             .compact()
     }
 
+    /** 비회원 익명 식별자용 서명된 JWT 발급 (위변조 방지, 이슈 #69) */
+    fun createGuestToken(guestId: String, ttlSeconds: Long, now: Instant = Instant.now()): String {
+        val expiry = now.plusSeconds(ttlSeconds)
+        return Jwts.builder()
+            .subject(guestId)
+            .claim(CLAIM_TYPE, TYPE_GUEST)
+            .issuedAt(Date.from(now))
+            .expiration(Date.from(expiry))
+            .signWith(signingKey)
+            .compact()
+    }
+
     /** Access/Refresh 토큰을 type 클레임으로 구분해 교차 사용을 막는다 */
     fun parseAccessToken(token: String): AccessTokenClaims? {
         val claims = parseClaims(token) ?: return null
@@ -64,6 +76,12 @@ class JwtTokenProvider(private val properties: AuthProperties) {
         val userId = claims.subject?.toLongOrNull() ?: return null
         val tokenId = claims.id?.takeIf { it.isNotBlank() } ?: return null
         return RefreshTokenClaims(userId = userId, tokenId = tokenId)
+    }
+
+    fun parseGuestToken(token: String): String? {
+        val claims = parseClaims(token) ?: return null
+        if (claims[CLAIM_TYPE] != TYPE_GUEST) return null
+        return claims.subject?.takeIf { it.isNotBlank() }
     }
 
     /** 서명 불일치·만료·형식 오류는 필터/서비스에서 401로 처리하도록 null을 돌려준다 */
@@ -89,5 +107,6 @@ class JwtTokenProvider(private val properties: AuthProperties) {
         private const val CLAIM_PROVIDER = "provider"
         private const val TYPE_ACCESS = "access"
         private const val TYPE_REFRESH = "refresh"
+        private const val TYPE_GUEST = "guest"
     }
 }
