@@ -7,6 +7,7 @@ import ItineraryPage from "./pages/itinerary/ItineraryPage";
 import MyTripsPage from "./pages/my-trips/MyTripsPage";
 import WithdrawPage from "./pages/my-withdraw/WithdrawPage";
 import MainPage from "./pages/main/MainPage";
+import SharedTripPage from "./pages/sharing/SharedTripPage";
 
 export default function App() {
   return (
@@ -21,6 +22,8 @@ export default function App() {
           </Route>
           {/* 일정 화면은 지도 전체 + 자체 헤더라 AppLayout(앱 헤더·푸터) 밖에 둔다. */}
           <Route path="/itinerary/:itineraryId" element={<ItineraryPage />} />
+          {/* 공유 화면(/s/:token)도 지도 + 자체 헤더라 AppLayout 밖. 로그인 없이 연다. */}
+          <Route path="/s/:token" element={<SharedTripPage />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>
