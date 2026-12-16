@@ -74,6 +74,7 @@ flowchart TD
 | 기능 | Method | URL | FE에서 쓰는 곳 |
 | :--- | :--- | :--- | :--- |
 | **TR-001** 일정 생성 (AI) | `POST` | `/api/v1/trips` | 메인 질문 흐름의 [일정 만들기] |
+| **E-24 내 여행 목록** | `GET` | `/api/v1/trips` | 내 여행 목록 화면 `/my-trips` |
 | **TR-002** 여행·일정 조회 | `GET` | `/api/v1/trips/{tripId}` | 일정 화면 `/itinerary/:id` |
 | **TR-003** 여행 이름·메모 수정 | `PUT` | `/api/v1/trips/{tripId}` | 일정 화면의 제목·메모 편집 |
 | **TR-003 조건** 여행 조건 변경 | `PUT` | `/api/v1/trips/{tripId}/conditions` | 일정 화면 [여행 정보 편집] (지역·일자·동행·인원·이동수단) |
@@ -105,6 +106,7 @@ flowchart TD
 - **이름**: JSON 필드는 camelCase, 코드값은 영문 대문자 그대로입니다 (예: `"PUBLIC_TRANSIT"`).
 - **소유권 검사 & 비회원 쿠키**: 여행·일정 조회/수정/삭제 API는 로그인 회원(`userId`) 또는 비회원 생성 시 발급되는 서명된 `HttpOnly` 쿠키(`tp_guest_id`, 30일)로 소유권을 검증합니다 (`403 FORBIDDEN`). 공유 링크 조회(`GET /api/v1/shares/{token}`)는 쿠키 없이 공개 조회되며, `user_id`·`guest_id`가 모두 없는 기존 레거시 데이터는 이슈 #92 확정 전까지 임시 허용합니다.
 - **로그인**: 소셜 로그인(`A-01~03`, 이슈 #70)으로 `HttpOnly` 쿠키(`tp_access_token`, `tp_refresh_token`)를 발급합니다. 무상태(Stateless) JWT 구조상 로그아웃·탈퇴로 쿠키가 삭제되더라도 이미 발급된 access 토큰은 만료(기본 30분) 전까지 유효합니다.
+- **내 여행 목록 (`GET /api/v1/trips`, 이슈 #38)**: 로그인 필수(비로그인 시 `401 UNAUTHORIZED`), `FAILED` 상태 제외(`COMPLETED`·`GENERATING` 포함), `updatedAt desc, id desc` 정렬, 페이지네이션 없이 전체 배열을 반환합니다.
 - **추적 ID**: 모든 응답 헤더에 `X-Trace-Id`가 있습니다. 오류를 알릴 때 이 값을 같이 주면 서버 로그에서 바로 찾을 수 있습니다.
 - **페이지**: `page`는 0부터 셉니다. 목록 API는 전체 개수를 주지 않으므로, 받은 개수가 `size`보다 적으면 마지막 페이지입니다.
 

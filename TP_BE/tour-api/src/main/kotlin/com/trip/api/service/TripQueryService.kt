@@ -8,15 +8,20 @@ import com.trip.api.security.TripOwner
 import com.trip.api.security.TripOwnership
 import com.trip.core.domain.region.RegionRepository
 import com.trip.core.domain.trip.TripRepository
+import com.trip.core.domain.trip.TripStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
 @Service
 @Transactional(readOnly = true)
 class TripQueryService(private val tripRepository: TripRepository, private val regionRepository: RegionRepository) {
-    /** 내 여행 목록 조회 (이슈 #38). 최근 수정순으로 반환한다. */
+    /** 내 여행 목록 조회 (이슈 #38). FAILED를 제외하고 최근 수정순으로 반환한다. */
     fun getMyTrips(userId: Long): List<TripSummaryResponse> {
-        val trips = tripRepository.findAllByUserIdAndDeletedAtIsNullAndStatusNotOrderByUpdatedAtDescIdDesc(userId)
+        val trips =
+            tripRepository.findAllByUserIdAndDeletedAtIsNullAndStatusNotOrderByUpdatedAtDescIdDesc(
+                userId,
+                TripStatus.FAILED,
+            )
         if (trips.isEmpty()) return emptyList()
         val regionCodes = trips.flatMap { it.regionCodes }.toSet()
         val regionNameByCode = regionRepository.findAllById(regionCodes).associate { it.regionCode to it.name }
