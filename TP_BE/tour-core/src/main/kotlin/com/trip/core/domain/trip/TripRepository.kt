@@ -10,7 +10,7 @@ interface TripRepository : JpaRepository<Trip, Long> {
 
     fun findAllByUserIdAndDeletedAtIsNullAndStatusNotOrderByUpdatedAtDescIdDesc(
         userId: Long,
-        status: TripStatus = TripStatus.FAILED,
+        status: TripStatus,
     ): List<Trip>
 
     /**

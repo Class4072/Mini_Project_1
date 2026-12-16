@@ -11,6 +11,7 @@ import com.trip.api.support.AiStop
 import com.trip.api.support.IntegrationTestSupport
 import com.trip.core.domain.user.AuthProvider
 import jakarta.servlet.http.Cookie
+import okhttp3.mockwebserver.MockResponse
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
@@ -82,6 +83,45 @@ class MyTripsApiTest : IntegrationTestSupport() {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.length()").value(1))
             .andExpect(jsonPath("$.data[0].title").value("다른 사람의 여행"))
+    }
+
+    @Test
+    fun `로그인 상태에서 여행이 없으면 빈 목록을 돌려준다`() {
+        val user = authService.findOrCreateOAuthUser(
+            OAuth2UserInfo(AuthProvider.KAKAO, "empty-user", null, "빈유저"),
+        )
+        val cookie = Cookie(AuthCookieManager.ACCESS_TOKEN_COOKIE, jwtTokenProvider.createAccessToken(user))
+
+        perform(get("/api/v1/trips").cookie(cookie))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.length()").value(0))
+    }
+
+    @Test
+    fun `FAILED 상태의 여행은 내 여행 목록에서 제외된다`() {
+        givenBusan()
+        val place = fixtures.place("해운대 해수욕장", "HAEUNDAE")
+        val user = authService.findOrCreateOAuthUser(
+            OAuth2UserInfo(AuthProvider.KAKAO, "failed-user", null, "실패유저"),
+        )
+        val cookie = Cookie(AuthCookieManager.ACCESS_TOKEN_COOKIE, jwtTokenProvider.createAccessToken(user))
+
+        // AI 실패로 FAILED 상태 여행 1건 생성
+        AiServerStub.respond(
+            AiServerStub.SCHEDULE,
+            MockResponse().setResponseCode(500).setBody("""{"detail":"LLM 오류"}"""),
+        )
+        perform(post("/api/v1/trips").cookie(cookie).jsonBody(tripRequest(end = tripStart)))
+            .andExpect(status().isBadGateway)
+
+        // 정상(COMPLETED) 여행 1건 생성
+        val completedTripId = createTripAs(cookie, place, "정상 여행")
+
+        perform(get("/api/v1/trips").cookie(cookie))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.length()").value(1))
+            .andExpect(jsonPath("$.data[0].tripId").value(completedTripId))
+            .andExpect(jsonPath("$.data[0].title").value("정상 여행"))
     }
 
     private fun createTripAs(cookie: Cookie, placeId: Long, tripName: String): Long {
