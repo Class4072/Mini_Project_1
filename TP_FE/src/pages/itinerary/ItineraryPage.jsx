@@ -7,11 +7,17 @@ import { getRegionView } from "../../features/itinerary/regionView";
 import { useItineraryDraft } from "../../features/itinerary/useItineraryDraft";
 import { useSchedulePreview } from "../../features/itinerary/useSchedulePreview";
 import { useScheduleSave } from "../../features/itinerary/useScheduleSave";
+import {
+  canOptimize,
+  OPTIMIZE_STATUS,
+  useScheduleOptimize,
+} from "../../features/itinerary/useScheduleOptimize";
 import { useBeforeUnload } from "../../hooks/useBeforeUnload";
 import { useTrip } from "../../features/itinerary/useTrip";
 import ItineraryHeader from "./components/ItineraryHeader";
 import ItineraryMap from "./components/ItineraryMap";
 import MapControls from "./components/MapControls";
+import OptimizePanel from "./components/OptimizePanel";
 import PlacePopup from "./components/PlacePopup";
 import RouteChangeNotice from "./components/RouteChangeNotice";
 import RouteSummaryCard from "./components/RouteSummaryCard";
@@ -51,6 +57,7 @@ function ItineraryView({ trip }) {
     changedFromInitial,
     movePlace,
     removePlace,
+    applyOrder,
     revertDay,
     restoreInitial,
     applySaved,
@@ -59,6 +66,17 @@ function ItineraryView({ trip }) {
   // 미리보기(#41): 순서가 바뀐 일차의 시각·이동 정보를 다시 계산해 days 에 반영한다.
   // 상태(loading·error)는 비교 패널에 보인다
   const preview = useSchedulePreview({ days, onPreviewed: applyPreview });
+  // 동선 최적화(#42, 결정 0030): 결과 순서를 바로 draft 에 적용하고 패널을 닫는다 → 미리보기·비교 패널로 이어진다.
+  // 저장하지 않는다. AI 이동 합계는 보이지 않고 비교는 미리보기 수치로만 한다.
+  const [optimizeOpen, setOptimizeOpen] = useState(false);
+  const handleOptimized = useCallback(
+    (index, order) => {
+      applyOrder(index, order);
+      setOptimizeOpen(false);
+    },
+    [applyOrder],
+  );
+  const optimize = useScheduleOptimize({ days, onOptimized: handleOptimized });
   const viewTrip = useMemo(() => ({ ...trip, days }), [trip, days]);
   const [dayIndex, setDayIndex] = useState(0);
   // 선택은 uid 로 한다. 순서를 바꿔도 같은 장소가 계속 선택돼 있다.
@@ -82,6 +100,12 @@ function ItineraryView({ trip }) {
   useBeforeUnload(hasChanges);
 
   const day = days[dayIndex] ?? EMPTY_DAY;
+  const optimizing = optimize.status[dayIndex] === OPTIMIZE_STATUS.LOADING;
+  const optimizeResult = optimize.results[dayIndex] ?? null; // 지금 순서가 결과 순서일 때만 있다
+  const optimizedApplied = optimizeResult?.changed === true;
+  // 저장 중·최적화 중에는 드래그·삭제를 막는다. 최적화 중에는 저장·적용도 막는다(optimizing 전달),
+  // 저장 중에는 최적화 시작을 막는다(OptimizePanel disabled·RouteSummaryCard restoreDisabled) — 결정 0030 8항
+  const editLocked = saving || optimizing;
   const selectedPlace = day.places.find((place) => place.uid === selectedUid) ?? null;
   const showPopup = popupOpen && selectedPlace !== null;
   const anyOpen = infoOpen || showPopup;
@@ -89,13 +113,20 @@ function ItineraryView({ trip }) {
   const stops = useMemo(() => toStops(day), [day]);
   const emptyView = useMemo(() => getRegionView(trip), [trip]);
 
+  const { cancel: cancelOptimize } = optimize;
+  const closeOptimize = useCallback(() => {
+    cancelOptimize(dayIndex);
+    setOptimizeOpen(false);
+  }, [cancelOptimize, dayIndex]);
+
   const handleSelectDay = useCallback(
     (index) => {
+      if (index !== dayIndex) closeOptimize(); // 일차를 바꾸면 최적화 패널을 닫고 요청을 취소
       setDayIndex(index);
       setSelectedUid(firstUid(days[index]));
       setPopupMode("auto");
     },
-    [days],
+    [days, dayIndex, closeOptimize],
   );
 
   // 타임라인 카드와 지도 마커가 같은 선택 상태를 쓴다.
@@ -121,6 +152,11 @@ function ItineraryView({ trip }) {
     },
     [day, dayIndex, removePlace],
   );
+
+  const handleToggleOptimize = () => {
+    if (optimizeOpen) closeOptimize();
+    else setOptimizeOpen(true);
+  };
 
   const handleSaveAll = () =>
     saveState.save(days.map((d, index) => (d.dirty ? index : -1)).filter((i) => i >= 0));
@@ -163,6 +199,7 @@ function ItineraryView({ trip }) {
         compact={viewportWidth < COMPACT_HEADER_WIDTH}
         canSave={hasChanges}
         saving={saving}
+        optimizing={optimizing}
         onSave={handleSaveAll}
       />
       <SaveStatus
@@ -180,10 +217,27 @@ function ItineraryView({ trip }) {
             canRestoreInitial={changedFromInitial[dayIndex] === true}
             restoreDisabled={saving}
             onRestoreInitial={() => restoreInitial(dayIndex)}
+            canOptimize={canOptimize(day)}
+            optimizing={optimizing}
+            optimizeExpanded={optimizeOpen}
+            onOptimize={handleToggleOptimize}
           />
+          {optimizeOpen && (
+            <OptimizePanel
+              key={dayIndex}
+              day={day}
+              status={optimize.status[dayIndex]}
+              error={optimize.errors[dayIndex] ?? null}
+              result={optimizeResult}
+              disabled={saving || !canOptimize(day)}
+              onRun={(fixedUids) => optimize.run(dayIndex, fixedUids)}
+              onClose={closeOptimize}
+            />
+          )}
           {day.dirty && (
             <RouteChangeNotice
               saving={saving}
+              optimizing={optimizing}
               restoresInitial={day.restoresInitial === true}
               status={preview.status[dayIndex]}
               before={baseDays[dayIndex] ?? null}
@@ -191,6 +245,12 @@ function ItineraryView({ trip }) {
               onRetry={() => preview.retry(dayIndex)}
               onRevert={() => revertDay(dayIndex)}
               onApply={() => saveState.save([dayIndex])}
+              suggestion={optimizedApplied ? optimizeResult.suggestion : null}
+              onUndoOptimize={
+                optimizedApplied
+                  ? () => applyOrder(dayIndex, optimizeResult.previousOrder)
+                  : undefined
+              }
             />
           )}
         </div>
@@ -199,7 +259,7 @@ function ItineraryView({ trip }) {
             place={selectedPlace}
             onCollapse={() => setPopupMode("closed")}
             onRemove={handleRemovePlace}
-            removeDisabled={saving}
+            removeDisabled={editLocked}
           />
         )}
       </div>
@@ -217,7 +277,7 @@ function ItineraryView({ trip }) {
         selectedUid={selectedUid}
         onSelect={handleSelectPlace}
         onMove={handleMovePlace}
-        disabled={saving}
+        disabled={editLocked}
       />
     </main>
   );
@@ -257,6 +317,17 @@ function ItineraryContent() {
         description="주소가 잘못되었거나 삭제된 일정이에요."
       >
         {homeButton}
+      </StatusScreen>
+    );
+  }
+  if (status === "forbidden") {
+    // 다시 시도해도 같은 결과라 [다시 시도] 는 두지 않는다 (PR #87 소유권 검사)
+    return (
+      <StatusScreen
+        title="이 일정을 볼 권한이 없어요"
+        description="다른 브라우저나 기기에서 만든 일정은 열 수 없어요."
+      >
+        <Button onClick={goHome}>TP에서 나도 일정 만들기</Button>
       </StatusScreen>
     );
   }

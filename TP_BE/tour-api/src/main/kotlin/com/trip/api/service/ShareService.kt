@@ -6,6 +6,8 @@ import com.trip.api.config.ShareProperties
 import com.trip.api.dto.ShareCreateRequest
 import com.trip.api.dto.ShareCreateResponse
 import com.trip.api.dto.TripDetailResponse
+import com.trip.api.security.TripOwner
+import com.trip.api.security.TripOwnership
 import com.trip.core.domain.schedule.ScheduleRepository
 import com.trip.core.domain.share.TripShare
 import com.trip.core.domain.share.TripShareRepository
@@ -32,11 +34,12 @@ class ShareService(
      * 그 일정이 속한 여행 전체를 공유한다. 이미 만든 링크가 있으면 같은 링크를 돌려준다.
      */
     @Transactional
-    fun createShare(request: ShareCreateRequest): ShareCreateResponse {
+    fun createShare(request: ShareCreateRequest, owner: TripOwner): ShareCreateResponse {
         val schedule =
             scheduleRepository.findActiveById(requireNotNull(request.scheduleId))
                 ?: throw BusinessException(ErrorCode.SCHEDULE_NOT_FOUND)
         val trip = schedule.trip
+        TripOwnership.verify(trip, owner)
         val share =
             tripShareRepository.findFirstByTripIdOrderByIdDesc(trip.id)?.takeUnless { it.isExpired(Instant.now(clock)) }
                 ?: tripShareRepository.save(TripShare(trip, newToken())).also {
@@ -56,7 +59,7 @@ class ShareService(
                 ?: throw BusinessException(ErrorCode.SHARE_NOT_FOUND)
         if (share.trip.deletedAt != null) throw BusinessException(ErrorCode.SHARE_NOT_FOUND)
         if (share.isExpired(Instant.now(clock))) throw BusinessException(ErrorCode.SHARE_EXPIRED)
-        val detail = tripQueryService.getTripDetail(share.trip.id)
+        val detail = tripQueryService.getSharedTripDetail(share.trip.id)
         return detail.copy(
             trip = detail.trip.copy(memo = null),
             dailySchedules =

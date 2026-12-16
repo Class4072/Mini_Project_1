@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { logger } from "../../utils/logger";
 import { getTrip } from "./tripApi";
-import { TripNotFoundError } from "./tripErrors";
+import { TripForbiddenError, TripNotFoundError } from "./tripErrors";
 
-// status: 'loading' | 'success' | 'notFound' | 'error'
+// status: 'loading' | 'success' | 'notFound' | 'forbidden' | 'error'
 // tripId 가 바뀌거나 retry() 하면 다시 불러온다. 이전 요청의 늦은 응답은 버린다.
 export function useTrip(tripId) {
   const [attempt, setAttempt] = useState(0);
@@ -20,6 +20,10 @@ export function useTrip(tripId) {
         if (cancelled) return;
         if (error instanceof TripNotFoundError) {
           setResult({ key: requestKey, status: "notFound" });
+          return;
+        }
+        if (error instanceof TripForbiddenError) {
+          setResult({ key: requestKey, status: "forbidden" });
           return;
         }
         logger.error("[일정 조회] 실패", error);

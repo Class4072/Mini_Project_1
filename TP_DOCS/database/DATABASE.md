@@ -307,20 +307,27 @@ CREATE TABLE weather_forecast (
 - **해당 날짜에 행이 없으면** 백엔드는 날씨 없이 계절 정보만 AI에 보냅니다.
 - 3시간 단위 예보를 하루 한 행으로 합치는 규칙은 [팀 합의가 필요한 것](#팀-합의가-필요한-것) 6번 참고.
 
-### 4.7 `users` — 회원
+### 4.7 `users` — 회원 (V8 갱신)
 
 ```sql
 CREATE TABLE users (
     id          BIGSERIAL    PRIMARY KEY,
-    email       VARCHAR(255) NOT NULL UNIQUE,
+    email       VARCHAR(255),
     nickname    VARCHAR(50)  NOT NULL,
+    provider    VARCHAR(20)  NOT NULL CHECK (provider IN ('KAKAO', 'NAVER', 'GOOGLE')),
+    provider_id VARCHAR(100) NOT NULL,
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
     deleted_at  TIMESTAMPTZ
 );
+
+-- 활성 회원만 (provider, provider_id) 유니크 보장 → 탈퇴(soft delete) 후 재가입 가능
+CREATE UNIQUE INDEX uq_users_provider_active
+    ON users (provider, provider_id)
+    WHERE deleted_at IS NULL;
 ```
 
-BACKEND.md ERD에 USERS가 있지만 컬럼과 인증 API는 정의되어 있지 않습니다. 인증 방식(자체 가입 / 카카오 로그인 등)이 정해지면 컬럼을 추가합니다.
+V8(`V8__auth_users.sql`, 이슈 #70)에서 소셜 로그인(`KAKAO`, `NAVER`, `GOOGLE`)을 반영해 `email`을 선택 값으로 바꾸고(`users_email_key` 제거), `provider`·`provider_id` 컬럼과 활성 회원 기준 부분 유니크 인덱스를 추가했습니다.
 
 ### 4.8 `trips` — 여행 (BACKEND.md TRIP)
 
