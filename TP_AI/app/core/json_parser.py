@@ -66,6 +66,8 @@ class ScheduleJSONParser:
         candidate_places: List[Dict[str, Any]],
         strict_hallucination_check: bool = True,
         expected_days: Optional[int] = None,
+        min_places_per_day: Optional[int] = None,
+        max_places_per_day: Optional[int] = None,
     ) -> AIScheduleResponse:
         """LLM 원본 응답 텍스트를 AIScheduleResponse로 구조화하고 환각 및 일수를 검증합니다.
         문법 오류 발생 시 1차 자동 복구(Auto-Repair)를 시도합니다.
@@ -117,6 +119,24 @@ class ScheduleJSONParser:
                 f"요청된 여행 일수({expected_days}일)보다 적은 {len(schedule_response.dailySchedules)}일차 일정만 생성되었습니다. Day 1부터 Day {expected_days}까지 빠짐없이 모두 생성해야 합니다.",
                 raw_text=raw_response,
             )
+
+        # 4-1. 일차별 장소 수 범위 검증 (이슈 #96)
+        if min_places_per_day or max_places_per_day:
+            for daily in schedule_response.dailySchedules:
+                if (
+                    min_places_per_day
+                    and len(daily.places) < min_places_per_day
+                    and len(candidate_places) >= min_places_per_day
+                ):
+                    raise LLMResponseFormatError(
+                        f"{daily.day}일차 장소 수({len(daily.places)}곳)가 최소 권장 수({min_places_per_day}곳)보다 적습니다. "
+                        f"각 일차는 반드시 {min_places_per_day}~{max_places_per_day or min_places_per_day}곳으로 구성하십시오.",
+                        raw_text=raw_response,
+                    )
+                if max_places_per_day and len(daily.places) > max_places_per_day:
+                    daily.places = daily.places[:max_places_per_day]
+                    for idx, place in enumerate(daily.places, start=1):
+                        place.step = idx
 
         # 5. 환각(Hallucination) 검증 및 중복 장소 보정
         if strict_hallucination_check and candidate_places:

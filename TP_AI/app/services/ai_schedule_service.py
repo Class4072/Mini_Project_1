@@ -210,6 +210,7 @@ class AIScheduleService:
             travel_days=travel_days,
             spots_per_day=spots_per_day,
             start_anchor=start_anchor,
+            transport=req.transport,
         )
 
         # 순서 보장된 후보군 재배치 및 토큰 다이어트 최적화
@@ -219,7 +220,11 @@ class AIScheduleService:
             if s["id"] not in selected_ids:
                 ordered_candidates.append(s)
 
-        max_prompt_candidates = min(len(ordered_candidates), (travel_days * spots_per_day) + 4)
+        _, max_spots_per_day = code_mapper.get_places_per_day_range(req.placesPerDay)
+        max_prompt_candidates = min(
+            len(ordered_candidates),
+            (travel_days * max_spots_per_day) + max(6, travel_days * 2),
+        )
         compressed_candidates = ordered_candidates[:max_prompt_candidates]
 
         # 5. LLM 프롬프트 빌드 & 응답 파싱 및 자체 복구 (Self-Correction / Fallback)
