@@ -35,6 +35,18 @@ class GuestTokenManager(private val jwtTokenProvider: JwtTokenProvider, private 
         return jwtTokenProvider.parseGuestToken(raw)
     }
 
+    /** 로그인 시 계정으로 이관 완료 후 게스트 쿠키를 삭제해 공용 기기에서의 재이관을 방지한다 */
+    fun clearGuestCookie(response: HttpServletResponse) {
+        val cookie = ResponseCookie.from(GUEST_COOKIE, "")
+            .httpOnly(true)
+            .secure(authProperties.cookieSecure)
+            .sameSite(authProperties.cookieSameSite)
+            .path("/")
+            .maxAge(0)
+            .build()
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString())
+    }
+
     companion object {
         const val GUEST_COOKIE = "tp_guest_id"
         private const val GUEST_TTL_SECONDS = 30L * 24 * 60 * 60

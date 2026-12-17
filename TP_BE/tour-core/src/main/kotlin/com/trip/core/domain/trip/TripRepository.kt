@@ -3,6 +3,7 @@ package com.trip.core.domain.trip
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
+import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 
 interface TripRepository : JpaRepository<Trip, Long> {
@@ -23,4 +24,12 @@ interface TripRepository : JpaRepository<Trip, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Trip t where t.id = :id and t.deletedAt is null")
     fun findActiveByIdForUpdate(id: Long): Trip?
+
+    /** 비회원 때 만든 미소유 여행을 로그인 회원 계정으로 이관한다 (이슈 #91) */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        "update Trip t set t.userId = :userId, t.guestId = null " +
+            "where t.guestId = :guestId and t.userId is null and t.deletedAt is null",
+    )
+    fun claimGuestTrips(guestId: String, userId: Long): Int
 }

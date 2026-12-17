@@ -6,9 +6,11 @@ import com.trip.api.config.AuthProperties
 import com.trip.api.dto.AuthUserResponse
 import com.trip.api.security.AuthCookieManager
 import com.trip.api.security.AuthPrincipal
+import com.trip.api.security.GuestTokenManager
 import com.trip.api.security.JwtTokenProvider
 import com.trip.api.security.OAuth2UserInfo
 import com.trip.api.security.RefreshTokenStore
+import com.trip.core.domain.trip.TripRepository
 import com.trip.core.domain.user.User
 import com.trip.core.domain.user.UserRepository
 import jakarta.servlet.http.HttpServletRequest
@@ -21,8 +23,10 @@ import java.util.UUID
 @Service
 class AuthService(
     private val userRepository: UserRepository,
+    private val tripRepository: TripRepository,
     private val jwtTokenProvider: JwtTokenProvider,
     private val authCookieManager: AuthCookieManager,
+    private val guestTokenManager: GuestTokenManager,
     private val refreshTokenStore: RefreshTokenStore,
     private val authProperties: AuthProperties,
 ) {
@@ -52,6 +56,18 @@ class AuthService(
         val accessToken = jwtTokenProvider.createAccessToken(user)
         val refreshToken = jwtTokenProvider.createRefreshToken(user.id, tokenId)
         authCookieManager.addAuthCookies(response, accessToken, refreshToken)
+    }
+
+    /** 로그인 시 유효한 tp_guest_id 쿠키가 있으면 해당 비회원 여행을 계정으로 옮기고 게스트 쿠키를 지운다 (이슈 #91) */
+    @Transactional
+    fun claimGuestTripsIfPresent(userId: Long, request: HttpServletRequest, response: HttpServletResponse): Int {
+        val guestId = guestTokenManager.extractGuestId(request) ?: return 0
+        val claimed = tripRepository.claimGuestTrips(guestId, userId)
+        guestTokenManager.clearGuestCookie(response)
+        if (claimed > 0) {
+            log.info("비회원 여행 계정 이관 | userId={}, count={}", userId, claimed)
+        }
+        return claimed
     }
 
     @Transactional(readOnly = true)
