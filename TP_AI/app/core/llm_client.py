@@ -48,7 +48,13 @@ class LLMClient:
             await self._client.aclose()
             self._client = None
 
-    async def _call_provider_raw(self, system_prompt: str, user_prompt: str, timeout_sec: Optional[float] = None) -> str:
+    async def _call_provider_raw(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        timeout_sec: Optional[float] = None,
+        num_predict: Optional[int] = None,
+    ) -> str:
         """설정된 LLM_PROVIDER에 따라 비동기 HTTP 호출 수행"""
         provider = settings.LLM_PROVIDER.lower()
         client = self.get_client()
@@ -56,15 +62,18 @@ class LLMClient:
 
         if provider == "ollama":
             url = f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate"
+            options: Dict[str, Any] = {
+                "temperature": 0.2,  # 환각 방지를 위한 낮은 온도
+            }
+            if num_predict is not None:
+                options["num_predict"] = num_predict
             payload = {
                 "model": settings.LLM_MODEL_NAME,
                 "system": system_prompt,
                 "prompt": user_prompt,
                 "format": "json",  # Ollama 공식 문법 제약(Grammar-constrained) 순수 JSON 모드 강제
                 "stream": False,
-                "options": {
-                    "temperature": 0.2,  # 환각 방지를 위한 낮은 온도
-                },
+                "options": options,
             }
             res = await client.post(url, json=payload, timeout=call_timeout)
             res.raise_for_status()
@@ -138,14 +147,17 @@ class LLMClient:
         req: AIScheduleRequest,
         candidate_places: List[Dict[str, Any]],
         structured_routes: Optional[List[Dict[str, Any]]] = None,
+        budget_sec: Optional[float] = None,
     ) -> AIScheduleResponse:
         """포맷 오류 및 AI 환각 검출 시 피드백 기반 자동 재요청(Self-Correction)을 수행합니다."""
-        
+
         system_prompt = prompt_builder.SYSTEM_PROMPT
         error_feedback: Optional[str] = None
         last_raw_response = ""
         overall_start = time.perf_counter()
-        deadline_sec = 85.0  # 90초 이내 전체 반환 보장
+        deadline_sec = budget_sec if budget_sec is not None else settings.LLM_TOTAL_BUDGET_SECONDS
+        expected_days = max(1, (req.endDate - req.startDate).days + 1)
+        num_predict = min(3072, max(1024, expected_days * 750))
 
         for attempt in range(1, self.max_retries + 2):
             elapsed_overall = time.perf_counter() - overall_start
@@ -175,7 +187,12 @@ class LLMClient:
             )
 
             try:
-                raw_text = await self._call_provider_raw(system_prompt, user_prompt, timeout_sec=call_timeout)
+                raw_text = await self._call_provider_raw(
+                    system_prompt,
+                    user_prompt,
+                    timeout_sec=call_timeout,
+                    num_predict=num_predict,
+                )
                 last_raw_response = raw_text
                 duration_ms = (time.perf_counter() - start_time) * 1000
 
@@ -184,7 +201,6 @@ class LLMClient:
                 )
 
                 # 1. 응답 파싱 및 환각 검증 (여행 일수 충족 검증 포함)
-                expected_days = max(1, (req.endDate - req.startDate).days + 1)
                 parsed_schedule = schedule_parser.parse_and_validate(
                     raw_response=raw_text,
                     candidate_places=candidate_places,
@@ -198,6 +214,7 @@ class LLMClient:
                             daily.weatherCondition, daily.places
                         )
 
+                parsed_schedule.generatedBy = "LLM"
                 app_logger.info(
                     f"✅ [성공] 일정 파싱 및 환각 검증 통과! (총 {len(parsed_schedule.dailySchedules)}일차 일정 구성 완료)"
                 )
@@ -219,10 +236,14 @@ class LLMClient:
                     "임의로 가상의 장소를 지어내면 시스템이 거부합니다."
                 )
 
+            except httpx.TimeoutException as te:
+                app_logger.warning(
+                    f"⏱️ [LLM 타임아웃] (시도 {attempt}/{self.max_retries + 1}) {type(te).__name__}: {te or repr(te)}"
+                )
 
             except Exception as e:
                 app_logger.error(
-                    f"❌ [LLM 호출 실패] 네트워크 또는 제공자 오류 발생: {e}"
+                    f"❌ [LLM 호출 실패] {type(e).__name__}: {e or repr(e)}"
                 )
                 # LLM 엔드포인트 자체 연결 실패 시 즉시 폴백으로 전환
                 break
@@ -235,6 +256,104 @@ class LLMClient:
             req=req,
             candidate_places=candidate_places,
             structured_routes=structured_routes,
+        )
+
+    async def generate_multi_day_schedule(
+        self,
+        req: AIScheduleRequest,
+        daily_grouped: List[List[Dict[str, Any]]],
+        candidate_pool: List[Dict[str, Any]],
+    ) -> AIScheduleResponse:
+        """3일 이상 다일 일정을 일차별로 분할 호출해 단일 LLM 타임아웃을 방지한다 (이슈 #100)."""
+        overall_start = time.perf_counter()
+        total_budget = settings.LLM_TOTAL_BUDGET_SECONDS
+        total_days = len(daily_grouped)
+
+        used_place_ids: set[str] = set()
+        combined_days: List[AIDailySchedule] = []
+        trip_name: Optional[str] = None
+        weather_summary: Optional[str] = None
+        any_fallback = False
+
+        for day_idx, day_spots in enumerate(daily_grouped):
+            day_num = day_idx + 1
+            curr_date = req.startDate + timedelta(days=day_idx)
+            date_str = curr_date.strftime("%Y-%m-%d")
+
+            day_candidates: List[Dict[str, Any]] = []
+            seen_local: set[str] = set()
+            for spot in day_spots:
+                sid = str(spot["id"])
+                if sid not in used_place_ids and sid not in seen_local:
+                    day_candidates.append(spot)
+                    seen_local.add(sid)
+
+            # 일차 후보가 부족하거나 LLM 선택 폭을 주기 위해 미사용 여유 후보 최대 2곳 보충
+            spare_added = 0
+            for spot in candidate_pool:
+                sid = str(spot["id"])
+                if sid not in used_place_ids and sid not in seen_local:
+                    day_candidates.append(spot)
+                    seen_local.add(sid)
+                    spare_added += 1
+                    if spare_added >= 2 and len(day_candidates) >= len(day_spots) + 2:
+                        break
+
+            if not day_candidates:
+                day_candidates = list(day_spots) or candidate_pool[:4]
+
+            day_weathers = [dw for dw in (req.dailyWeathers or []) if dw.date == date_str]
+            day_req = req.model_copy(
+                update={
+                    "startDate": curr_date,
+                    "endDate": curr_date,
+                    "dailyWeathers": day_weathers,
+                }
+            )
+
+            elapsed = time.perf_counter() - overall_start
+            remaining_budget = total_budget - elapsed
+            remaining_days = max(1, total_days - day_idx)
+
+            if remaining_budget < 15.0:
+                app_logger.warning(
+                    f"⏱️ [다일 분할 시간 예산 부족] {day_num}/{total_days}일차는 즉시 Fallback으로 생성합니다 "
+                    f"(잔여={remaining_budget:.1f}s)"
+                )
+                day_resp = self.build_fallback_schedule(req=day_req, candidate_places=day_candidates)
+            else:
+                day_budget = max(20.0, remaining_budget / remaining_days)
+                day_resp = await self.generate_schedule_with_retry(
+                    req=day_req,
+                    candidate_places=day_candidates,
+                    budget_sec=min(remaining_budget, day_budget),
+                )
+
+            if day_resp.generatedBy == "FALLBACK":
+                any_fallback = True
+            if trip_name is None and day_resp.generatedBy == "LLM" and day_resp.tripName:
+                trip_name = day_resp.tripName
+            if weather_summary is None and day_resp.generatedBy == "LLM" and day_resp.weatherSummary:
+                weather_summary = day_resp.weatherSummary
+
+            if day_resp.dailySchedules:
+                day_sched = day_resp.dailySchedules[0]
+                day_sched.day = day_num
+                day_sched.date = date_str
+                for p in day_sched.places:
+                    used_place_ids.add(str(p.placeId))
+                combined_days.append(day_sched)
+
+        if not trip_name or not weather_summary:
+            fallback_meta = self.build_fallback_schedule(req=req, candidate_places=candidate_pool)
+            trip_name = trip_name or fallback_meta.tripName
+            weather_summary = weather_summary or fallback_meta.weatherSummary
+
+        return AIScheduleResponse(
+            tripName=trip_name,
+            weatherSummary=weather_summary,
+            dailySchedules=combined_days,
+            generatedBy="FALLBACK" if any_fallback else "LLM",
         )
 
     @staticmethod
@@ -382,6 +501,7 @@ class LLMClient:
             tripName=trip_name,
             weatherSummary=weather_summary,
             dailySchedules=daily_schedules,
+            generatedBy="FALLBACK",
         )
 
     async def rewrite_reasons(self, req: AIRewriteReasonsRequest) -> AIRewriteReasonsResponse:

@@ -241,6 +241,7 @@ class AIScheduleResponse(BaseModel):
     tripName: str = Field(..., description="일정 전체 타이틀")
     weatherSummary: str = Field(..., description="날씨 및 코스 구성 총평")
     dailySchedules: List[AIDailySchedule] = Field(..., description="일자별 상세 일정 목록")
+    generatedBy: str = Field("LLM", description="일정 생성 경로 (LLM | FALLBACK)")
 
 
 # ==============================================================================

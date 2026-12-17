@@ -223,10 +223,18 @@ class AIScheduleService:
         compressed_candidates = ordered_candidates[:max_prompt_candidates]
 
         # 5. LLM 프롬프트 빌드 & 응답 파싱 및 자체 복구 (Self-Correction / Fallback)
-        final_schedule = await llm_client.generate_schedule_with_retry(
-            req=req,
-            candidate_places=compressed_candidates,
-        )
+        # 3일 이상 다일 일정은 일차별로 분할 호출해 55~75초 단일 타임아웃을 방지한다 (이슈 #100)
+        if travel_days >= 3 and len(daily_grouped) >= 3:
+            final_schedule = await llm_client.generate_multi_day_schedule(
+                req=req,
+                daily_grouped=daily_grouped,
+                candidate_pool=candidate_pool,
+            )
+        else:
+            final_schedule = await llm_client.generate_schedule_with_retry(
+                req=req,
+                candidate_places=compressed_candidates,
+            )
 
         return final_schedule
 
