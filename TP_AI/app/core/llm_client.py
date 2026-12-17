@@ -1,4 +1,5 @@
 import time
+import re
 import json
 import asyncio
 import httpx
@@ -195,11 +196,19 @@ class LLMClient:
                     max_places_per_day=max_spots,
                 )
 
+                has_forecast = bool(req.dailyWeathers)
                 for daily in parsed_schedule.dailySchedules:
                     if not (daily.routeDescription and daily.routeDescription.strip()):
                         daily.routeDescription = self.build_daily_route_description(
-                            daily.weatherCondition, daily.places
+                            daily.weatherCondition,
+                            daily.places,
+                            has_forecast=has_forecast,
+                            transport=req.transport,
                         )
+                if re.search(r"\d{4}-\d{2}-\d{2}|~", parsed_schedule.tripName):
+                    parsed_schedule.tripName = code_mapper.build_trip_title(
+                        req.regionCodes, req.regionCode, req.themes, req.theme, expected_days
+                    )
 
                 app_logger.info(
                     f"✅ [성공] 일정 파싱 및 환각 검증 통과! (총 {len(parsed_schedule.dailySchedules)}일차 일정 구성 완료)"
@@ -244,15 +253,20 @@ class LLMClient:
     def build_daily_route_description(
         weather_condition: str,
         day_places: List[AISchedulePlace],
+        has_forecast: bool = True,
+        transport: Optional[str] = "PUBLIC_TRANSIT",
     ) -> str:
-        """일차별 날씨와 방문 순서를 요약한 1~2문장 한국어 동선 설명 생성"""
-        cond_upper = (weather_condition or "").upper()
-        if "RAIN" in cond_upper or "비" in cond_upper:
-            weather_phrase = "비 예보에 맞춰 실내·인접 동선 위주로"
-        elif "SNOW" in cond_upper or "눈" in cond_upper:
-            weather_phrase = "눈 소식에 맞춰 이동 부담이 적은 코스로"
+        """일차별 예보 유무와 실제 구간 거리를 근거로 1~2문장 한국어 동선 설명을 생성한다 (#93, #99)."""
+        if has_forecast:
+            cond_upper = (weather_condition or "").upper()
+            if "RAIN" in cond_upper or "비" in cond_upper:
+                weather_phrase = "비 예보에 맞춰 실내·인접 동선 위주로"
+            elif "SNOW" in cond_upper or "눈" in cond_upper:
+                weather_phrase = "눈 소식에 맞춰 이동 부담이 적은 코스로"
+            else:
+                weather_phrase = "맑은 날씨에 맞춰"
         else:
-            weather_phrase = "맑은 날씨를 즐기며 이동 효율이 좋은 순서로"
+            weather_phrase = "계절과 테마 흐름에 맞춰"
 
         if not day_places:
             return f"{weather_phrase} 하루 일정을 구성했습니다."
@@ -261,10 +275,23 @@ class LLMClient:
 
         first_name = day_places[0].placeName
         last_name = day_places[-1].placeName
-        return (
-            f"{weather_phrase} {first_name}부터 시작해 {last_name}까지 자연스럽게 이어지는 동선입니다. "
-            f"인접 장소 위주로 배치해 되돌아가는 구간을 줄였습니다."
-        )
+        max_leg_km = 0.0
+        for idx in range(len(day_places) - 1):
+            leg_km = route_planner.calculate_distance_km(
+                day_places[idx].latitude,
+                day_places[idx].longitude,
+                day_places[idx + 1].latitude,
+                day_places[idx + 1].longitude,
+            )
+            max_leg_km = max(max_leg_km, leg_km)
+
+        max_allowed_km = route_planner.get_transport_limits(transport)["max_km"]
+        if max_leg_km <= max_allowed_km:
+            return (
+                f"{weather_phrase} {first_name}부터 {last_name}까지 인접 장소 위주로 "
+                f"이동 부담을 줄여 구성한 동선입니다."
+            )
+        return f"{weather_phrase} {first_name}부터 {last_name}까지 주요 거점을 순서대로 둘러보는 동선입니다."
 
     def build_fallback_schedule(
         self,
@@ -366,25 +393,34 @@ class LLMClient:
                     )
                 )
 
+            has_forecast = bool(req.dailyWeathers)
             daily_schedules.append(
                 AIDailySchedule(
                     day=day_idx,
                     date=curr_date.strftime("%Y-%m-%d"),
                     weatherCondition=weather_condition,
                     routeDescription=self.build_daily_route_description(
-                        weather_condition, day_places
+                        weather_condition,
+                        day_places,
+                        has_forecast=has_forecast,
+                        transport=req.transport,
                     ),
                     totalDayDistanceKm=round(total_day_dist, 2),
                     places=day_places,
                 )
             )
 
-        region_name = code_mapper.resolve_region_name(req.regionCodes[0] if req.regionCodes else (req.regionCode or "부산"))
-        trip_name = f"{region_name} 맞춤 여행 {days_count}일 코스"
-        weather_summary = (
-            f"여행 기간 기상 예보를 종합 반영하여 지그재그 이동 없는 최단 동선과 "
-            f"날씨 맞춤형 장소 위주로 구성된 안전한 일정입니다."
+        trip_name = code_mapper.build_trip_title(
+            req.regionCodes, req.regionCode, req.themes, req.theme, days_count
         )
+        if req.dailyWeathers:
+            weather_summary = (
+                "기상 예보와 동선 효율을 반영하여 계절과 테마에 맞게 구성한 일정입니다."
+            )
+        else:
+            weather_summary = (
+                "기상 예보가 아직 없어 계절과 여행 테마 기준으로 구성한 일정입니다."
+            )
 
         return AIScheduleResponse(
             tripName=trip_name,

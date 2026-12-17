@@ -19,7 +19,9 @@ class PromptBuilder:
         "4. 전체 여행 기간 동안 한 번 방문한 장소는 다른 날짜나 단계에 중복하여 재방문하지 마십시오. (각 장소 중복 방문 금지)\n"
         "5. 각 일차(dailySchedules[])의 routeDescription에는 당일 날씨와 방문 순서의 이유를 담은 1~2문장의 자연스러운 한국어 동선 설명을 반드시 작성하고, routeDescription·추천 사유(reason)·날씨 총평(weatherSummary)에는 'SUNNY', 'CLOUDY', 'RAIN', 'SNOW' 같은 영문 날씨 코드를 그대로 쓰지 말고 반드시 '맑은', '흐린', '비 오는', '눈 오는' 등 자연스러운 한국어 표현만 사용하십시오.\n"
         "6. 일몰 시각 이후에는 야외 자연·전망·야외 레저 대신 실내 명소·식당·카페를 배치하고, 동행 유형(아이·부모님 등)에 맞는 안전하고 무리 없는 동선을 구성하십시오.\n"
-        "7. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.\n\n"
+        "7. tripName은 반드시 '{지역} {핵심 테마} {N}일 코스' 형식(예: '부산 미식 2일 코스')으로만 작성하고, 날짜(YYYY-MM-DD)·날씨·계절 단어는 제목에 넣지 마십시오.\n"
+        "8. weatherSummary와 routeDescription에는 입력 예보가 없을 때 '예보'라는 표현을 쓰지 말고, 장소 근거가 없는 해안·전망 수식어나 이동 거리가 긴 구간에 '인접', '되돌아가는 구간 없이' 같은 사실과 다른 표현을 쓰지 마십시오.\n"
+        "9. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.\n\n"
         "[JSON 스키마 규격]\n"
         "{\n"
         '  "tripName": "{지역} {핵심 테마} {N}일 코스",\n'
@@ -111,7 +113,7 @@ class PromptBuilder:
                 pop_str = f", 강수확률 {w.precipitationProbability}%" if w.precipitationProbability is not None else ""
                 weather_desc_lines.append(f"- {w.date}: {weather_ko} (기온: {temp_str}{pop_str})")
         else:
-            weather_desc_lines.append("- 예보 데이터 없음 (쾌적한 일반 날씨 기준)")
+            weather_desc_lines.append("- 기상 예보 데이터 없음 (예보가 없으므로 weatherSummary·routeDescription에 '예보'나 '맑은 날씨 예보'를 언급하지 말고 계절·테마 기준으로만 설명하십시오)")
 
         # 3. 후보 장소 목록 포매팅 (토큰 다이어트: 설명문 60자 요약 및 좌표 소수점 4자리 정규화)
         candidates_formatted = []
