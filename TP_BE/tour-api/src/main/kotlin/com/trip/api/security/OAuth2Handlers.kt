@@ -28,6 +28,7 @@ class OAuth2SuccessHandler(private val authService: AuthService, private val aut
             val userInfo = OAuth2UserInfo.of(registrationId, oauthToken.principal.attributes)
             val user = authService.findOrCreateOAuthUser(userInfo)
             authService.issueTokensAndSetCookies(user, response)
+            authService.claimGuestTripsIfPresent(user.id, request, response)
             response.sendRedirect(authProperties.frontendCallbackUrl)
         } catch (e: IllegalArgumentException) {
             log.warn("OAuth2 사용자 정보 파싱 실패 | provider={}, message={}", registrationId, e.message)
