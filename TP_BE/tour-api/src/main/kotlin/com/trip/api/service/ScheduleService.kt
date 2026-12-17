@@ -82,9 +82,9 @@ class ScheduleService(
     fun getOriginalSchedule(scheduleId: Long, owner: TripOwner): ScheduleResponse =
         scheduleCommandService.getOriginalSchedule(scheduleId, owner)
 
-    /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장한다. 여행은 이미 COMPLETED로 저장돼 있다. */
+    /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장하고, 방문 시각도 이동 시간에 맞춰 보정한다 (이슈 #97). */
     suspend fun refreshTripMoves(tripId: Long) = withContext(MDCContext()) {
-        refreshMoves("tripId=$tripId") {
+        refreshMoves("tripId=$tripId", syncVisitTimes = true) {
             withContext(Dispatchers.IO) { scheduleCommandService.findRouteStopsOfTrip(tripId) }
         }
     }
@@ -93,7 +93,11 @@ class ScheduleService(
      * 이동 정보는 보조 정보라 읽기·계산·저장 어디서 실패해도 일정 저장은 성공으로 두고 경고만 남긴다 (화면은 그 영역을 숨긴다).
      * 장소 목록 읽기(load)도 이 범위 안에서 한다.
      */
-    private suspend fun refreshMoves(target: String, load: suspend () -> List<RouteStops>) {
+    private suspend fun refreshMoves(
+        target: String,
+        syncVisitTimes: Boolean = false,
+        load: suspend () -> List<RouteStops>,
+    ) {
         try {
             val days = load().filter { it.coordinates.size >= 2 }
             if (days.isEmpty()) return
@@ -101,7 +105,7 @@ class ScheduleService(
                 coroutineScope {
                     days.map { stops -> async { ScheduleMoves(stops, calculateLegs(stops)) } }.awaitAll()
                 }
-            withContext(Dispatchers.IO) { scheduleCommandService.saveMoves(moves) }
+            withContext(Dispatchers.IO) { scheduleCommandService.saveMoves(moves, syncVisitTimes) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

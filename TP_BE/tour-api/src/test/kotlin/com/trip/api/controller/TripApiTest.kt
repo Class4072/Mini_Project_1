@@ -162,6 +162,56 @@ class TripApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `일정 생성 직후 방문 시각과 원본 시각도 이동 시간에 맞춰 보정되어 미리보기와 같다`() {
+        val first = fixtures.place("첫 장소", "HAEUNDAE", latitude = 35.1000, longitude = 129.1000)
+        val second = fixtures.place("둘째 장소", "HAEUNDAE", latitude = 35.1180, longitude = 129.1000)
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(
+                AiDay(
+                    "SUNNY",
+                    listOf(
+                        AiStop(first, "10:30", "12:30"),
+                        // AI가 이동 시간(18분)을 무시하고 5분 뒤로 주더라도 BE가 12:48~13:48로 보정해야 한다
+                        AiStop(second, "12:35", "13:35"),
+                    ),
+                ),
+            ),
+        )
+
+        val created =
+            perform(post("/api/v1/trips").jsonBody(tripRequest(end = tripStart, transport = "PUBLIC_TRANSIT")))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[0].startTime").value("10:30"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[0].endTime").value("12:30"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[0].moveToNext.durationMinutes").value(18))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[1].startTime").value("12:48"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[1].endTime").value("13:48"))
+                .data()
+
+        val scheduleId = created["dailySchedules"][0]["scheduleId"].asLong()
+
+        // 원본(schedule_original_places)도 동일하게 보정되어야 [처음 일정으로 되돌리기] 기준이 같다
+        perform(get("/api/v1/schedules/$scheduleId/original"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[1].startTime").value("12:48"))
+            .andExpect(jsonPath("$.data.places[1].endTime").value("13:48"))
+
+        // 같은 순서로 미리보기를 불러도 시각이 달라지지 않는다
+        perform(
+            post("/api/v1/schedules/preview").jsonBody(
+                mapOf(
+                    "scheduleId" to scheduleId,
+                    "places" to listOf(mapOf("placeId" to first), mapOf("placeId" to second)),
+                ),
+            ),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[1].startTime").value("12:48"))
+            .andExpect(jsonPath("$.data.places[1].endTime").value("13:48"))
+    }
+
+    @Test
     fun `AI가 오류를 돌려주면 502로 응답하고 여행은 FAILED로 남는다`() {
         AiServerStub.respond(
             AiServerStub.SCHEDULE,

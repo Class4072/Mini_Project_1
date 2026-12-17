@@ -23,6 +23,9 @@ import com.trip.core.domain.trip.TripRepository
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
+import java.time.LocalTime
+import kotlin.math.min
 
 /** 일정 쓰기. 메서드 하나가 트랜잭션 하나이고, 외부 호출(길찾기)은 하지 않는다. */
 @Service
@@ -191,11 +194,12 @@ class ScheduleCommandService(
 
     /**
      * 계산한 이동 정보를 장소 행에 저장한다.
+     * 생성 직후(syncVisitTimes=true)에는 미리보기와 같은 규칙으로 방문 시각(원본 포함)도 이동 시간에 맞춰 보정한다 (이슈 #97).
      * 계산하는 사이에 그 일정이 다시 편집됐으면(장소 행이 달라졌으면) 그 일정은 건너뛴다. 새 편집이 다시 계산한다.
      * 이동수단이 바뀌었어도 건너뛴다 (옛 이동수단 값, 이슈 #67). 여행 조건 변경이 새 이동수단으로 다시 계산한다.
      */
     @Transactional
-    fun saveMoves(moves: List<ScheduleMoves>) {
+    fun saveMoves(moves: List<ScheduleMoves>, syncVisitTimes: Boolean = false) {
         // 여행을 먼저 잠그고 일정을 읽는다 (이슈 #67)
         moves
             .mapNotNull { scheduleRepository.findActiveTripIdById(it.stops.scheduleId) }
@@ -212,19 +216,46 @@ class ScheduleCommandService(
                 log.info("이동 정보 저장 건너뜀, 그 사이 이동수단이 바뀜 | scheduleId={}", stops.scheduleId)
                 return@forEach
             }
+            var cursorTime = schedule.places.firstOrNull()?.startTime ?: DEFAULT_START_TIME
             schedule.places.forEachIndexed { index, place ->
-                legs.getOrNull(index)?.let { place.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source) }
+                val leg = legs.getOrNull(index)
+                leg?.let { place.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source) }
                     ?: place.clearMoveToNext()
+                if (syncVisitTimes) {
+                    val stayMinutes = stayMinutesOf(place.startTime, place.endTime)
+                    val end = clampEndTime(cursorTime, stayMinutes)
+                    place.updateVisitTimes(cursorTime, end)
+                    if (leg != null) {
+                        cursorTime = clampEndTime(end, leg.durationMinutes)
+                    }
+                }
             }
-            // 원본과 같은 순서면 원본 행에도 기록한다. TR-001 직후 계산이 원본의 이동 정보가 된다 (이슈 #45)
+            // 원본과 같은 순서면 원본 행에도 기록한다. TR-001 직후 계산이 원본의 이동 정보·시각이 된다 (이슈 #45, #97)
             if (schedule.isOriginalOrder(schedule.places.map { it.place.id })) {
                 schedule.originalPlaces.forEachIndexed { index, original ->
                     legs.getOrNull(index)?.let {
                         original.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source)
                     } ?: original.clearMoveToNext()
+                    if (syncVisitTimes) {
+                        val synced = schedule.places[index]
+                        original.updateVisitTimes(synced.startTime, synced.endTime)
+                    }
                 }
             }
         }
+    }
+
+    private fun stayMinutesOf(start: LocalTime?, end: LocalTime?): Int =
+        if (start != null && end != null && !end.isBefore(start)) {
+            Duration.between(start, end).toMinutes().toInt()
+        } else {
+            DEFAULT_STAY_MINUTES
+        }
+
+    private fun clampEndTime(start: LocalTime, addMinutes: Int): LocalTime {
+        val startMin = start.hour * 60 + start.minute
+        val clamped = min(MAX_DAY_MINUTES, startMin + addMinutes.coerceAtLeast(0))
+        return LocalTime.of(clamped / 60, clamped % 60)
     }
 
     @Transactional(readOnly = true)
@@ -245,6 +276,9 @@ class ScheduleCommandService(
     }
 
     companion object {
+        private val DEFAULT_START_TIME = LocalTime.of(10, 0)
+        private const val DEFAULT_STAY_MINUTES = 60
+        private const val MAX_DAY_MINUTES = 23 * 60 + 59
         private val log = LoggerFactory.getLogger(ScheduleCommandService::class.java)
     }
 }
