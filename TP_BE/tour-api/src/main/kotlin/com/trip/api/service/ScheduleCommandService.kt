@@ -216,18 +216,14 @@ class ScheduleCommandService(
                 log.info("이동 정보 저장 건너뜀, 그 사이 이동수단이 바뀜 | scheduleId={}", stops.scheduleId)
                 return@forEach
             }
-            var cursorTime = schedule.places.firstOrNull()?.startTime ?: DEFAULT_START_TIME
+            val syncedTimes = if (syncVisitTimes) VisitTimeCalculator.computeSyncedTimesOrNull(schedule.places, legs) else null
             schedule.places.forEachIndexed { index, place ->
                 val leg = legs.getOrNull(index)
                 leg?.let { place.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source) }
                     ?: place.clearMoveToNext()
-                if (syncVisitTimes) {
-                    val stayMinutes = stayMinutesOf(place.startTime, place.endTime)
-                    val end = clampEndTime(cursorTime, stayMinutes)
-                    place.updateVisitTimes(cursorTime, end)
-                    if (leg != null) {
-                        cursorTime = clampEndTime(end, leg.durationMinutes)
-                    }
+                if (syncedTimes != null) {
+                    val (start, end) = syncedTimes[index]
+                    place.updateVisitTimes(start, end)
                 }
             }
             // 원본과 같은 순서면 원본 행에도 기록한다. TR-001 직후 계산이 원본의 이동 정보·시각이 된다 (이슈 #45, #97)
@@ -236,26 +232,13 @@ class ScheduleCommandService(
                     legs.getOrNull(index)?.let {
                         original.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source)
                     } ?: original.clearMoveToNext()
-                    if (syncVisitTimes) {
-                        val synced = schedule.places[index]
-                        original.updateVisitTimes(synced.startTime, synced.endTime)
+                    if (syncedTimes != null) {
+                        val (start, end) = syncedTimes[index]
+                        original.updateVisitTimes(start, end)
                     }
                 }
             }
         }
-    }
-
-    private fun stayMinutesOf(start: LocalTime?, end: LocalTime?): Int =
-        if (start != null && end != null && !end.isBefore(start)) {
-            Duration.between(start, end).toMinutes().toInt()
-        } else {
-            DEFAULT_STAY_MINUTES
-        }
-
-    private fun clampEndTime(start: LocalTime, addMinutes: Int): LocalTime {
-        val startMin = start.hour * 60 + start.minute
-        val clamped = min(MAX_DAY_MINUTES, startMin + addMinutes.coerceAtLeast(0))
-        return LocalTime.of(clamped / 60, clamped % 60)
     }
 
     @Transactional(readOnly = true)
@@ -276,10 +259,53 @@ class ScheduleCommandService(
     }
 
     companion object {
-        private val DEFAULT_START_TIME = LocalTime.of(10, 0)
-        private const val DEFAULT_STAY_MINUTES = 60
-        private const val MAX_DAY_MINUTES = 23 * 60 + 59
         private val log = LoggerFactory.getLogger(ScheduleCommandService::class.java)
+    }
+}
+
+/** 방문 시각 재계산 규칙 (생성 직후 보정과 편집 미리보기 공용) */
+internal object VisitTimeCalculator {
+    val DEFAULT_START_TIME: LocalTime = LocalTime.of(10, 0)
+    const val DEFAULT_STAY_MINUTES = 60
+    const val MAX_DAY_MINUTES = 23 * 60 + 59
+
+    fun stayMinutesOf(start: LocalTime?, end: LocalTime?): Int? =
+        if (start != null && end != null && !end.isBefore(start)) {
+            Duration.between(start, end).toMinutes().toInt()
+        } else {
+            null
+        }
+
+    fun clampEndTime(start: LocalTime, addMinutes: Int): LocalTime {
+        val startMin = start.hour * 60 + start.minute
+        val clamped = min(MAX_DAY_MINUTES, startMin + addMinutes.coerceAtLeast(0))
+        return LocalTime.of(clamped / 60, clamped % 60)
+    }
+
+    /**
+     * 이동 시간에 맞춰 방문 시각을 순차 보정한다.
+     * 자정(23:59)을 넘기는 일정이 생기면 null을 돌려줘 호출 측이 AI 원본 시각을 유지하게 한다.
+     */
+    fun computeSyncedTimesOrNull(
+        places: List<ScheduleStop>,
+        legs: List<RouteLeg>,
+    ): List<Pair<LocalTime, LocalTime>>? {
+        if (places.isEmpty()) return emptyList()
+        var cursorMin = places.first().startTime?.let { it.hour * 60 + it.minute }
+            ?: (DEFAULT_START_TIME.hour * 60 + DEFAULT_START_TIME.minute)
+        val result = ArrayList<Pair<LocalTime, LocalTime>>(places.size)
+        for ((index, place) in places.withIndex()) {
+            val stayMinutes = stayMinutesOf(place.startTime, place.endTime) ?: DEFAULT_STAY_MINUTES
+            val endMin = cursorMin + stayMinutes.coerceAtLeast(0)
+            if (endMin > MAX_DAY_MINUTES) return null
+            result.add(LocalTime.of(cursorMin / 60, cursorMin % 60) to LocalTime.of(endMin / 60, endMin % 60))
+            val leg = legs.getOrNull(index)
+            if (leg != null) {
+                cursorMin = endMin + leg.durationMinutes.coerceAtLeast(0)
+                if (cursorMin > MAX_DAY_MINUTES && index < places.lastIndex) return null
+            }
+        }
+        return result
     }
 }
 

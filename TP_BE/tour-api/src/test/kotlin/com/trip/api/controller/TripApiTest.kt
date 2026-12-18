@@ -212,6 +212,114 @@ class TripApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `이동수단만 변경하면 사용자가 수정한 시각과 원본 시각이 그대로 유지된다`() {
+        val first = fixtures.place("첫 장소", "HAEUNDAE", latitude = 35.1000, longitude = 129.1000)
+        val second = fixtures.place("둘째 장소", "HAEUNDAE", latitude = 35.1180, longitude = 129.1000)
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(
+                AiDay(
+                    "SUNNY",
+                    listOf(
+                        AiStop(first, "10:30", "12:30"),
+                        AiStop(second, "12:35", "13:35"),
+                    ),
+                ),
+            ),
+        )
+
+        val created =
+            perform(post("/api/v1/trips").jsonBody(tripRequest(end = tripStart, transport = "PUBLIC_TRANSIT")))
+                .andExpect(status().isOk)
+                .data()
+        val tripId = created["tripId"].asLong()
+        val scheduleId = created["dailySchedules"][0]["scheduleId"].asLong()
+
+        // 사용자가 시각만 수정 저장
+        perform(
+            post("/api/v1/schedules").jsonBody(
+                mapOf(
+                    "scheduleId" to scheduleId,
+                    "places" to
+                        listOf(
+                            mapOf("placeId" to first, "startTime" to "09:00", "endTime" to "13:00"),
+                            mapOf("placeId" to second, "startTime" to "15:00", "endTime" to "16:30"),
+                        ),
+                ),
+            ),
+        ).andExpect(status().isOk)
+
+        // 이동수단만 자동차로 변경 (REWRITTEN)
+        AiServerStub.respondJson(
+            AiServerStub.REASONS,
+            """{"dailySchedules":[{"day":1,"routeDescription":"자동차 동선","places":[{"step":1,"placeId":$first,"reason":"이유1"},{"step":2,"placeId":$second,"reason":"이유2"}]}]}""",
+        )
+        perform(
+            put("/api/v1/trips/$tripId/conditions").jsonBody(
+                mapOf(
+                    "regionCodes" to listOf("6"),
+                    "startDate" to tripStart.toString(),
+                    "endDate" to tripStart.toString(),
+                    "companionType" to "FRIENDS",
+                    "travelerCount" to 2,
+                    "transport" to "CAR",
+                ),
+            ),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.change").value("REWRITTEN"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].startTime").value("09:00"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].endTime").value("13:00"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].startTime").value("15:00"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].endTime").value("16:30"))
+
+        // 원본도 사용자가 고친 시각으로 덮어써지지 않고 생성 직후 보정 시각을 유지한다
+        perform(get("/api/v1/schedules/$scheduleId/original"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[0].startTime").value("10:30"))
+            .andExpect(jsonPath("$.data.places[0].endTime").value("12:30"))
+            .andExpect(jsonPath("$.data.places[1].startTime").value("12:48"))
+            .andExpect(jsonPath("$.data.places[1].endTime").value("13:48"))
+    }
+
+    @Test
+    fun `이동 시간이 길어 자정을 넘기는 날은 AI가 준 시각을 그대로 둔다`() {
+        val first = fixtures.place("먼 첫 장소", "HAEUNDAE", latitude = 35.1000, longitude = 129.1000)
+        val second = fixtures.place("먼 둘째 장소", "HAEUNDAE", latitude = 37.5000, longitude = 127.0000)
+        val third = fixtures.place("셋째 장소", "HAEUNDAE", latitude = 37.5050, longitude = 127.0050)
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(
+                AiDay(
+                    "SUNNY",
+                    listOf(
+                        AiStop(first, "10:00", "11:00"),
+                        AiStop(second, "12:00", "13:00"),
+                        AiStop(third, "14:00", "15:00"),
+                    ),
+                ),
+            ),
+        )
+
+        val created =
+            perform(post("/api/v1/trips").jsonBody(tripRequest(end = tripStart, transport = "WALK")))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[1].startTime").value("12:00"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[1].endTime").value("13:00"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[2].startTime").value("14:00"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[2].endTime").value("15:00"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[2].stayTimeMinutes").value(60))
+                .data()
+
+        val scheduleId = created["dailySchedules"][0]["scheduleId"].asLong()
+        perform(get("/api/v1/schedules/$scheduleId/original"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[1].startTime").value("12:00"))
+            .andExpect(jsonPath("$.data.places[2].startTime").value("14:00"))
+            .andExpect(jsonPath("$.data.places[2].stayTimeMinutes").value(60))
+    }
+
+    @Test
     fun `AI가 오류를 돌려주면 502로 응답하고 여행은 FAILED로 남는다`() {
         AiServerStub.respond(
             AiServerStub.SCHEDULE,

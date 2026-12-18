@@ -38,7 +38,6 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.LocalTime
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.min
 
 /**
  * 일정 편집과 구간 이동 정보 계산 (이슈 #27, decisions/0018).
@@ -82,9 +81,9 @@ class ScheduleService(
     fun getOriginalSchedule(scheduleId: Long, owner: TripOwner): ScheduleResponse =
         scheduleCommandService.getOriginalSchedule(scheduleId, owner)
 
-    /** TR-001 뒤: 새 여행의 모든 일차 이동 정보를 계산해 저장하고, 방문 시각도 이동 시간에 맞춰 보정한다 (이슈 #97). */
-    suspend fun refreshTripMoves(tripId: Long) = withContext(MDCContext()) {
-        refreshMoves("tripId=$tripId", syncVisitTimes = true) {
+    /** TR-001 뒤 또는 이동수단 변경 시: 모든 일차 이동 정보를 계산해 저장한다. syncVisitTimes=true일 때만 방문 시각을 보정한다 (이슈 #97). */
+    suspend fun refreshTripMoves(tripId: Long, syncVisitTimes: Boolean = true) = withContext(MDCContext()) {
+        refreshMoves("tripId=$tripId", syncVisitTimes = syncVisitTimes) {
             withContext(Dispatchers.IO) { scheduleCommandService.findRouteStopsOfTrip(tripId) }
         }
     }
@@ -147,14 +146,14 @@ class ScheduleService(
         var cursorTime =
             items.first().startTime
                 ?: context.firstExistingStartTime
-                ?: DEFAULT_START_TIME
+                ?: VisitTimeCalculator.DEFAULT_START_TIME
 
         val previewPlaces =
             items.mapIndexed { index, item ->
                 val place = resolvedPlaces[index]
                 val stayMin = resolveStayMinutes(item, context.existingStayByPlaceId[place.id])
                 val startTime = cursorTime
-                val endTime = clampEndTime(startTime, stayMin)
+                val endTime = VisitTimeCalculator.clampEndTime(startTime, stayMin)
                 val actualStay = Duration.between(startTime, endTime).toMinutes().toInt()
 
                 val leg = legs.getOrNull(index)
@@ -176,7 +175,7 @@ class ScheduleService(
                     }
 
                 if (leg != null) {
-                    cursorTime = clampEndTime(endTime, leg.durationMinutes)
+                    cursorTime = VisitTimeCalculator.clampEndTime(endTime, leg.durationMinutes)
                 }
 
                 SchedulePlaceResponse(
@@ -226,13 +225,7 @@ class ScheduleService(
                 val places = loadPlacesById(items)
                 val existingStay =
                     schedule.places.associate { sp ->
-                        val stay =
-                            if (sp.startTime != null && sp.endTime != null && !sp.endTime!!.isBefore(sp.startTime)) {
-                                Duration.between(sp.startTime, sp.endTime).toMinutes().toInt()
-                            } else {
-                                null
-                            }
-                        sp.place.id to stay
+                        sp.place.id to VisitTimeCalculator.stayMinutesOf(sp.startTime, sp.endTime)
                     }
                 PreviewContext(
                     tripId = schedule.trip.id,
@@ -583,20 +576,10 @@ class ScheduleService(
         }
     }
 
-    private fun resolveStayMinutes(item: SchedulePlaceRequest, existingStay: Int?): Int {
-        val start = item.startTime
-        val end = item.endTime
-        if (start != null && end != null) {
-            return Duration.between(start, end).toMinutes().toInt()
-        }
-        return existingStay ?: DEFAULT_STAY_MINUTES
-    }
-
-    private fun clampEndTime(start: LocalTime, addMinutes: Int): LocalTime {
-        val startMin = start.hour * 60 + start.minute
-        val clamped = min(MAX_DAY_MINUTES, startMin + addMinutes.coerceAtLeast(0))
-        return LocalTime.of(clamped / 60, clamped % 60)
-    }
+    private fun resolveStayMinutes(item: SchedulePlaceRequest, existingStay: Int?): Int =
+        VisitTimeCalculator.stayMinutesOf(item.startTime, item.endTime)
+            ?: existingStay
+            ?: VisitTimeCalculator.DEFAULT_STAY_MINUTES
 
     private data class PreviewContext(
         val tripId: Long,
@@ -610,9 +593,6 @@ class ScheduleService(
     )
 
     companion object {
-        private val DEFAULT_START_TIME = LocalTime.of(10, 0)
-        private const val DEFAULT_STAY_MINUTES = 60
-        private const val MAX_DAY_MINUTES = 23 * 60 + 59
         private val log = LoggerFactory.getLogger(ScheduleService::class.java)
     }
 }
