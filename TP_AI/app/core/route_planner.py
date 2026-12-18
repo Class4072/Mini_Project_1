@@ -216,17 +216,19 @@ class RoutePlanner:
                 max_km = limits["max_km"]
                 base_decay = limits["decay"]
 
-                # 이동수단별 구간 최대 거리(max_km) 이내 후보 우선 필터링 (이슈 #95)
+                # 이동수단별 구간 최대 거리(max_km) 이내 후보 우선 필터링, 부족 시 점진 확대 (이슈 #95)
                 if current_loc:
-                    within_limit = [
-                        s for s in candidate_pool
-                        if cls.calculate_distance_km(
-                            current_loc["latitude"], current_loc["longitude"],
-                            s["latitude"], s["longitude"],
-                        ) <= max_km
-                    ]
-                    if within_limit:
-                        candidate_pool = within_limit
+                    for mult in (1.0, 1.5, 2.5):
+                        within_limit = [
+                            s for s in candidate_pool
+                            if cls.calculate_distance_km(
+                                current_loc["latitude"], current_loc["longitude"],
+                                s["latitude"], s["longitude"],
+                            ) <= max_km * mult
+                        ]
+                        if within_limit:
+                            candidate_pool = within_limit
+                            break
 
                 # 거리 가중치(Distance Weighting) 계산:
                 # 특히 식사 직후 방문하는 카페/컨텐츠는 이동 피로도를 줄이기 위해 식당 인접 거리 가중치 대폭 적용

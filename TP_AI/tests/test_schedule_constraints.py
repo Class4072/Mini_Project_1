@@ -127,11 +127,29 @@ def test_places_per_day_mapping_and_parser_enforcement():
         },
         ensure_ascii=False,
     )
-    with pytest.raises(LLMResponseFormatError):
-        schedule_parser.parse_and_validate(
-            raw_response=under_filled,
-            candidate_places=candidates,
-            expected_days=1,
-            min_places_per_day=4,
-            max_places_per_day=5,
-        )
+    parsed = schedule_parser.parse_and_validate(
+        raw_response=under_filled,
+        candidate_places=candidates,
+        expected_days=1,
+        min_places_per_day=4,
+        max_places_per_day=5,
+    )
+    places = parsed.dailySchedules[0].places
+    assert len(places) == 4
+    assert [str(p.placeId) for p in places] == ["1", "2", "3", "4"]
+    assert [p.step for p in places] == [1, 2, 3, 4]
+
+
+def test_prompt_includes_all_days_requirement():
+    """프롬프트에 Day 1부터 Day N까지 빠짐없이 생성 지시가 포함된다."""
+    req = AIScheduleRequest(
+        regionCodes=["6"],
+        startDate="2026-12-20",
+        endDate="2026-12-22",
+        themes=["NATURE"],
+    )
+    candidates = [
+        {"id": 1, "name": "해운대", "category": "TOUR_SPOT", "latitude": 35.158, "longitude": 129.16, "metadata": {"is_indoor": False}},
+    ]
+    user_prompt = prompt_builder.build_user_prompt(req, candidates)
+    assert "Day 1부터 Day 3까지 빠짐없이 생성하십시오" in user_prompt
