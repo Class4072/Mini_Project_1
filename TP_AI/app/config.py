@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     GEMINI_API_KEY: Optional[str] = None
     OPENAI_API_KEY: Optional[str] = None
-    LLM_TIMEOUT_SECONDS: float = 55.0
+    LLM_TIMEOUT_SECONDS: float = 75.0
+    LLM_TOTAL_BUDGET_SECONDS: float = 90.0
 
     # Embedding Provider Configuration
     EMBEDDING_PROVIDER: str = "local"  # local | openai

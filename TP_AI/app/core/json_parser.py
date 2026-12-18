@@ -3,9 +3,10 @@ import re
 from typing import Dict, Any, List, Optional, Set
 from pydantic import ValidationError
 
-from app.schemas.ai import AIScheduleResponse
+from app.schemas.ai import AISchedulePlace, AIScheduleResponse
 from app.core.code_mapper import code_mapper
 from app.core.logger import app_logger
+from app.core.route_planner import route_planner
 
 
 class LLMResponseFormatError(Exception):
@@ -66,6 +67,8 @@ class ScheduleJSONParser:
         candidate_places: List[Dict[str, Any]],
         strict_hallucination_check: bool = True,
         expected_days: Optional[int] = None,
+        min_places_per_day: Optional[int] = None,
+        max_places_per_day: Optional[int] = None,
     ) -> AIScheduleResponse:
         """LLM 원본 응답 텍스트를 AIScheduleResponse로 구조화하고 환각 및 일수를 검증합니다.
         문법 오류 발생 시 1차 자동 복구(Auto-Repair)를 시도합니다.
@@ -121,6 +124,15 @@ class ScheduleJSONParser:
         # 5. 환각(Hallucination) 검증 및 중복 장소 보정
         if strict_hallucination_check and candidate_places:
             cls.verify_candidates_integrity(schedule_response, candidate_places)
+
+        # 5-1. 일차별 장소 수 범위 보정 (이슈 #96: 부족 시 재요청 대신 남은 후보에서 가까운 장소로 채움)
+        if min_places_per_day or max_places_per_day:
+            cls._enforce_places_per_day(
+                schedule_response,
+                candidate_places=candidate_places,
+                min_places_per_day=min_places_per_day,
+                max_places_per_day=max_places_per_day,
+            )
 
         # 6. 응답 문구 내 영문 날씨 코드(SUNNY, RAIN 등) 한국어 정제 (이슈 #31)
         schedule_response.weatherSummary = code_mapper.sanitize_korean_text(schedule_response.weatherSummary)
@@ -214,6 +226,85 @@ class ScheduleJSONParser:
                         place.longitude = float(alt_cand["longitude"])
                         p_id_str = str(alt_cand["id"])
                 used_place_ids.add(p_id_str)
+
+    @classmethod
+    def _enforce_places_per_day(
+        cls,
+        schedule: AIScheduleResponse,
+        candidate_places: List[Dict[str, Any]],
+        min_places_per_day: Optional[int],
+        max_places_per_day: Optional[int],
+    ) -> None:
+        used_ids: Set[str] = {
+            str(p.placeId).strip()
+            for d in schedule.dailySchedules
+            for p in d.places
+        }
+        num_days = max(1, len(schedule.dailySchedules))
+        total_min_needed = (min_places_per_day or 0) * num_days
+        has_enough_total = len(candidate_places) >= total_min_needed
+
+        for daily in schedule.dailySchedules:
+            if max_places_per_day and len(daily.places) > max_places_per_day:
+                daily.places = daily.places[:max_places_per_day]
+
+            if min_places_per_day and len(daily.places) < min_places_per_day:
+                if not has_enough_total:
+                    app_logger.warning(
+                        f"⚠️ [장소 수 부족] 전체 후보({len(candidate_places)}곳)가 "
+                        f"필요 최소치({total_min_needed}곳)보다 적어 남은 후보만 보충합니다."
+                    )
+                while len(daily.places) < min_places_per_day:
+                    unused = [
+                        c for c in candidate_places
+                        if str(c.get("id", "")).strip() not in used_ids
+                    ]
+                    if not unused:
+                        break
+                    if daily.places:
+                        last = daily.places[-1]
+                        picked = min(
+                            unused,
+                            key=lambda c: route_planner.calculate_distance_km(
+                                float(last.latitude), float(last.longitude),
+                                float(c["latitude"]), float(c["longitude"]),
+                            ),
+                        )
+                        start_min = cls._parse_hhmm(last.endTime) + 15
+                    else:
+                        picked = unused[0]
+                        start_min = 10 * 60
+
+                    start_min = min(start_min, 22 * 60 + 59)
+                    end_min = min(23 * 60 + 59, start_min + 60)
+                    stay_min = max(0, end_min - start_min)
+
+                    daily.places.append(
+                        AISchedulePlace(
+                            step=len(daily.places) + 1,
+                            placeId=picked["id"],
+                            placeName=picked["name"],
+                            category=code_mapper.get_category_korean(picked.get("category")),
+                            startTime=f"{start_min // 60:02d}:{start_min % 60:02d}",
+                            endTime=f"{end_min // 60:02d}:{end_min % 60:02d}",
+                            stayTimeMinutes=stay_min,
+                            latitude=float(picked["latitude"]),
+                            longitude=float(picked["longitude"]),
+                            reason="인접 동선을 고려해 추가로 추천된 장소입니다.",
+                        )
+                    )
+                    used_ids.add(str(picked["id"]).strip())
+
+            for idx, place in enumerate(daily.places, start=1):
+                place.step = idx
+
+    @staticmethod
+    def _parse_hhmm(hhmm: str) -> int:
+        try:
+            h, m = str(hhmm).split(":", 1)
+            return int(h) * 60 + int(m)
+        except Exception:
+            return 10 * 60
 
 
 schedule_parser = ScheduleJSONParser()

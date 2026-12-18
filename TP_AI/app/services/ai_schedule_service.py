@@ -72,22 +72,7 @@ class AIScheduleService:
             f"period={req.startDate}~{req.endDate}({travel_days}일), companion={companion_name}, themes={themes_text}"
         )
 
-        # 1. 날씨 정보 처리 (BE 전달값 우선 사용, 없으면 DB weather_forecasts 조회 없이 계절 기반 Fallback 추정)
-        if not req.dailyWeathers:
-            generated_weathers = []
-            for d_idx in range(travel_days):
-                curr_d = req.startDate + timedelta(days=d_idx)
-                wb = weather_advisor.generate_weather_briefing(primary_region, curr_d)
-                generated_weathers.append(
-                    DailyWeatherInput(
-                        date=curr_d,
-                        condition="RAIN" if "비" in wb.get("expected_weather", "") else "SUNNY",
-                        temp=float(wb.get("avg_temp", 20.0)),
-                        precipitationProbability=70 if "비" in wb.get("expected_weather", "") else 10,
-                    )
-                )
-            req.dailyWeathers = generated_weathers
-
+        # 1. 날씨 정보 처리: BE가 전달한 실제 기상 예보만 사용한다 (없으면 빈 상태로 두어 허위 예보 문구 방지, 이슈 #93/#99)
         is_any_rain = any(
             "RAIN" in (w.condition or "").upper() or "비" in (w.condition or "")
             for w in (req.dailyWeathers or [])
@@ -182,18 +167,49 @@ class AIScheduleService:
         cafes.sort(key=lambda s: s["score"], reverse=True)
         contents.sort(key=lambda s: s["score"], reverse=True)
 
-        # 식사/카페/명소별 여유 있는 슬롯 확보
+        # 식사/카페/명소별 여유 있는 슬롯 확보 (출발 거점 또는 최고점 장소 기준 이동수단 반경 내 우선 선별, 이슈 #95)
         n_rest = max(6, travel_days * 3)
         n_cafe = max(4, travel_days * 2)
         n_content = max(8, travel_days * 4)
 
-        candidate_pool = restaurants[:n_rest] + cafes[:n_cafe] + contents[:n_content]
+        anchor_lat, anchor_lon = start_lat, start_lon
+        if (anchor_lat is None or anchor_lon is None) and scored_spots:
+            top_spot = max(scored_spots, key=lambda s: s["score"])
+            anchor_lat, anchor_lon = top_spot["latitude"], top_spot["longitude"]
+
+        max_km = route_planner.get_transport_limits(req.transport)["max_km"]
+
+        def pick_within_radius(pool: list, limit: int) -> list:
+            if not pool or anchor_lat is None or anchor_lon is None:
+                return pool[:limit]
+            picked: list = []
+            picked_ids: set = set()
+            for mult in (1.0, 2.0, 4.0, None):
+                for s in pool:
+                    if s["id"] in picked_ids:
+                        continue
+                    if mult is None:
+                        picked.append(s)
+                        picked_ids.add(s["id"])
+                    else:
+                        dist = route_planner.calculate_distance_km(anchor_lat, anchor_lon, s["latitude"], s["longitude"])
+                        if dist <= max_km * mult:
+                            picked.append(s)
+                            picked_ids.add(s["id"])
+                    if len(picked) >= limit:
+                        return picked
+            return picked
+
+        picked_rest = pick_within_radius(restaurants, n_rest)
+        picked_cafe = pick_within_radius(cafes, n_cafe)
+        picked_content = pick_within_radius(contents, n_content)
+        candidate_pool = picked_rest + picked_cafe + picked_content
         if not candidate_pool:
             candidate_pool = scored_spots[:30]
 
         app_logger.info(
             f"📊 후보 장소 풀 구성 완료: 총 {len(candidate_pool)}개 "
-            f"(식당 {len(restaurants[:n_rest])}, 카페 {len(cafes[:n_cafe])}, 컨텐츠 {len(contents[:n_content])})"
+            f"(식당 {len(picked_rest)}, 카페 {len(picked_cafe)}, 컨텐츠 {len(picked_content)}, 반경기준={max_km}km)"
         )
 
         # 4. 카테고리 제약조건 및 동선 최적화 (AI.md 4.1)
@@ -210,6 +226,7 @@ class AIScheduleService:
             travel_days=travel_days,
             spots_per_day=spots_per_day,
             start_anchor=start_anchor,
+            transport=req.transport,
         )
 
         # 순서 보장된 후보군 재배치 및 토큰 다이어트 최적화
@@ -219,14 +236,26 @@ class AIScheduleService:
             if s["id"] not in selected_ids:
                 ordered_candidates.append(s)
 
-        max_prompt_candidates = min(len(ordered_candidates), (travel_days * spots_per_day) + 4)
+        _, max_spots_per_day = code_mapper.get_places_per_day_range(req.placesPerDay)
+        max_prompt_candidates = min(
+            len(ordered_candidates),
+            (travel_days * max_spots_per_day) + max(6, travel_days * 2),
+        )
         compressed_candidates = ordered_candidates[:max_prompt_candidates]
 
         # 5. LLM 프롬프트 빌드 & 응답 파싱 및 자체 복구 (Self-Correction / Fallback)
-        final_schedule = await llm_client.generate_schedule_with_retry(
-            req=req,
-            candidate_places=compressed_candidates,
-        )
+        # 3일 이상 다일 일정은 일차별로 분할 호출해 55~75초 단일 타임아웃을 방지한다 (이슈 #100)
+        if travel_days >= 3 and len(daily_grouped) >= 3:
+            final_schedule = await llm_client.generate_multi_day_schedule(
+                req=req,
+                daily_grouped=daily_grouped,
+                candidate_pool=candidate_pool,
+            )
+        else:
+            final_schedule = await llm_client.generate_schedule_with_retry(
+                req=req,
+                candidate_places=compressed_candidates,
+            )
 
         return final_schedule
 

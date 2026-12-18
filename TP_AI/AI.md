@@ -527,7 +527,8 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     GEMINI_API_KEY: Optional[str] = None
     OPENAI_API_KEY: Optional[str] = None
-    LLM_TIMEOUT_SECONDS: float = 55.0
+    LLM_TIMEOUT_SECONDS: float = 75.0
+    LLM_TOTAL_BUDGET_SECONDS: float = 90.0
 
     # Embedding Provider 설정
     EMBEDDING_PROVIDER: str = "local"
@@ -550,7 +551,8 @@ settings = Settings()
 LLM_PROVIDER=ollama
 LLM_MODEL_NAME=travel-llama3
 OLLAMA_BASE_URL=http://localhost:11434
-LLM_TIMEOUT_SECONDS=55.0
+LLM_TIMEOUT_SECONDS=75.0
+LLM_TOTAL_BUDGET_SECONDS=90.0
 OLLAMA_MODEL=travel-llama3
 OLLAMA_TIMEOUT_SEC=60
 # GEMINI_API_KEY=your_gemini_key_if_used

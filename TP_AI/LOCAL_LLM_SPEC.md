@@ -25,7 +25,7 @@
                  │
                  ▼ [순수 JSON 응답]
 [백엔드 (자가보정 및 안전망 검증)]
-  - JSON 문법 수리 및 환각 장소 검출 (최대 1회 재요청, 85초 데드라인)
+  - JSON 문법 수리 및 환각 장소 검출 (최대 1회 재요청, 90초 데드라인)
   - 최종 21:00 시각 클램핑 및 초과 시 Fallback 전환 후 응답
 ```
 
@@ -187,7 +187,8 @@ ollama run travel-llama3
 LLM_PROVIDER=ollama
 LLM_MODEL_NAME=travel-llama3
 OLLAMA_BASE_URL=http://host.docker.internal:11434  # 도커 환경 기준 (로컬은 localhost:11434)
-LLM_TIMEOUT_SECONDS=55.0
+LLM_TIMEOUT_SECONDS=75.0
+LLM_TOTAL_BUDGET_SECONDS=90.0
 OLLAMA_MODEL=travel-llama3
 OLLAMA_TIMEOUT_SEC=60
 ```
@@ -199,11 +200,11 @@ OLLAMA_TIMEOUT_SEC=60
 로컬 LLM이 혹시 실수를 하더라도 백엔드에서 아래와 같이 안전하게 보정합니다:
 
 1. **환각 검증 (`verify_candidates_integrity`)**:
-   - LLM이 임의로 지어낸 장소가 감지되면 즉시 실패 처리하고, *"후보군에 없는 장소를 제외하고 다시 작성하라"*는 오류 피드백을 담아 **최대 1회 자동 재요청(Self-Correction, 전체 데드라인 85초 이내)**합니다.
+   - LLM이 임의로 지어낸 장소가 감지되면 즉시 실패 처리하고, *"후보군에 없는 장소를 제외하고 다시 작성하라"*는 오류 피드백을 담아 **최대 1회 자동 재요청(Self-Correction, 전체 데드라인 90초 이내)**합니다.
 2. **JSON 자동 수리 (`repair_json_syntax`)**:
    - 끝 쉼표(`,`) 누락이나 마크다운 백틱(```json)이 포함되어도 파이썬 정규식 파서가 자동으로 복구합니다.
 3. **시간 클램핑 (`clamp_schedule_time`)**:
    - 21:00 이후로 초과된 일정은 21:00 이전으로 자동 보정합니다.
 4. **최종 안전 Fallback (`build_fallback_schedule`)**:
-   - 타임아웃(85초 초과) 또는 LLM 서버 장애 시에도 에러를 뿜지 않고 `RoutePlanner`가 `tour_places` 후보군으로 구성한 정상 일정을 100% 반환합니다.
+   - 타임아웃(90초 초과) 또는 LLM 서버 장애 시에도 에러를 뿜지 않고 `RoutePlanner`가 `tour_places` 후보군으로 구성한 정상 일정을 100% 반환합니다.
 
