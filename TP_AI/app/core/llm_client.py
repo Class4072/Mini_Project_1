@@ -196,19 +196,19 @@ class LLMClient:
                     max_places_per_day=max_spots,
                 )
 
-                has_forecast = bool(req.dailyWeathers)
+                forecast_dates = {str(w.date) for w in (req.dailyWeathers or [])}
                 for daily in parsed_schedule.dailySchedules:
                     if not (daily.routeDescription and daily.routeDescription.strip()):
+                        day_has_forecast = str(daily.date) in forecast_dates
                         daily.routeDescription = self.build_daily_route_description(
                             daily.weatherCondition,
                             daily.places,
-                            has_forecast=has_forecast,
+                            has_forecast=day_has_forecast,
                             transport=req.transport,
                         )
-                if re.search(r"\d{4}-\d{2}-\d{2}|~", parsed_schedule.tripName):
-                    parsed_schedule.tripName = code_mapper.build_trip_title(
-                        req.regionCodes, req.regionCode, req.themes, req.theme, expected_days
-                    )
+                parsed_schedule.tripName = code_mapper.build_trip_title(
+                    req.regionCodes, req.regionCode, req.themes, req.theme, expected_days
+                )
 
                 app_logger.info(
                     f"✅ [성공] 일정 파싱 및 환각 검증 통과! (총 {len(parsed_schedule.dailySchedules)}일차 일정 구성 완료)"
@@ -263,6 +263,8 @@ class LLMClient:
                 weather_phrase = "비 예보에 맞춰 실내·인접 동선 위주로"
             elif "SNOW" in cond_upper or "눈" in cond_upper:
                 weather_phrase = "눈 소식에 맞춰 이동 부담이 적은 코스로"
+            elif "CLOUD" in cond_upper or "흐림" in cond_upper or "흐린" in cond_upper or "구름" in cond_upper:
+                weather_phrase = "흐린 날씨에 맞춰"
             else:
                 weather_phrase = "맑은 날씨에 맞춰"
         else:
@@ -393,11 +395,13 @@ class LLMClient:
                     )
                 )
 
-            has_forecast = bool(req.dailyWeathers)
+            date_str = curr_date.strftime("%Y-%m-%d")
+            forecast_dates = {str(w.date) for w in (req.dailyWeathers or [])}
+            has_forecast = date_str in forecast_dates
             daily_schedules.append(
                 AIDailySchedule(
                     day=day_idx,
-                    date=curr_date.strftime("%Y-%m-%d"),
+                    date=date_str,
                     weatherCondition=weather_condition,
                     routeDescription=self.build_daily_route_description(
                         weather_condition,

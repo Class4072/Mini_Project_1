@@ -133,3 +133,31 @@ async def test_llm_raw_date_title_is_normalized():
     with patch.object(llm_client, "_call_provider_raw", return_value=raw):
         resp = await llm_client.generate_schedule_with_retry(req, candidates)
     assert resp.tripName == "부산 카페 1일 코스"
+
+
+def test_cloudy_forecast_uses_cloudy_phrase():
+    """CLOUDY 예보는 맑은 날씨가 아니라 흐린 날씨 문구를 사용한다 (#93)."""
+    desc = llm_client.build_daily_route_description("CLOUDY", [], has_forecast=True)
+    assert desc.startswith("흐린 날씨에 맞춰")
+
+
+def test_partial_forecast_dates_only_apply_to_matching_days():
+    """일부 날짜만 예보가 있으면 예보 없는 날은 계절/테마 문구를 사용한다 (#93)."""
+    req = AIScheduleRequest(
+        regionCodes=["6"],
+        startDate=date(2026, 12, 20),
+        endDate=date(2026, 12, 22),
+        placesPerDay="RELAXED",
+        themes=["CAFE"],
+        dailyWeathers=[
+            DailyWeatherInput(date=date(2026, 12, 20), condition="RAIN"),
+        ],
+    )
+    candidates = [
+        {"id": i, "name": f"장소{i}", "category": "TOUR_SPOT", "latitude": 35.15 + i * 0.002, "longitude": 129.10}
+        for i in range(1, 7)
+    ]
+    resp = llm_client.build_fallback_schedule(req=req, candidate_places=candidates, structured_routes=[])
+    assert "비 예보" in resp.dailySchedules[0].routeDescription
+    assert "계절과 테마 흐름에 맞춰" in resp.dailySchedules[1].routeDescription
+    assert "계절과 테마 흐름에 맞춰" in resp.dailySchedules[2].routeDescription
