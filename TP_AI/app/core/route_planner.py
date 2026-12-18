@@ -103,6 +103,21 @@ class RoutePlanner:
 
         return ordered
 
+    TRANSPORT_LIMITS: Dict[str, Dict[str, float]] = {
+        "WALK": {"max_km": 2.5, "max_min": 35, "decay": 1.8},
+        "PUBLIC_TRANSIT": {"max_km": 15.0, "max_min": 60, "decay": 0.7},
+        "CAR": {"max_km": 40.0, "max_min": 75, "decay": 0.25},
+    }
+
+    @classmethod
+    def get_transport_limits(cls, transport: Optional[str]) -> Dict[str, float]:
+        key = (transport or "PUBLIC_TRANSIT").strip().upper()
+        if key in ("도보", "WALK"):
+            return cls.TRANSPORT_LIMITS["WALK"]
+        if key in ("자동차", "CAR"):
+            return cls.TRANSPORT_LIMITS["CAR"]
+        return cls.TRANSPORT_LIMITS["PUBLIC_TRANSIT"]
+
     @classmethod
     def optimize_category_aware_itinerary(
         cls,
@@ -110,6 +125,7 @@ class RoutePlanner:
         travel_days: int = 1,
         spots_per_day: int = 4,
         start_anchor: Optional[Dict[str, Any]] = None,
+        transport: Optional[str] = "PUBLIC_TRANSIT",
     ) -> List[List[Dict[str, Any]]]:
         """식사 시간대 식당 배치 및 [식사 ➡️ 카페 or 컨텐츠] 자연스러운 시퀀스 & 거점 앵커링 동선 가중치 최적화"""
         if not spots:
@@ -196,6 +212,24 @@ class RoutePlanner:
                 if not candidate_pool:
                     break
 
+                limits = cls.get_transport_limits(transport)
+                max_km = limits["max_km"]
+                base_decay = limits["decay"]
+
+                # 이동수단별 구간 최대 거리(max_km) 이내 후보 우선 필터링, 부족 시 점진 확대 (이슈 #95)
+                if current_loc:
+                    for mult in (1.0, 1.5, 2.5):
+                        within_limit = [
+                            s for s in candidate_pool
+                            if cls.calculate_distance_km(
+                                current_loc["latitude"], current_loc["longitude"],
+                                s["latitude"], s["longitude"],
+                            ) <= max_km * mult
+                        ]
+                        if within_limit:
+                            candidate_pool = within_limit
+                            break
+
                 # 거리 가중치(Distance Weighting) 계산:
                 # 특히 식사 직후 방문하는 카페/컨텐츠는 이동 피로도를 줄이기 위해 식당 인접 거리 가중치 대폭 적용
                 def calculate_choice_priority(spot):
@@ -206,11 +240,11 @@ class RoutePlanner:
                         current_loc["latitude"], current_loc["longitude"],
                         spot["latitude"], spot["longitude"]
                     )
-                    
+
                     # 식사 직후 장소는 거리 페널티를 더 강하게 적용 (인접한 곳 선호)
-                    dist_decay = 0.6 if is_post_meal else 0.3
+                    dist_decay = base_decay * 1.5 if is_post_meal else base_decay
                     distance_factor = 1.0 / (1.0 + (dist_km * dist_decay))
-                    
+
                     base_score = spot.get("score", 1.0)
                     return base_score * distance_factor
 
