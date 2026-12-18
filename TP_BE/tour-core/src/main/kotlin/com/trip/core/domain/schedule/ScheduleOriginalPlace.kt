@@ -36,12 +36,18 @@ class ScheduleOriginalPlace(
     @JdbcTypeCode(SqlTypes.SMALLINT)
     @Column(name = "visit_order", nullable = false)
     override val visitOrder: Int,
-    @Column(name = "start_time")
-    override val startTime: LocalTime?,
-    @Column(name = "end_time")
-    override val endTime: LocalTime?,
+    startTime: LocalTime?,
+    endTime: LocalTime?,
     reason: String?,
 ) : ScheduleStop {
+    @Column(name = "start_time")
+    override var startTime: LocalTime? = startTime
+        protected set
+
+    @Column(name = "end_time")
+    override var endTime: LocalTime? = endTime
+        protected set
+
     /** 추천 이유. 여행 조건 변경으로 같은 순서의 문구를 다시 쓰면 새 조건 문구로 바꾼다 (이슈 #43) */
     @Column(name = "reason")
     override var reason: String? = reason
@@ -73,6 +79,11 @@ class ScheduleOriginalPlace(
 
     fun updateReason(newReason: String?) {
         reason = newReason
+    }
+
+    fun updateVisitTimes(newStartTime: LocalTime?, newEndTime: LocalTime?) {
+        startTime = newStartTime
+        endTime = newEndTime
     }
 
     fun clearMoveToNext() {
