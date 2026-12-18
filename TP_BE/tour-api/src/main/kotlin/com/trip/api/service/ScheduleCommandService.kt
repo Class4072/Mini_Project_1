@@ -216,7 +216,12 @@ class ScheduleCommandService(
                 log.info("이동 정보 저장 건너뜀, 그 사이 이동수단이 바뀜 | scheduleId={}", stops.scheduleId)
                 return@forEach
             }
-            val syncedTimes = if (syncVisitTimes) VisitTimeCalculator.computeSyncedTimesOrNull(schedule.places, legs) else null
+            val syncedTimes =
+                if (syncVisitTimes) {
+                    VisitTimeCalculator.computeSyncedTimesOrNull(schedule.places, legs)
+                } else {
+                    null
+                }
             schedule.places.forEachIndexed { index, place ->
                 val leg = legs.getOrNull(index)
                 leg?.let { place.updateMoveToNext(it.distanceMeters, it.durationMinutes, it.source) }
@@ -286,10 +291,7 @@ internal object VisitTimeCalculator {
      * 이동 시간에 맞춰 방문 시각을 순차 보정한다.
      * 자정(23:59)을 넘기는 일정이 생기면 null을 돌려줘 호출 측이 AI 원본 시각을 유지하게 한다.
      */
-    fun computeSyncedTimesOrNull(
-        places: List<ScheduleStop>,
-        legs: List<RouteLeg>,
-    ): List<Pair<LocalTime, LocalTime>>? {
+    fun computeSyncedTimesOrNull(places: List<ScheduleStop>, legs: List<RouteLeg>): List<Pair<LocalTime, LocalTime>>? {
         if (places.isEmpty()) return emptyList()
         var cursorMin = places.first().startTime?.let { it.hour * 60 + it.minute }
             ?: (DEFAULT_START_TIME.hour * 60 + DEFAULT_START_TIME.minute)
