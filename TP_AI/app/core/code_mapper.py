@@ -10,18 +10,18 @@ class CodeMapper:
         "2": "인천",
         "3": "대전",
         "4": "대구",
-        "5": "광주",
+        "5": "전남광주",
         "6": "부산",
         "7": "울산",
         "8": "세종",
         "31": "경기도",
-        "32": "강원도",
+        "32": "강원",
         "33": "충청북도",
         "34": "충청남도",
         "35": "경상북도",
         "36": "경상남도",
-        "37": "전라북도",
-        "38": "전라남도",
+        "37": "전북",
+        "38": "전남광주",
         "39": "제주",
     }
 
@@ -72,12 +72,55 @@ class CodeMapper:
         "HEALING": "휴식·힐링 (휴양/스파)",
     }
 
-    # 5. 하루 장소 수 (placesPerDay)
+    # 5. 하루 장소 수 (placesPerDay) - 화면 문구(RELAXED: 2~3, NORMAL: 4~5, PACKED: 6 이상)와 일치
     PLACES_PER_DAY_MAP: Dict[str, int] = {
         "RELAXED": 3,  # 2~3곳 여유롭게
         "NORMAL": 4,   # 4~5곳 적당히 (기본)
-        "PACKED": 5,   # 6곳 이상 알차게
+        "PACKED": 6,   # 6곳 이상 알차게
     }
+
+    PLACES_PER_DAY_RANGE: Dict[str, tuple[int, int]] = {
+        "RELAXED": (2, 3),
+        "NORMAL": (4, 5),
+        "PACKED": (6, 7),
+    }
+
+    THEME_TITLE_MAP: Dict[str, str] = {
+        "NATURE": "자연",
+        "HISTORY_CULTURE": "역사·문화",
+        "FOOD": "미식",
+        "CAFE": "카페",
+        "ACTIVITY": "액티비티",
+        "SHOPPING": "쇼핑",
+        "FESTIVAL": "축제",
+        "HEALING": "힐링",
+    }
+
+    @classmethod
+    def build_trip_title(
+        cls,
+        region_codes: Optional[List[str]],
+        region_code: Optional[str],
+        themes: Optional[List[str]],
+        theme: Optional[str],
+        days_count: int,
+    ) -> str:
+        """일정 제목을 '{지역} {핵심 테마} {N}일 코스' 형식으로 통일한다 (이슈 #101)."""
+        raw_region = (region_codes[0] if region_codes else None) or region_code or "부산"
+        region_name = cls.resolve_region_name(raw_region)
+        core_theme = "맞춤"
+        if themes:
+            first_code = themes[0].strip().upper()
+            core_theme = cls.THEME_TITLE_MAP.get(first_code, themes[0].strip())
+        elif theme and theme.strip():
+            core_theme = theme.strip().split(",")[0].strip()
+        return f"{region_name} {core_theme} {max(1, days_count)}일 코스"
+
+    @classmethod
+    def get_places_per_day_range(cls, places_per_day: Optional[str]) -> tuple[int, int]:
+        if not places_per_day:
+            return cls.PLACES_PER_DAY_RANGE["NORMAL"]
+        return cls.PLACES_PER_DAY_RANGE.get(places_per_day.strip().upper(), cls.PLACES_PER_DAY_RANGE["NORMAL"])
 
     # 6. 시작 시간 (startTime)
     START_TIME_MAP: Dict[str, str] = {

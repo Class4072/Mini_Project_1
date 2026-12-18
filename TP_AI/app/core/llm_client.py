@@ -1,4 +1,5 @@
 import time
+import re
 import json
 import asyncio
 import httpx
@@ -157,7 +158,7 @@ class LLMClient:
         overall_start = time.perf_counter()
         deadline_sec = budget_sec if budget_sec is not None else settings.LLM_TOTAL_BUDGET_SECONDS
         expected_days = max(1, (req.endDate - req.startDate).days + 1)
-        num_predict = min(3072, max(1024, expected_days * 750))
+        num_predict = min(3072, max(2048, expected_days * 750))
 
         for attempt in range(1, self.max_retries + 2):
             elapsed_overall = time.perf_counter() - overall_start
@@ -200,19 +201,30 @@ class LLMClient:
                     f"LLM 응답 수신 완료 | latency_ms={duration_ms:.2f}, raw_length={len(raw_text)}"
                 )
 
-                # 1. 응답 파싱 및 환각 검증 (여행 일수 충족 검증 포함)
+                # 1. 응답 파싱 및 환각 검증 (여행 일수·일차별 장소 수 검증 포함)
+                min_spots, max_spots = code_mapper.get_places_per_day_range(req.placesPerDay)
                 parsed_schedule = schedule_parser.parse_and_validate(
                     raw_response=raw_text,
                     candidate_places=candidate_places,
                     strict_hallucination_check=True,
                     expected_days=expected_days,
+                    min_places_per_day=min_spots,
+                    max_places_per_day=max_spots,
                 )
 
+                forecast_dates = {str(w.date) for w in (req.dailyWeathers or [])}
                 for daily in parsed_schedule.dailySchedules:
                     if not (daily.routeDescription and daily.routeDescription.strip()):
+                        day_has_forecast = str(daily.date) in forecast_dates
                         daily.routeDescription = self.build_daily_route_description(
-                            daily.weatherCondition, daily.places
+                            daily.weatherCondition,
+                            daily.places,
+                            has_forecast=day_has_forecast,
+                            transport=req.transport,
                         )
+                parsed_schedule.tripName = code_mapper.build_trip_title(
+                    req.regionCodes, req.regionCode, req.themes, req.theme, expected_days
+                )
 
                 parsed_schedule.generatedBy = "LLM"
                 app_logger.info(
@@ -288,21 +300,47 @@ class LLMClient:
                     day_candidates.append(spot)
                     seen_local.add(sid)
 
-            # 일차 후보가 부족하거나 LLM 선택 폭을 주기 위해 미사용 여유 후보 최대 2곳 보충
+            # 일차 후보가 부족하거나 LLM 선택 폭을 주기 위해 거리 상한 내 미사용 여유 후보 최대 2곳 보충 (이후 일차 예약 장소 제외 우선)
+            reserved_future_ids = {
+                str(s["id"]) for future_spots in daily_grouped[day_idx + 1 :] for s in future_spots
+            }
+            unused_pool = [
+                spot for spot in candidate_pool
+                if str(spot["id"]) not in used_place_ids
+                and str(spot["id"]) not in seen_local
+                and str(spot["id"]) not in reserved_future_ids
+            ]
+            if day_candidates and unused_pool:
+                anchor = day_candidates[-1]
+                max_km = route_planner.get_transport_limits(req.transport)["max_km"]
+                within = [
+                    s for s in unused_pool
+                    if route_planner.calculate_distance_km(
+                        anchor["latitude"], anchor["longitude"], s["latitude"], s["longitude"]
+                    ) <= max_km
+                ]
+                ordered_spare = sorted(
+                    within or unused_pool,
+                    key=lambda s: route_planner.calculate_distance_km(
+                        anchor["latitude"], anchor["longitude"], s["latitude"], s["longitude"]
+                    ),
+                )
+            else:
+                ordered_spare = unused_pool
+
             spare_added = 0
-            for spot in candidate_pool:
+            for spot in ordered_spare:
                 sid = str(spot["id"])
-                if sid not in used_place_ids and sid not in seen_local:
-                    day_candidates.append(spot)
-                    seen_local.add(sid)
-                    spare_added += 1
-                    if spare_added >= 2 and len(day_candidates) >= len(day_spots) + 2:
-                        break
+                day_candidates.append(spot)
+                seen_local.add(sid)
+                spare_added += 1
+                if spare_added >= 2 and len(day_candidates) >= len(day_spots) + 2:
+                    break
 
             if not day_candidates:
                 day_candidates = list(day_spots) or candidate_pool[:4]
 
-            day_weathers = [dw for dw in (req.dailyWeathers or []) if dw.date == date_str]
+            day_weathers = [dw for dw in (req.dailyWeathers or []) if dw.date == curr_date]
             day_req = req.model_copy(
                 update={
                     "startDate": curr_date,
@@ -313,7 +351,6 @@ class LLMClient:
 
             elapsed = time.perf_counter() - overall_start
             remaining_budget = total_budget - elapsed
-            remaining_days = max(1, total_days - day_idx)
 
             if remaining_budget < 15.0:
                 app_logger.warning(
@@ -322,19 +359,15 @@ class LLMClient:
                 )
                 day_resp = self.build_fallback_schedule(req=day_req, candidate_places=day_candidates)
             else:
-                day_budget = max(20.0, remaining_budget / remaining_days)
+                day_budget = min(35.0, remaining_budget)
                 day_resp = await self.generate_schedule_with_retry(
                     req=day_req,
                     candidate_places=day_candidates,
-                    budget_sec=min(remaining_budget, day_budget),
+                    budget_sec=day_budget,
                 )
 
             if day_resp.generatedBy == "FALLBACK":
                 any_fallback = True
-            if trip_name is None and day_resp.generatedBy == "LLM" and day_resp.tripName:
-                trip_name = day_resp.tripName
-            if weather_summary is None and day_resp.generatedBy == "LLM" and day_resp.weatherSummary:
-                weather_summary = day_resp.weatherSummary
 
             if day_resp.dailySchedules:
                 day_sched = day_resp.dailySchedules[0]
@@ -344,10 +377,17 @@ class LLMClient:
                     used_place_ids.add(str(p.placeId))
                 combined_days.append(day_sched)
 
-        if not trip_name or not weather_summary:
-            fallback_meta = self.build_fallback_schedule(req=req, candidate_places=candidate_pool)
-            trip_name = trip_name or fallback_meta.tripName
-            weather_summary = weather_summary or fallback_meta.weatherSummary
+        trip_name = code_mapper.build_trip_title(
+            req.regionCodes, req.regionCode, req.themes, req.theme, total_days
+        )
+        if req.dailyWeathers:
+            weather_summary = (
+                "기상 예보와 동선 효율을 반영하여 계절과 테마에 맞게 구성한 일정입니다."
+            )
+        else:
+            weather_summary = (
+                "기상 예보가 아직 없어 계절과 여행 테마 기준으로 구성한 일정입니다."
+            )
 
         return AIScheduleResponse(
             tripName=trip_name,
@@ -360,15 +400,22 @@ class LLMClient:
     def build_daily_route_description(
         weather_condition: str,
         day_places: List[AISchedulePlace],
+        has_forecast: bool = True,
+        transport: Optional[str] = "PUBLIC_TRANSIT",
     ) -> str:
-        """일차별 날씨와 방문 순서를 요약한 1~2문장 한국어 동선 설명 생성"""
-        cond_upper = (weather_condition or "").upper()
-        if "RAIN" in cond_upper or "비" in cond_upper:
-            weather_phrase = "비 예보에 맞춰 실내·인접 동선 위주로"
-        elif "SNOW" in cond_upper or "눈" in cond_upper:
-            weather_phrase = "눈 소식에 맞춰 이동 부담이 적은 코스로"
+        """일차별 예보 유무와 실제 구간 거리를 근거로 1~2문장 한국어 동선 설명을 생성한다 (#93, #99)."""
+        if has_forecast:
+            cond_upper = (weather_condition or "").upper()
+            if "RAIN" in cond_upper or "비" in cond_upper:
+                weather_phrase = "비 예보에 맞춰 실내·인접 동선 위주로"
+            elif "SNOW" in cond_upper or "눈" in cond_upper:
+                weather_phrase = "눈 소식에 맞춰 이동 부담이 적은 코스로"
+            elif "CLOUD" in cond_upper or "흐림" in cond_upper or "흐린" in cond_upper or "구름" in cond_upper:
+                weather_phrase = "흐린 날씨에 맞춰"
+            else:
+                weather_phrase = "맑은 날씨에 맞춰"
         else:
-            weather_phrase = "맑은 날씨를 즐기며 이동 효율이 좋은 순서로"
+            weather_phrase = "계절과 테마 흐름에 맞춰"
 
         if not day_places:
             return f"{weather_phrase} 하루 일정을 구성했습니다."
@@ -377,10 +424,23 @@ class LLMClient:
 
         first_name = day_places[0].placeName
         last_name = day_places[-1].placeName
-        return (
-            f"{weather_phrase} {first_name}부터 시작해 {last_name}까지 자연스럽게 이어지는 동선입니다. "
-            f"인접 장소 위주로 배치해 되돌아가는 구간을 줄였습니다."
-        )
+        max_leg_km = 0.0
+        for idx in range(len(day_places) - 1):
+            leg_km = route_planner.calculate_distance_km(
+                day_places[idx].latitude,
+                day_places[idx].longitude,
+                day_places[idx + 1].latitude,
+                day_places[idx + 1].longitude,
+            )
+            max_leg_km = max(max_leg_km, leg_km)
+
+        max_allowed_km = route_planner.get_transport_limits(transport)["max_km"]
+        if max_leg_km <= max_allowed_km:
+            return (
+                f"{weather_phrase} {first_name}부터 {last_name}까지 인접 장소 위주로 "
+                f"이동 부담을 줄여 구성한 동선입니다."
+            )
+        return f"{weather_phrase} {first_name}부터 {last_name}까지 주요 거점을 순서대로 둘러보는 동선입니다."
 
     def build_fallback_schedule(
         self,
@@ -413,15 +473,15 @@ class LLMClient:
             if not selected_for_day and places_pool:
                 selected_for_day = places_pool[:places_per_day]
 
-            # 가용 시간대 계산 (시작시간 ~ 최대 21:00 종료)
-            max_end_hour = 21
+            # 가용 시간대 계산 (시작시간 ~ 최대 22:30 종료)
+            max_end_hour = 22
             total_slots = len(selected_for_day)
-            
+
             curr_prev_spot = None
             total_day_dist = 0.0
 
             curr_minute = start_hour * 60
-            max_minute = max_end_hour * 60
+            max_minute = max_end_hour * 60 + 30
             # 장소당 할당 가능한 시간 (분)
             available_time = max(180, max_minute - curr_minute)
             step_slot_min = max(60, min(120, available_time // max(1, total_slots)))
@@ -438,8 +498,13 @@ class LLMClient:
                     travel_min = route_planner.estimate_travel_time_min(dist_km, req.transport)
                     total_day_dist += dist_km
 
-                start_m = min(curr_minute + travel_min, max_minute - 30)
-                stay_m = max(30, min(90, step_slot_min - travel_min))
+                cat_str = str(spot.get("category", "")).upper()
+                is_meal = cat_str == "RESTAURANT" or any(k in cat_str for k in ["식당", "맛집", "음식", "미식"])
+                min_stay = 60 if is_meal else 45
+                desired_stay = max(min_stay, min(90, step_slot_min))
+
+                start_m = min(curr_minute + travel_min, max_minute - min_stay)
+                stay_m = desired_stay
                 end_m = min(start_m + stay_m, max_minute)
 
                 start_t = f"{start_m // 60:02d}:{start_m % 60:02d}"
@@ -477,25 +542,36 @@ class LLMClient:
                     )
                 )
 
+            date_str = curr_date.strftime("%Y-%m-%d")
+            forecast_dates = {str(w.date) for w in (req.dailyWeathers or [])}
+            has_forecast = date_str in forecast_dates
             daily_schedules.append(
                 AIDailySchedule(
                     day=day_idx,
-                    date=curr_date.strftime("%Y-%m-%d"),
+                    date=date_str,
                     weatherCondition=weather_condition,
                     routeDescription=self.build_daily_route_description(
-                        weather_condition, day_places
+                        weather_condition,
+                        day_places,
+                        has_forecast=has_forecast,
+                        transport=req.transport,
                     ),
                     totalDayDistanceKm=round(total_day_dist, 2),
                     places=day_places,
                 )
             )
 
-        region_name = code_mapper.resolve_region_name(req.regionCodes[0] if req.regionCodes else (req.regionCode or "부산"))
-        trip_name = f"{region_name} 맞춤 여행 {days_count}일 코스"
-        weather_summary = (
-            f"여행 기간 기상 예보를 종합 반영하여 지그재그 이동 없는 최단 동선과 "
-            f"날씨 맞춤형 장소 위주로 구성된 안전한 일정입니다."
+        trip_name = code_mapper.build_trip_title(
+            req.regionCodes, req.regionCode, req.themes, req.theme, days_count
         )
+        if req.dailyWeathers:
+            weather_summary = (
+                "기상 예보와 동선 효율을 반영하여 계절과 테마에 맞게 구성한 일정입니다."
+            )
+        else:
+            weather_summary = (
+                "기상 예보가 아직 없어 계절과 여행 테마 기준으로 구성한 일정입니다."
+            )
 
         return AIScheduleResponse(
             tripName=trip_name,

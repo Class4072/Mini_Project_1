@@ -14,21 +14,24 @@ class PromptBuilder:
         "[작성 원칙]\n"
         "1. 반드시 전달받은 후보 장소 목록(Candidate Places) 내에서만 선택하십시오. (환각 금지)\n"
         "2. 날씨가 우천(RAIN)일 경우 반드시 실내 장소 및 비 풍경이 좋은 장소 위주로 배치하고, 추천 사유에 날씨 팁을 명시하십시오.\n"
-        "3. 점심 시간(12:00~13:30)과 저녁 시간(18:00~19:30)에는 반드시 음식점이 배치되어야 하며, "
+        "3. 점심 시간(12:00~13:30)과 저녁 시간(18:00~19:30)에는 반드시 음식점이 배치되어야 하며, 식사 장소는 최소 60분 이상 체류 시간을 확보하십시오. "
         "식사 직후에는 멀리 이동하지 않고 인근의 [카페/디저트] 또는 [산책/전시 등 컨텐츠]가 순서대로 자연스럽게 이어지도록 설계하십시오.\n"
         "4. 전체 여행 기간 동안 한 번 방문한 장소는 다른 날짜나 단계에 중복하여 재방문하지 마십시오. (각 장소 중복 방문 금지)\n"
         "5. 각 일차(dailySchedules[])의 routeDescription에는 당일 날씨와 방문 순서의 이유를 담은 1~2문장의 자연스러운 한국어 동선 설명을 반드시 작성하고, routeDescription·추천 사유(reason)·날씨 총평(weatherSummary)에는 'SUNNY', 'CLOUDY', 'RAIN', 'SNOW' 같은 영문 날씨 코드를 그대로 쓰지 말고 반드시 '맑은', '흐린', '비 오는', '눈 오는' 등 자연스러운 한국어 표현만 사용하십시오.\n"
-        "6. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.\n\n"
+        "6. 일몰 시각 이후에는 야외 자연·전망·야외 레저 대신 실내 명소·식당·카페를 배치하고, 동행 유형(아이·부모님 등)에 맞는 안전하고 무리 없는 동선을 구성하십시오.\n"
+        "7. tripName은 반드시 '{지역} {핵심 테마} {N}일 코스' 형식(예: '부산 미식 2일 코스')으로만 작성하고, 날짜(YYYY-MM-DD)·날씨·계절 단어는 제목에 넣지 마십시오.\n"
+        "8. weatherSummary와 routeDescription에는 입력 예보가 없을 때 '예보'라는 표현을 쓰지 말고, 장소 근거가 없는 해안·전망 수식어나 이동 거리가 긴 구간에 '인접', '되돌아가는 구간 없이' 같은 사실과 다른 표현을 쓰지 마십시오.\n"
+        "9. 출력 형식은 다른 설명(인사말, 마크다운 등) 없이 반드시 순수한 JSON 형식만 반환하십시오.\n\n"
         "[JSON 스키마 규격]\n"
         "{\n"
-        '  "tripName": "비 오는 가을 부산 감성 힐링 1일 코스",\n'
-        '  "weatherSummary": "강수확률 80% 우천 예보로 전 일정 실내 문화 및 오션뷰 카페 중심 구성",\n'
+        '  "tripName": "{지역} {핵심 테마} {N}일 코스",\n'
+        '  "weatherSummary": "{기간 날씨 조건과 동선 특징을 요약한 한 문장}",\n'
         '  "dailySchedules": [\n'
         "    {\n"
         '      "day": 1,\n'
-        '      "date": "2026-10-25",\n'
-        '      "weatherCondition": "RAIN",\n'
-        '      "routeDescription": "비 예보에 맞춰 오전엔 실내 전시를 둘러보고, 점심 이후 인접 카페로 이동해 되돌아가는 구간 없이 일정을 마무리해요.",\n'
+        '      "date": "YYYY-MM-DD",\n'
+        '      "weatherCondition": "SUNNY",\n'
+        '      "routeDescription": "{당일 날씨와 방문 순서의 이유를 담은 1~2문장 한국어 동선 설명}",\n'
         '      "places": [\n'
         "        {\n"
         '          "step": 1,\n'
@@ -49,6 +52,35 @@ class PromptBuilder:
     )
 
     @classmethod
+    def _season_and_sunset(cls, travel_date) -> tuple[str, str]:
+        month = travel_date.month
+        if month in (3, 4, 5):
+            return "봄", "18:45"
+        if month in (6, 7, 8):
+            return "여름", "19:35"
+        if month in (9, 10, 11):
+            return "가을", "17:45"
+        return "겨울", "17:15"
+
+    @classmethod
+    def _transport_constraint_text(cls, transport: Optional[str]) -> str:
+        t = (transport or "PUBLIC_TRANSIT").strip().upper()
+        if t in ("WALK", "도보"):
+            return "구간당 최대 2.5km·35분 이내 인접 도보 동선"
+        if t in ("CAR", "자동차"):
+            return "구간당 최대 40km·75분 이내 이동"
+        return "구간당 최대 15km·60분 이내 대중교통 동선"
+
+    @classmethod
+    def _companion_safety_text(cls, companion_type: Optional[str]) -> Optional[str]:
+        c = (companion_type or "").strip().upper()
+        if c == "FAMILY_WITH_KIDS":
+            return "아이 동반: 야간 야외 활동 및 패러글라이딩·서핑·번지 등 고위험 레저는 제외하고 안전한 체험·실내 위주 배치"
+        if c == "FAMILY_WITH_PARENTS":
+            return "부모님 동반: 장거리 도보·급경사·30분짜리 짧은 식사는 피하고 식사 최소 60분 이상 여유롭게 배치"
+        return None
+
+    @classmethod
     def build_user_prompt(
         cls,
         req: AIScheduleRequest,
@@ -56,17 +88,21 @@ class PromptBuilder:
         error_feedback: Optional[str] = None,
     ) -> str:
         """User Prompt 빌더: 날씨, 여행 조건, 후보 장소 주입 및 오류 피드백 반영"""
-        
+
         # 1. 02_요청 데이터 명세 초안 코드값 해석
         region_name = code_mapper.resolve_region_name(req.regionCodes[0] if req.regionCodes else (req.regionCode or "부산"))
         companion_name, companion_tags = code_mapper.get_companion_info(
             req.companionType,
             req.travelerCount or req.personCount or 2
         )
-        transport_desc = code_mapper.TRANSPORT_MAP.get(req.transport or req.transportation or "PUBLIC_TRANSIT", req.transport or "대중교통")
+        transport_raw = req.transport or req.transportation or "PUBLIC_TRANSIT"
+        transport_desc = code_mapper.TRANSPORT_MAP.get(transport_raw, transport_raw)
+        transport_limit = cls._transport_constraint_text(transport_raw)
         themes_desc = code_mapper.get_theme_descriptions(req.themes) if req.themes else (req.theme or "힐링/명소")
-        spots_count = code_mapper.get_spots_per_day(req.placesPerDay)
+        min_spots, max_spots = code_mapper.get_places_per_day_range(req.placesPerDay)
         start_time_str = code_mapper.START_TIME_MAP.get(req.startTime or "NORMAL", "10:00")
+        season_name, sunset_str = cls._season_and_sunset(req.startDate)
+        companion_safety = cls._companion_safety_text(req.companionType)
 
         # 2. 날씨 정보 포매팅 (영문 코드 노출 방지를 위해 한국어 날씨명 사용)
         weather_desc_lines = []
@@ -77,7 +113,7 @@ class PromptBuilder:
                 pop_str = f", 강수확률 {w.precipitationProbability}%" if w.precipitationProbability is not None else ""
                 weather_desc_lines.append(f"- {w.date}: {weather_ko} (기온: {temp_str}{pop_str})")
         else:
-            weather_desc_lines.append("- 예보 데이터 없음 (쾌적한 일반 날씨 기준)")
+            weather_desc_lines.append("- 기상 예보 데이터 없음 (예보가 없으므로 weatherSummary·routeDescription에 '예보'나 '맑은 날씨 예보'를 언급하지 말고 계절·테마 기준으로만 설명하십시오)")
 
         # 3. 후보 장소 목록 포매팅 (토큰 다이어트: 설명문 60자 요약 및 좌표 소수점 4자리 정규화)
         candidates_formatted = []
@@ -98,13 +134,15 @@ class PromptBuilder:
         prompt_parts = [
             f"### [여행 요청 조건 (02_요청 데이터 명세 기반)]",
             f"- 대상 지역: {region_name} (입력코드: {req.regionCodes or req.regionCode})",
-            f"- 여행 기간: {req.startDate} ~ {req.endDate} (총 {travel_days}일간 여행 - dailySchedules 배열에 day 1부터 day {travel_days}까지 총 {travel_days}개의 일차 객체를 반드시 빠짐없이 생성하십시오)",
+            f"- 여행 기간: {req.startDate} ~ {req.endDate} (총 {travel_days}일간, Day 1부터 Day {travel_days}까지 빠짐없이 생성하십시오. 계절: {season_name}, 예상 일몰: 약 {sunset_str} — 일몰 이후 야외 자연·레저 배치 금지)",
             f"- 동행 유형: {companion_name} ({req.travelerCount or req.personCount or 2}인, 태그: {', '.join(companion_tags)})",
-            f"- 이동 수단: {transport_desc}",
+            f"- 이동 수단: {transport_desc} ({transport_limit})",
             f"- 여행 테마: {themes_desc}",
-            f"- 하루 일정 밀도: 하루 약 {spots_count}곳 권장 ({req.placesPerDay or 'NORMAL'})",
+            f"- 하루 일정 밀도: 하루 {min_spots}~{max_spots}곳 (반드시 일차별 {min_spots}~{max_spots}곳 범위 준수, {req.placesPerDay or 'NORMAL'})",
             f"- 첫 일정 시작 시각: {start_time_str}부터 시작하여 21:00경 종료 ({req.startTime or 'NORMAL'})",
         ]
+        if companion_safety:
+            prompt_parts.append(f"- 동행 안전·체력 수칙: {companion_safety}")
 
         # 거점 앵커링 정보가 있을 경우 주입
         if req.startLocationName:
