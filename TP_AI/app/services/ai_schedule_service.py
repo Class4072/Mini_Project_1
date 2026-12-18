@@ -182,18 +182,49 @@ class AIScheduleService:
         cafes.sort(key=lambda s: s["score"], reverse=True)
         contents.sort(key=lambda s: s["score"], reverse=True)
 
-        # 식사/카페/명소별 여유 있는 슬롯 확보
+        # 식사/카페/명소별 여유 있는 슬롯 확보 (출발 거점 또는 최고점 장소 기준 이동수단 반경 내 우선 선별, 이슈 #95)
         n_rest = max(6, travel_days * 3)
         n_cafe = max(4, travel_days * 2)
         n_content = max(8, travel_days * 4)
 
-        candidate_pool = restaurants[:n_rest] + cafes[:n_cafe] + contents[:n_content]
+        anchor_lat, anchor_lon = start_lat, start_lon
+        if (anchor_lat is None or anchor_lon is None) and scored_spots:
+            top_spot = max(scored_spots, key=lambda s: s["score"])
+            anchor_lat, anchor_lon = top_spot["latitude"], top_spot["longitude"]
+
+        max_km = route_planner.get_transport_limits(req.transport)["max_km"]
+
+        def pick_within_radius(pool: list, limit: int) -> list:
+            if not pool or anchor_lat is None or anchor_lon is None:
+                return pool[:limit]
+            picked: list = []
+            picked_ids: set = set()
+            for mult in (1.0, 2.0, 4.0, None):
+                for s in pool:
+                    if s["id"] in picked_ids:
+                        continue
+                    if mult is None:
+                        picked.append(s)
+                        picked_ids.add(s["id"])
+                    else:
+                        dist = route_planner.calculate_distance_km(anchor_lat, anchor_lon, s["latitude"], s["longitude"])
+                        if dist <= max_km * mult:
+                            picked.append(s)
+                            picked_ids.add(s["id"])
+                    if len(picked) >= limit:
+                        return picked
+            return picked
+
+        picked_rest = pick_within_radius(restaurants, n_rest)
+        picked_cafe = pick_within_radius(cafes, n_cafe)
+        picked_content = pick_within_radius(contents, n_content)
+        candidate_pool = picked_rest + picked_cafe + picked_content
         if not candidate_pool:
             candidate_pool = scored_spots[:30]
 
         app_logger.info(
             f"📊 후보 장소 풀 구성 완료: 총 {len(candidate_pool)}개 "
-            f"(식당 {len(restaurants[:n_rest])}, 카페 {len(cafes[:n_cafe])}, 컨텐츠 {len(contents[:n_content])})"
+            f"(식당 {len(picked_rest)}, 카페 {len(picked_cafe)}, 컨텐츠 {len(picked_content)}, 반경기준={max_km}km)"
         )
 
         # 4. 카테고리 제약조건 및 동선 최적화 (AI.md 4.1)

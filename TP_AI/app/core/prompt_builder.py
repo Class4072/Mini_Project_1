@@ -132,7 +132,7 @@ class PromptBuilder:
         prompt_parts = [
             f"### [여행 요청 조건 (02_요청 데이터 명세 기반)]",
             f"- 대상 지역: {region_name} (입력코드: {req.regionCodes or req.regionCode})",
-            f"- 여행 기간: {req.startDate} ~ {req.endDate} (총 {travel_days}일간, 계절: {season_name}, 예상 일몰: 약 {sunset_str} — 일몰 이후 야외 자연·레저 배치 금지)",
+            f"- 여행 기간: {req.startDate} ~ {req.endDate} (총 {travel_days}일간, Day 1부터 Day {travel_days}까지 빠짐없이 생성하십시오. 계절: {season_name}, 예상 일몰: 약 {sunset_str} — 일몰 이후 야외 자연·레저 배치 금지)",
             f"- 동행 유형: {companion_name} ({req.travelerCount or req.personCount or 2}인, 태그: {', '.join(companion_tags)})",
             f"- 이동 수단: {transport_desc} ({transport_limit})",
             f"- 여행 테마: {themes_desc}",
