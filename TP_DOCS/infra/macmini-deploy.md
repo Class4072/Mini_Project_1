@@ -50,7 +50,8 @@ cd ~/Project/Mini_Project_1
 ./scripts/deploy-macmini.sh develop
 ```
 
-스크립트가 하는 일: `develop` 최신 받기 → 커밋 SHA 태그(`tp-*:<sha>`)로 이미지 빌드 → 같은 이미지에 `dev` 태그 → `docker compose up -d` 로 교체.
+스크립트가 하는 일: `TP_BE/.env` 확인 → `develop` 최신 받기 → 커밋 SHA 태그(`tp-*:<sha>`)로 이미지 빌드 → 같은 이미지에 `dev` 태그 → `docker compose up -d` 로 교체.
+`TP_BE/.env` 확인(`scripts/lib/check-be-env.sh`): `SHARE_BASE_URL` 키가 없거나 비었거나, `http(s)://` 형식이 아니거나, `localhost`·`127.0.0.1` 을 가리키면 git·이미지·컨테이너를 바꾸지 않고 이유만 출력한 뒤 멈춥니다(값은 출력하지 않음). 빠지면 BE 가 오류 없이 localhost 공유 링크를 내보내기 때문입니다. 자동 배포도 같은 함수로 확인하고, 걸리면 `failed_sha` 에 적지 않고 건너뛰므로 `.env` 를 고치면 다음 실행에서 배포됩니다.
 브랜치를 원격에 push 하기 전에는 그 브랜치로 실행할 수 없습니다 (`git fetch origin <브랜치>` 단계에서 실패).
 특정 커밋까지만 배포하려면 `./scripts/deploy-macmini.sh develop <sha>` (그 커밋이 `origin/develop` 에 포함돼 있어야 하고, `git pull` 대신 `git merge --ff-only <sha>`).
 
@@ -84,7 +85,7 @@ TAG=<이전 sha> docker compose up -d     # 빌드 없이 해당 태그로 교�
 
 1. 실행 중인 스크립트를 `$STATE_DIR/run.sh` 로 복사해서 다시 실행합니다 (배포 중 `git pull` 이 실행 중인 파일을 덮어써도 깨지지 않게).
 2. `$STATE_DIR/lock` 으로 동시 실행을 막습니다. 60분보다 오래된 잠금은 지우고 로그를 남깁니다.
-3. 사전 조건: colima 가 실행 중이고(꺼져 있어도 켜지 않음), 저장소가 `develop` 이고 커밋 안 된 변경이 없을 것. 안 맞으면 **아무것도 바꾸지 않고** 건너뜁니다.
+3. 사전 조건: colima 가 실행 중이고(꺼져 있어도 켜지 않음), 저장소가 `develop` 이고 커밋 안 된 변경이 없고, `TP_BE/.env` 확인(위 "배포")을 통과할 것. 안 맞으면 **아무것도 바꾸지 않고** 건너뜁니다.
 4. `git fetch` 로 `origin/develop` SHA 를 받아 `$STATE_DIR/deployed_sha` 와 비교합니다. 이 파일이 없으면 지금 떠 있는 fe 컨테이너의 이미지 태그로 만듭니다.
 5. 같으면 조용히 끝납니다 (하루 한 번 "살아 있음" 로그).
 6. `$STATE_DIR/failed_sha` 와 같은 SHA 는 다시 시도하지 않습니다. 새 커밋이 오면 자연히 풀립니다.

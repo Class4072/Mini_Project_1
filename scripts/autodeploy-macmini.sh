@@ -109,6 +109,16 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 clear_once precond
 
+# 컨테이너를 올리기 전에 TP_BE/.env 확인. .env 문제는 커밋 탓이 아니므로 failed_sha 에 적지 않고,
+# 고치면 다음 실행에서 바로 배포된다. 같은 이유는 한 번만 로그에 남긴다.
+# shellcheck source=lib/check-be-env.sh
+source "$REPO_DIR/scripts/lib/check-be-env.sh"
+if ! check_share_base_url "$REPO_DIR/TP_BE/.env"; then
+  log_once beenv ERROR "배포 안 함: $CHECK_BE_ENV_REASON"
+  exit 0
+fi
+clear_once beenv
+
 # ---- 공통 함수 ----
 full_sha() { git rev-parse --verify -q "$1^{commit}" || true; }
 
