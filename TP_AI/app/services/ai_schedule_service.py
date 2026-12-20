@@ -72,22 +72,7 @@ class AIScheduleService:
             f"period={req.startDate}~{req.endDate}({travel_days}일), companion={companion_name}, themes={themes_text}"
         )
 
-        # 1. 날씨 정보 처리 (BE 전달값 우선 사용, 없으면 DB weather_forecasts 조회 없이 계절 기반 Fallback 추정)
-        if not req.dailyWeathers:
-            generated_weathers = []
-            for d_idx in range(travel_days):
-                curr_d = req.startDate + timedelta(days=d_idx)
-                wb = weather_advisor.generate_weather_briefing(primary_region, curr_d)
-                generated_weathers.append(
-                    DailyWeatherInput(
-                        date=curr_d,
-                        condition="RAIN" if "비" in wb.get("expected_weather", "") else "SUNNY",
-                        temp=float(wb.get("avg_temp", 20.0)),
-                        precipitationProbability=70 if "비" in wb.get("expected_weather", "") else 10,
-                    )
-                )
-            req.dailyWeathers = generated_weathers
-
+        # 1. 날씨 정보 처리: BE가 전달한 실제 기상 예보만 사용한다 (없으면 빈 상태로 두어 허위 예보 문구 방지, 이슈 #93/#99)
         is_any_rain = any(
             "RAIN" in (w.condition or "").upper() or "비" in (w.condition or "")
             for w in (req.dailyWeathers or [])
@@ -259,10 +244,18 @@ class AIScheduleService:
         compressed_candidates = ordered_candidates[:max_prompt_candidates]
 
         # 5. LLM 프롬프트 빌드 & 응답 파싱 및 자체 복구 (Self-Correction / Fallback)
-        final_schedule = await llm_client.generate_schedule_with_retry(
-            req=req,
-            candidate_places=compressed_candidates,
-        )
+        # 3일 이상 다일 일정은 일차별로 분할 호출해 55~75초 단일 타임아웃을 방지한다 (이슈 #100)
+        if travel_days >= 3 and len(daily_grouped) >= 3:
+            final_schedule = await llm_client.generate_multi_day_schedule(
+                req=req,
+                daily_grouped=daily_grouped,
+                candidate_pool=candidate_pool,
+            )
+        else:
+            final_schedule = await llm_client.generate_schedule_with_retry(
+                req=req,
+                candidate_places=compressed_candidates,
+            )
 
         return final_schedule
 
