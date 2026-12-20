@@ -336,9 +336,10 @@ describe("ItineraryPage", () => {
     loadMapSdk.mockRejectedValue(new Error("load failed"));
     getTrip.mockResolvedValue(toTripView(MOCK_TRIP));
     renderPage();
-    expect(
-      await screen.findByText("지도를 불러오지 못했어요. 아래 타임라인에서 일정을 확인해 주세요."),
-    ).toBeInTheDocument();
+    const message = await screen.findByText(
+      "지도를 불러오지 못했어요. 아래 타임라인에서 일정을 확인해 주세요.",
+    );
+    expect(message).not.toHaveClass("messageCenter"); // 타임라인 패널을 피한 기존 위치
     fireEvent.click(card("2번 동문재래시장"));
     expect(within(popup()).getByRole("heading", { name: "동문재래시장" })).toBeInTheDocument();
   });

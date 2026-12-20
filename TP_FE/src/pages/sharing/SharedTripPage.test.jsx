@@ -82,7 +82,8 @@ describe("SharedTripPage", () => {
     loadMapSdk.mockRejectedValueOnce(new Error("load failed"));
     getSharedTrip.mockResolvedValue(MOCK_TRIP);
     renderPage();
-    expect(await screen.findByText(MAP_ERROR_MESSAGE)).toBeInTheDocument();
+    const message = await screen.findByText(MAP_ERROR_MESSAGE);
+    expect(message).toHaveClass("message", "messageCenter"); // 지도 위 패널이 없어 한가운데
     expect(screen.queryByText(/아래 타임라인/)).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "일정" })).toBeInTheDocument();
   });

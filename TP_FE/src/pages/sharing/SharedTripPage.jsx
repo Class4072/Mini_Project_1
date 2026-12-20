@@ -110,6 +110,7 @@ function SharedTripView({ trip }) {
                 mapType="roadmap"
                 readOnly
                 errorMessage={MAP_ERROR_MESSAGE}
+                centerMessage
               />
             </ErrorBoundary>
           </div>
