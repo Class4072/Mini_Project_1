@@ -1,8 +1,6 @@
 package com.trip.api.service
 
 import com.trip.api.client.AiDailyWeather
-import com.trip.api.client.AiRewriteDayInput
-import com.trip.api.client.AiRewritePlaceInput
 import com.trip.api.client.AiRewriteReasonsRequest
 import com.trip.api.client.AiRewriteReasonsResponse
 import com.trip.api.client.AiSchedulePlace
@@ -238,7 +236,7 @@ class TripCommandService(
             baseline = ConditionBaseline.of(trip),
             schedulePlaceIds = trip.schedulePlaceIds(),
             aiRequest =
-            rewriteRequest(
+            rewriteReasonsRequest(
                 trip,
                 TripConditionsSnapshot(command.companionType, command.travelerCount, command.transport),
                 trip.schedules.filter { it.places.isNotEmpty() },
@@ -328,9 +326,10 @@ class TripCommandService(
                     scheduleId = schedule.id,
                     schedulePlaceIds = schedule.places.map { it.id },
                     conditions = TripConditionsSnapshot.of(trip),
-                    // 조건이 바뀌면 사용자가 고친 이유도 새로 쓴다 (decisions/0027 3항)
+                    // 조건이 바뀌면 모든 이유를 새로 쓴다 (decisions/0027 3항)
                     preserveReasonSteps = emptySet(),
-                    aiRequest = rewriteRequest(trip, TripConditionsSnapshot.of(trip), listOf(schedule)),
+                    rewritesOriginal = true,
+                    aiRequest = rewriteReasonsRequest(trip, TripConditionsSnapshot.of(trip), listOf(schedule)),
                 )
             }
         if (rewritten == null) {
@@ -366,40 +365,6 @@ class TripCommandService(
         )
         return ConditionRewriteResult(allApplied, refreshJobs)
     }
-
-    // conditions로 schedules의 문구를 다시 써 달라는 요청. 장소가 있는 일차만 넘긴다 (고르는 건 호출하는 쪽).
-    // 사용자가 쓴 이유는 참고(existingReason)로 넘긴다
-    private fun rewriteRequest(
-        trip: Trip,
-        conditions: TripConditionsSnapshot,
-        schedules: List<Schedule>,
-    ): AiRewriteReasonsRequest = AiRewriteReasonsRequest(
-        companionType = conditions.companionType.name,
-        travelerCount = conditions.travelerCount,
-        transport = conditions.transport.name,
-        themes = trip.themes.map { it.name },
-        dailySchedules =
-        schedules
-            .map { schedule ->
-                AiRewriteDayInput(
-                    day = schedule.dayNumber,
-                    date = schedule.scheduleDate.toString(),
-                    weatherCondition = schedule.weatherCondition?.name ?: "SUNNY",
-                    places =
-                    schedule.places.map { place ->
-                        AiRewritePlaceInput(
-                            step = place.visitOrder,
-                            placeId = place.place.id,
-                            placeName = place.place.name,
-                            category = place.place.category.name,
-                            startTime = place.startTime?.toString(),
-                            endTime = place.endTime?.toString(),
-                            existingReason = place.reason,
-                        )
-                    },
-                )
-            },
-    )
 
     private fun forecastsOf(regionCode: String, start: LocalDate, end: LocalDate): List<DailyForecast> =
         weatherForecastRepository

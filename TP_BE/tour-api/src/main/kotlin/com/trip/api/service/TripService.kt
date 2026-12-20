@@ -95,15 +95,7 @@ class TripService(
                     val result =
                         withContext(Dispatchers.IO) { tripCommandService.applyConditionRewrite(plan, rewritten) }
                     // AI를 부르는 사이 다시 저장된 일차는 새 조건으로 비동기로 다시 쓴다 (이슈 #67)
-                    result.refreshJobs.forEach { job ->
-                        refreshService.refreshAfterEdit(
-                            job.scheduleId,
-                            job.schedulePlaceIds,
-                            job.conditions,
-                            job.preserveReasonSteps,
-                            job.aiRequest,
-                        )
-                    }
+                    result.refreshJobs.forEach(refreshService::refreshAfterEdit)
                     if (plan.transportChanged) scheduleService.refreshTripMoves(tripId, syncVisitTimes = false)
                     TripConditionChange.REWRITTEN to result.allApplied
                 }
