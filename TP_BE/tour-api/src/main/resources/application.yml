@@ -93,7 +93,8 @@ ai:
 
 app:
   share:
-    base-url: ${SHARE_BASE_URL:https://trp.com/s}
+    # 기본값은 로컬 FE 주소. 배포(맥미니)는 .env의 SHARE_BASE_URL=https://tp.ricebug.dev/s
+    base-url: ${SHARE_BASE_URL:http://localhost:5173/s}
   auth:
     jwt-secret: ${JWT_SECRET}
     access-expiration-seconds: ${JWT_ACCESS_EXPIRATION_SECONDS:1800}
