@@ -274,6 +274,7 @@ clear_once blackout
 # ---- 8b. TP_BE/.env 확인 (컨테이너를 올리기 전) ----
 # .env 문제는 커밋 탓이 아니므로 failed_sha 에 적지 않는다 → .env 를 고치면 다음 실행에서 바로 배포된다.
 # 건너뛴 develop 커밋이 바뀔 때마다 한 줄 남기고, 같은 커밋으로 반복될 때는 다시 남기지 않는다. 값은 출력하지 않는다.
+# 작업 트리를 바꾸기 전에 확인해야 함 (deploy-macmini.sh의 checkout·pull보다 앞). 뒤로 옮기면 작업 트리만 앞서가는 상태가 생김
 # shellcheck source=lib/check-be-env.sh
 source "$REPO_DIR/scripts/lib/check-be-env.sh"
 if ! check_share_base_url "$REPO_DIR/TP_BE/.env"; then
