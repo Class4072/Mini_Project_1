@@ -72,12 +72,24 @@ class CodeMapper:
         "HEALING": "휴식·힐링 (휴양/스파)",
     }
 
-    # 5. 하루 장소 수 (placesPerDay)
+    # 5. 하루 장소 수 (placesPerDay) - 화면 문구(RELAXED: 2~3, NORMAL: 4~5, PACKED: 6 이상)와 일치
     PLACES_PER_DAY_MAP: Dict[str, int] = {
         "RELAXED": 3,  # 2~3곳 여유롭게
         "NORMAL": 4,   # 4~5곳 적당히 (기본)
-        "PACKED": 5,   # 6곳 이상 알차게
+        "PACKED": 6,   # 6곳 이상 알차게
     }
+
+    PLACES_PER_DAY_RANGE: Dict[str, tuple[int, int]] = {
+        "RELAXED": (2, 3),
+        "NORMAL": (4, 5),
+        "PACKED": (6, 7),
+    }
+
+    @classmethod
+    def get_places_per_day_range(cls, places_per_day: Optional[str]) -> tuple[int, int]:
+        if not places_per_day:
+            return cls.PLACES_PER_DAY_RANGE["NORMAL"]
+        return cls.PLACES_PER_DAY_RANGE.get(places_per_day.strip().upper(), cls.PLACES_PER_DAY_RANGE["NORMAL"])
 
     # 6. 시작 시간 (startTime)
     START_TIME_MAP: Dict[str, str] = {

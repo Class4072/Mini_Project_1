@@ -26,7 +26,7 @@ class TestCodeMapperAndRoutePlanner:
         # 4. 일정 밀도 및 시작 시간
         assert code_mapper.get_spots_per_day("NORMAL") == 4
         assert code_mapper.get_spots_per_day("RELAXED") == 3
-        assert code_mapper.get_spots_per_day("PACKED") == 5
+        assert code_mapper.get_spots_per_day("PACKED") == 6
         assert code_mapper.get_start_time_hour("NORMAL") == 10
         assert code_mapper.get_start_time_hour("EARLY") == 8
         assert code_mapper.get_start_time_hour("LATE") == 11

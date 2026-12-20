@@ -183,13 +183,16 @@ class LLMClient:
                     f"LLM 응답 수신 완료 | latency_ms={duration_ms:.2f}, raw_length={len(raw_text)}"
                 )
 
-                # 1. 응답 파싱 및 환각 검증 (여행 일수 충족 검증 포함)
+                # 1. 응답 파싱 및 환각 검증 (여행 일수·일차별 장소 수 검증 포함)
                 expected_days = max(1, (req.endDate - req.startDate).days + 1)
+                min_spots, max_spots = code_mapper.get_places_per_day_range(req.placesPerDay)
                 parsed_schedule = schedule_parser.parse_and_validate(
                     raw_response=raw_text,
                     candidate_places=candidate_places,
                     strict_hallucination_check=True,
                     expected_days=expected_days,
+                    min_places_per_day=min_spots,
+                    max_places_per_day=max_spots,
                 )
 
                 for daily in parsed_schedule.dailySchedules:
@@ -294,15 +297,15 @@ class LLMClient:
             if not selected_for_day and places_pool:
                 selected_for_day = places_pool[:places_per_day]
 
-            # 가용 시간대 계산 (시작시간 ~ 최대 21:00 종료)
-            max_end_hour = 21
+            # 가용 시간대 계산 (시작시간 ~ 최대 22:30 종료)
+            max_end_hour = 22
             total_slots = len(selected_for_day)
-            
+
             curr_prev_spot = None
             total_day_dist = 0.0
 
             curr_minute = start_hour * 60
-            max_minute = max_end_hour * 60
+            max_minute = max_end_hour * 60 + 30
             # 장소당 할당 가능한 시간 (분)
             available_time = max(180, max_minute - curr_minute)
             step_slot_min = max(60, min(120, available_time // max(1, total_slots)))
@@ -319,8 +322,13 @@ class LLMClient:
                     travel_min = route_planner.estimate_travel_time_min(dist_km, req.transport)
                     total_day_dist += dist_km
 
-                start_m = min(curr_minute + travel_min, max_minute - 30)
-                stay_m = max(30, min(90, step_slot_min - travel_min))
+                cat_str = str(spot.get("category", "")).upper()
+                is_meal = cat_str == "RESTAURANT" or any(k in cat_str for k in ["식당", "맛집", "음식", "미식"])
+                min_stay = 60 if is_meal else 45
+                desired_stay = max(min_stay, min(90, step_slot_min))
+
+                start_m = min(curr_minute + travel_min, max_minute - min_stay)
+                stay_m = desired_stay
                 end_m = min(start_m + stay_m, max_minute)
 
                 start_t = f"{start_m // 60:02d}:{start_m % 60:02d}"
