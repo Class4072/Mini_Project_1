@@ -104,7 +104,7 @@ class TripService(
                             job.aiRequest,
                         )
                     }
-                    if (plan.transportChanged) scheduleService.refreshTripMoves(tripId)
+                    if (plan.transportChanged) scheduleService.refreshTripMoves(tripId, syncVisitTimes = false)
                     TripConditionChange.REWRITTEN to result.allApplied
                 }
             }

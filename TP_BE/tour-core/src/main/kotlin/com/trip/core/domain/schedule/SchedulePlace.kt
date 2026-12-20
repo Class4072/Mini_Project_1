@@ -35,15 +35,21 @@ class SchedulePlace(
     @JdbcTypeCode(SqlTypes.SMALLINT)
     @Column(name = "visit_order", nullable = false)
     override val visitOrder: Int,
-    @Column(name = "start_time")
-    override val startTime: LocalTime?,
-    @Column(name = "end_time")
-    override val endTime: LocalTime?,
+    startTime: LocalTime?,
+    endTime: LocalTime?,
     reason: String?,
     /** 사용자가 쓴 장소 메모 (V3). AI는 채우지 않는다. */
     @Column(name = "memo")
     val memo: String? = null,
 ) : ScheduleStop {
+    @Column(name = "start_time")
+    override var startTime: LocalTime? = startTime
+        protected set
+
+    @Column(name = "end_time")
+    override var endTime: LocalTime? = endTime
+        protected set
+
     @Column(name = "reason")
     override var reason: String? = reason
         protected set
@@ -69,6 +75,11 @@ class SchedulePlace(
 
     fun updateReason(newReason: String?) {
         reason = newReason
+    }
+
+    fun updateVisitTimes(newStartTime: LocalTime?, newEndTime: LocalTime?) {
+        startTime = newStartTime
+        endTime = newEndTime
     }
 
     fun updateMoveToNext(distanceMeters: Int, durationMinutes: Int, source: MoveSource) {
