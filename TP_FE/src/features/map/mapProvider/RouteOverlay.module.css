@@ -24,6 +24,10 @@
   cursor: pointer;
 }
 
+.markerReadOnly {
+  cursor: default;
+}
+
 .marker:focus:not(:focus-visible),
 .expand:focus:not(:focus-visible) {
   outline: none;

@@ -89,6 +89,7 @@ describe("ItineraryPage", () => {
     await waitFor(() => expect(handle().setRoute).toHaveBeenCalled());
 
     const route = lastRoute();
+    expect(route.readOnly).toBe(false); // 편집 화면 마커는 누를 수 있다
     expect(route.stops.map((s) => s.name)).toEqual([
       "용두암",
       "동문재래시장",
@@ -308,7 +309,9 @@ describe("ItineraryPage", () => {
     expect(
       await screen.findByRole("heading", { name: "이 일정을 볼 권한이 없어요" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("다른 브라우저나 기기에서 만든 일정은 열 수 없어요.")).toBeInTheDocument();
+    expect(
+      screen.getByText("다른 브라우저나 기기에서 만든 일정은 열 수 없어요."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "다시 시도" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "TP에서 나도 일정 만들기" }));
     expect(screen.getByRole("heading", { name: "메인" })).toBeInTheDocument();

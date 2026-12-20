@@ -83,7 +83,8 @@ export function createMap(container, { center, level, zoomControl = true }) {
     },
 
     // 일차 동선(번호 마커·이름표·선·구간 칩)을 다시 그린다. 지도 범위는 바꾸지 않는다(fitRoute).
-    // route: { stops, selectedStep, expandableStep, onMarkerClick(step), onExpand(step) }
+    // route: { stops, selectedStep, expandableStep, onMarkerClick(step), onExpand(step), readOnly }
+    // readOnly 면 마커를 누를 수 없게(클릭·손가락 커서 없음) 그린다.
     setRoute(route) {
       clearRoute();
       routeStops = route.stops;

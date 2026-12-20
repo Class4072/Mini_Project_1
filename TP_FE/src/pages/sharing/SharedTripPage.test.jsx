@@ -2,10 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
 import { toTripView } from "../../features/itinerary/toTripView";
-import { createMap } from "../../features/map/mapProvider";
+import { createMap, loadMapSdk } from "../../features/map/mapProvider";
 import { getSharedTrip } from "../../features/sharing/shareApi";
 import { ShareExpiredError, ShareNotFoundError } from "../../features/sharing/shareErrors";
-import SharedTripPage, { CREATE_MY_TRIP_LABEL } from "./SharedTripPage";
+import SharedTripPage, { CREATE_MY_TRIP_LABEL, MAP_ERROR_MESSAGE } from "./SharedTripPage";
 
 jest.mock("../../features/map/mapProvider");
 jest.mock("../../features/sharing/shareApi");
@@ -47,6 +47,7 @@ describe("SharedTripPage", () => {
     getSharedTrip.mockReturnValue(new Promise(() => {}));
     renderPage();
     expect(screen.getByRole("status")).toHaveTextContent("공유된 일정을 불러오는 중이에요");
+    expect(screen.getByRole("main")).toHaveClass("fluid");
     expect(getSharedTrip).toHaveBeenCalledWith(TOKEN);
   });
 
@@ -74,6 +75,16 @@ describe("SharedTripPage", () => {
     expect(route.stops.map((s) => s.step)).toEqual(view.days[0].places.map((_, i) => i + 1));
     expect(route.selectedStep).toBeNull();
     expect(route.expandableStep).toBeNull();
+    expect(route.readOnly).toBe(true);
+  });
+
+  it("지도를 못 불러오면 공유 화면 배치에 맞는 문구를 보이고 목록은 그대로 쓴다", async () => {
+    loadMapSdk.mockRejectedValueOnce(new Error("load failed"));
+    getSharedTrip.mockResolvedValue(MOCK_TRIP);
+    renderPage();
+    expect(await screen.findByText(MAP_ERROR_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText(/아래 타임라인/)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "일정" })).toBeInTheDocument();
   });
 
   it("일차를 바꾸면 그 일차 동선을 지도에 그린다", async () => {
@@ -116,6 +127,8 @@ describe("SharedTripPage", () => {
     expect(
       await screen.findByRole("heading", { name: "공유 링크를 찾을 수 없어요" }),
     ).toBeInTheDocument();
+    // 좁은 화면(390px)에서 넘치지 않게 최소 너비 없는 상태 화면을 쓴다
+    expect(screen.getByRole("main")).toHaveClass("fluid");
     fireEvent.click(screen.getByRole("button", { name: CREATE_MY_TRIP_LABEL }));
     expect(await screen.findByRole("heading", { name: "메인" })).toBeInTheDocument();
   });

@@ -18,6 +18,8 @@ const DEFAULT_TITLE = "TP";
 // 지도 위에 패널이 없으므로 여백은 고정값. 오른쪽은 확대·축소 버튼 자리.
 const MAP_INSETS = { top: 32, right: 72, bottom: 32, left: 32 };
 const getMapInsets = () => MAP_INSETS;
+// 넓은 화면은 목록이 지도 오른쪽, 좁은 화면은 아래라 방향을 말하지 않는다.
+export const MAP_ERROR_MESSAGE = "지도를 불러오지 못했어요. 일정 목록에서 장소를 확인해 주세요.";
 
 // 마커 번호는 화면 순서대로. 공유 화면은 읽기 전용이라 선택·펼치기·편집이 없다.
 function toStops(day) {
@@ -106,6 +108,8 @@ function SharedTripView({ trip }) {
                 panRequest={null}
                 getInsets={getMapInsets}
                 mapType="roadmap"
+                readOnly
+                errorMessage={MAP_ERROR_MESSAGE}
               />
             </ErrorBoundary>
           </div>
@@ -145,10 +149,12 @@ function SharedTripContent() {
     </Button>
   );
 
-  if (status === "loading") return <StatusScreen title="공유된 일정을 불러오는 중이에요" busy />;
+  if (status === "loading")
+    return <StatusScreen fluid title="공유된 일정을 불러오는 중이에요" busy />;
   if (status === "notFound") {
     return (
       <StatusScreen
+        fluid
         title="공유 링크를 찾을 수 없어요"
         description="주소가 잘못되었거나 공유가 취소된 일정이에요."
       >
@@ -159,6 +165,7 @@ function SharedTripContent() {
   if (status === "expired") {
     return (
       <StatusScreen
+        fluid
         title="공유 기간이 끝난 링크예요"
         description="공유한 사람에게 새 링크를 요청해 주세요."
       >
@@ -169,6 +176,7 @@ function SharedTripContent() {
   if (status === "error" || !trip) {
     return (
       <StatusScreen
+        fluid
         title="일정을 불러오지 못했어요"
         description="네트워크 상태를 확인하고 다시 시도해 주세요."
       >
@@ -180,7 +188,7 @@ function SharedTripContent() {
   if (!trip.isCompleted) {
     const copy = NOT_COMPLETED_COPY[trip.status] ?? UNAVAILABLE_COPY;
     return (
-      <StatusScreen title={copy.title} description={copy.description}>
+      <StatusScreen fluid title={copy.title} description={copy.description}>
         {copy.retry && <Button onClick={retry}>다시 불러오기</Button>}
         {homeButton}
       </StatusScreen>

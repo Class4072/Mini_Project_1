@@ -8,6 +8,12 @@
   background-color: var(--color-map-water);
 }
 
+/* 좁은 화면(공유 화면): 최소 너비 없이 카드가 화면 폭을 넘지 않게 */
+.fluid {
+  min-width: 0;
+  padding: 24px 16px;
+}
+
 .card {
   display: flex;
   flex-direction: column;
@@ -50,4 +56,14 @@
   display: flex;
   gap: 8px;
   margin-top: 12px;
+}
+
+.fluid .card {
+  width: min(440px, 100%);
+  padding: 32px 20px;
+}
+
+.fluid .actions {
+  flex-wrap: wrap;
+  justify-content: center;
 }
