@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Button from "../../components/Button/Button";
 import ErrorBoundary, { ErrorFallback } from "../../components/ErrorBoundary/ErrorBoundary";
 import { TRIP_STATUS } from "../../features/itinerary/itineraryLabels";
 import { getRegionView } from "../../features/itinerary/regionView";
+import { useDescriptionRefresh } from "../../features/itinerary/useDescriptionRefresh";
 import { useItineraryDraft } from "../../features/itinerary/useItineraryDraft";
 import { useSchedulePreview } from "../../features/itinerary/useSchedulePreview";
 import { useScheduleSave } from "../../features/itinerary/useScheduleSave";
@@ -62,6 +63,7 @@ function ItineraryView({ trip }) {
     restoreInitial,
     applySaved,
     applyPreview,
+    applyRefreshed,
   } = useItineraryDraft(trip.days);
   // 미리보기(#41): 순서가 바뀐 일차의 시각·이동 정보를 다시 계산해 days 에 반영한다.
   // 상태(loading·error)는 비교 패널에 보인다
@@ -95,8 +97,28 @@ function ItineraryView({ trip }) {
     popupMode === "auto" ? !shouldStartPopupCollapsed(viewportWidth) : popupMode === "open";
   const getInsets = useCallback(() => measureMapInsets(screenRef.current), []);
 
-  const saveState = useScheduleSave({ days, applySaved });
+  // 저장 성공 → 그 일차 교체(applySaved) + 재조회 대기 등록(refresh.track). track 은 아래 훅이라 ref 로 부른다
+  const trackRefreshRef = useRef(null);
+  const handleSaved = useCallback(
+    (index, savedDay) => {
+      applySaved(index, savedDay);
+      trackRefreshRef.current?.(index, savedDay);
+    },
+    [applySaved],
+  );
+  const saveState = useScheduleSave({ days, applySaved: handleSaved });
   const { saving } = saveState;
+  // 저장 뒤 AI 가 비동기로 다시 쓰는 추천 이유·동선 설명을 재조회로 받는다 (#68, 결정 0035)
+  const refresh = useDescriptionRefresh({
+    tripId: trip.tripId,
+    baseDays,
+    saving,
+    applyRefreshed,
+  });
+  useEffect(() => {
+    trackRefreshRef.current = refresh.track;
+  });
+  const refreshStatus = refresh.status[dayIndex] ?? null;
   useBeforeUnload(hasChanges);
 
   const day = days[dayIndex] ?? EMPTY_DAY;
@@ -221,6 +243,7 @@ function ItineraryView({ trip }) {
             optimizing={optimizing}
             optimizeExpanded={optimizeOpen}
             onOptimize={handleToggleOptimize}
+            refreshStatus={refreshStatus}
           />
           {optimizeOpen && (
             <OptimizePanel
@@ -260,6 +283,7 @@ function ItineraryView({ trip }) {
             onCollapse={() => setPopupMode("closed")}
             onRemove={handleRemovePlace}
             removeDisabled={editLocked}
+            refreshStatus={refreshStatus}
           />
         )}
       </div>

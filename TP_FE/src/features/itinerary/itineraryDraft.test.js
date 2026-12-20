@@ -4,6 +4,7 @@ import {
   arrayMove,
   createEditState,
   editReducer,
+  mergeRefreshedDay,
   EMPTY_DRAFT,
   hasRepeatedPlaces,
   orderFromOptimized,
@@ -205,13 +206,13 @@ describe("toScheduleSaveRequest", () => {
     })),
   };
 
-  it("바뀐 일차는 시각을 빼고 placeId·reason·memo 를 지금 순서로 보낸다", () => {
+  it("바뀐 일차는 시각을 빼고 placeId·memo 를 지금 순서로 보낸다 (reason 은 서버가 관리, #68)", () => {
     const view = applyDraftToDay(withText, ["1-2", "1-1"]);
     expect(toScheduleSaveRequest(view)).toEqual({
       scheduleId: 1,
       places: [
-        { placeId: 102, reason: null, memo: "메모" },
-        { placeId: 101, reason: "추천 이유", memo: null },
+        { placeId: 102, memo: "메모" },
+        { placeId: 101, memo: null },
       ],
     });
   });
@@ -220,7 +221,6 @@ describe("toScheduleSaveRequest", () => {
     const view = applyDraftToDay(withText, undefined);
     expect(toScheduleSaveRequest(view).places[0]).toEqual({
       placeId: 101,
-      reason: "추천 이유",
       memo: null,
       startTime: "11:00",
       endTime: "11:30",
@@ -628,5 +628,68 @@ describe("동선 최적화 (#42)", () => {
           .draft,
       ).toEqual({});
     });
+  });
+});
+
+describe("저장 뒤 재조회 합치기 (refreshed, 결정 0035)", () => {
+  const withIds = (d) => ({
+    ...d,
+    places: d.places.map((p) => ({ ...p, placeId: 100 + p.step, reason: `옛 이유 ${p.step}` })),
+  });
+  const saved = { ...withIds(day(1, 3)), routeDescription: null };
+  const fresh = {
+    ...saved,
+    routeDescription: "새 설명",
+    totalMoveMinutes: 999, // 이동 정보·시각 등은 합치지 않는다
+    places: saved.places.map((p) => ({
+      ...p,
+      reason: `새 이유 ${p.step}`,
+      startTime: "23:00",
+      memo: "다른 메모",
+    })),
+  };
+
+  it("reason·routeDescription 만 uid 별로 합치고 나머지는 저장 값 그대로", () => {
+    const merged = mergeRefreshedDay(saved, fresh);
+    expect(merged.routeDescription).toBe("새 설명");
+    expect(merged.totalMoveMinutes).toBe(saved.totalMoveMinutes);
+    expect(merged.places.map((p) => p.reason)).toEqual(["새 이유 1", "새 이유 2", "새 이유 3"]);
+    expect(merged.places.map((p) => p.startTime)).toEqual(saved.places.map((p) => p.startTime));
+    expect(merged.places.every((p) => p.memo === undefined)).toBe(true);
+  });
+
+  it("placeId 순서나 일차가 다르면 null", () => {
+    const reversed = { ...fresh, places: [...fresh.places].reverse() };
+    expect(mergeRefreshedDay(saved, reversed)).toBeNull();
+    expect(mergeRefreshedDay(saved, { ...fresh, places: fresh.places.slice(1) })).toBeNull();
+    expect(mergeRefreshedDay(saved, { ...fresh, scheduleId: 9 })).toBeNull();
+    expect(mergeRefreshedDay(undefined, fresh)).toBeNull();
+  });
+
+  it("편집 중인 일차도 draft·preview·initialDays 는 그대로 두고 baseDays 의 문구만 바꾼다", () => {
+    const initial = [withIds(day(1, 3)), withIds(day(2, 2))];
+    let state = editReducer(createEditState(initial), { type: "saved", dayIndex: 0, day: saved });
+    state = editReducer(state, { type: "move", dayIndex: 0, fromIndex: 0, toIndex: 2 });
+    const draftBefore = state.draft;
+    const previewBefore = state.preview;
+
+    const next = editReducer(state, { type: "refreshed", dayIndex: 0, day: fresh });
+    expect(next.draft).toBe(draftBefore);
+    expect(next.preview).toBe(previewBefore);
+    expect(next.initialDays).toBe(initial);
+    expect(next.baseDays[0].routeDescription).toBe("새 설명");
+    expect(next.baseDays[1]).toBe(state.baseDays[1]);
+    // 화면(draft 순서)에서도 새 이유가 보인다
+    const view = applyDraft(next.baseDays, next.draft, next.initialDays, next.preview)[0];
+    expect(view.dirty).toBe(true);
+    expect(uids(view)).toEqual(["1-2", "1-3", "1-1"]);
+    expect(view.places.map((p) => p.reason)).toEqual(["새 이유 2", "새 이유 3", "새 이유 1"]);
+  });
+
+  it("합칠 수 없으면 상태를 바꾸지 않는다", () => {
+    const state = editReducer(createEditState([saved]), { type: "saved", dayIndex: 0, day: saved });
+    const reversed = { ...fresh, places: [...fresh.places].reverse() };
+    expect(editReducer(state, { type: "refreshed", dayIndex: 0, day: reversed })).toBe(state);
+    expect(editReducer(state, { type: "refreshed", dayIndex: 5, day: fresh })).toBe(state);
   });
 });
