@@ -8,6 +8,7 @@ import { applyDraft, createEditState, differsFromInitial, editReducer } from "./
 // baseDays: 마지막으로 받은(조회·저장 응답) 일정
 // applyOrder(dayIndex, order): 순서(uid[])를 통째로 바꾼다 (동선 최적화 #42 결과·최적화 전으로). 재배열만 반영된다
 // applyPreview(dayIndex, order, day): 미리보기(#41) 결과. 지금 순서와 같을 때만 반영된다 (useSchedulePreview)
+// applyRefreshed(dayIndex, day): 저장 뒤 재조회한 일차의 reason·routeDescription 만 합친다 (useDescriptionRefresh)
 export function useItineraryDraft(initialDays) {
   const [state, dispatch] = useReducer(editReducer, initialDays, createEditState);
 
@@ -44,6 +45,11 @@ export function useItineraryDraft(initialDays) {
     [],
   );
 
+  const applyRefreshed = useCallback(
+    (dayIndex, day) => dispatch({ type: "refreshed", dayIndex, day }),
+    [],
+  );
+
   return {
     days,
     baseDays: state.baseDays, // 마지막으로 저장된(받은) 일정. 비교 패널의 "기존" 합계
@@ -57,5 +63,6 @@ export function useItineraryDraft(initialDays) {
     restoreInitial,
     applySaved,
     applyPreview,
+    applyRefreshed,
   };
 }

@@ -24,9 +24,10 @@ import {
   isBacktrack,
   optimizeDayRoute,
   resetSaveScheduleMock,
+  applyMockAiRefresh,
   stayMinutes,
 } from "./scheduleApi.mock";
-import { MOCK_TRIP } from "./tripApi.mock";
+import { getMockSavedDay, MOCK_TRIP } from "./tripApi.mock";
 import { applyDraftToDay, toScheduleSaveRequest } from "./itineraryDraft";
 import { toDayView } from "./toTripView";
 
@@ -182,7 +183,51 @@ describe("scheduleApi.mock (BE 규칙 흉내)", () => {
     const reversed = [...ids].reverse();
     expect(buildSaveScheduleMockResponse(sendAll(reversed)).routeDescription).toBeNull();
     expect(buildSaveScheduleMockResponse(sendAll(reversed)).routeDescription).toBeNull();
-    expect(buildSaveScheduleMockResponse(sendAll(ids)).routeDescription).toBeNull(); // 이미 지워짐
+    // 다른 순서에서 원본 순서로 되돌리면 원본 설명·이유를 되살린다 (BE #45)
+    const restored = buildSaveScheduleMockResponse(sendAll(ids));
+    expect(restored.routeDescription).toBe(day1.routeDescription);
+    expect(restored.places.map((p) => p.reason)).toEqual(day1.places.map((p) => p.reason));
+  });
+
+  it("reason: 요청 값은 쓰지 않고 같은 장소의 지금 이유를 옮긴다. 새 장소는 null (PR #115)", () => {
+    const ids = day1.places.map((p) => p.placeId);
+    const swapped = [ids[1], ids[0], ...ids.slice(2), 3001];
+    const response = buildSaveScheduleMockResponse(
+      sendAll(swapped, () => ({ reason: "요청에 담은 옛 이유" })),
+    );
+    expect(response.places.map((p) => p.reason)).toEqual([
+      day1.places[1].reason,
+      day1.places[0].reason,
+      ...day1.places.slice(2).map((p) => p.reason),
+      null,
+    ]);
+  });
+
+  it("AI 갱신 흉내: 설명과 새 장소·위치가 바뀐 장소의 이유를 채우고, 저장된 일차를 기본 조회에 반영한다", () => {
+    const ids = day1.places.map((p) => p.placeId);
+    const swapped = [ids[1], ids[0], ...ids.slice(2)];
+    buildSaveScheduleMockResponse(sendAll(swapped));
+    expect(getMockSavedDay(101).routeDescription).toBeNull();
+    // 세대가 지난 결과는 버린다
+    expect(
+      applyMockAiRefresh({
+        scheduleId: 101,
+        generation: 0,
+        request: sendAll(swapped),
+        rewrite: [],
+      }),
+    ).toBe(false);
+    const ok = applyMockAiRefresh({
+      scheduleId: 101,
+      generation: 1,
+      request: sendAll(swapped),
+      rewrite: [true, true, false, false],
+    });
+    expect(ok).toBe(true);
+    const day = getMockSavedDay(101);
+    expect(day.routeDescription).toMatch(/^\(mock AI\)/);
+    expect(day.places[0].reason).toMatch(/^\(mock AI\)/);
+    expect(day.places[2].reason).toBe(day1.places[2].reason);
   });
 });
 

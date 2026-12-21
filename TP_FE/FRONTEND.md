@@ -155,9 +155,12 @@ TP_FE/
 - 삭제: 장소 팝업 [일정에서 삭제] (확인 창 없음, 저장 전까지 되돌리기로 복구). 선택돼 있던 장소를 지우면 다음 장소(없으면 이전 장소)를 고른다. [다른 장소로 바꾸기]는 자리만 (#39).
 - 저장(PLAN-001 `POST /api/v1/schedules`, `scheduleApi.saveSchedule`, mock 은 `scheduleApi.mock.js`):
   - 헤더 [저장]: 바뀐 일차를 하나씩 순서대로 저장. 비교 패널 [이대로 적용]: 지금 일차만 저장
-  - 요청 본문(`toScheduleSaveRequest`): PLAN-001 은 통째로 바꾸므로 `placeId`·`reason`·`memo` 를 원래 응답 값 그대로 보낸다 (빼면 지워짐). **바뀐 일차는 미리보기 결과가 있으면 그 `startTime`·`endTime` 을, 없으면 시각 없이 보낸다** (예전 순서 기준 시각이라 비워서 저장, 결정 0024). 처음 일정 그대로 되돌린 일차는 처음 시각을 보낸다
+  - 요청 본문(`toScheduleSaveRequest`): PLAN-001 은 통째로 바꾸므로 `placeId`·`memo` 를 원래 응답 값 그대로 보낸다 (memo 를 빼면 지워짐). `reason` 은 서버가 관리해 보내지 않는다 (#68, PR #115). **바뀐 일차는 미리보기 결과가 있으면 그 `startTime`·`endTime` 을, 없으면 시각 없이 보낸다** (예전 순서 기준 시각이라 비워서 저장, 결정 0024). 처음 일정 그대로 되돌린 일차는 처음 시각을 보낸다
   - 성공: 응답을 `toDayView`(toTripView 와 같은 규칙)로 바꿔 그 일차를 교체하고 그 일차 draft 를 비운다. 이동 정보·AI 동선 설명은 응답에 있으면 보이고 없으면 숨김 (결정 0015). "저장했어요" 를 몇 초 보인다 (aria-live)
-  - mock 응답은 BE 규칙을 흉내 낸다 (근거: BACKEND.md PLAN-001, PR #37): 시각이 있으면 `stayTimeMinutes` 계산, `moveToNext` 는 자동차 추정식(결정 0018, 직선거리 × 1.3, 30km/h, 분 올림, `ESTIMATE`)·마지막 장소 null, 일자 합계는 모든 구간이 있을 때만, `routeDescription` 은 장소·순서가 저장 전과 같으면 유지·다르면 null
+  - mock 응답은 BE 규칙을 흉내 낸다 (근거: BACKEND.md PLAN-001, PR #37): 시각이 있으면 `stayTimeMinutes` 계산, `moveToNext` 는 자동차 추정식(결정 0018, 직선거리 × 1.3, 30km/h, 분 올림, `ESTIMATE`)·마지막 장소 null, 일자 합계는 모든 구간이 있을 때만, `routeDescription` 은 장소·순서가 저장 전과 같으면 유지·다르면 null(원본 순서로 되돌리면 원본 설명·이유), `reason` 은 같은 장소의 지금 이유를 옮기고 새 장소는 null. 저장된 일차는 mock 일정 조회에도 반영된다
+  - 저장 뒤 재조회 (결정 0035, `useDescriptionRefresh`): 응답 `routeDescription` 이 null 인 일차는 AI 가 비동기로 다시 쓰는 중이라 3·6·10·15·25·40·60·90·120초에 일정을 다시 조회한다(`REFRESH_POLL_DELAYS_MS`). 그 일차 설명이 값으로 바뀌면 `reason`·`routeDescription` 만 합친다(reducer `refreshed`, draft·initialDays 그대로). 다시 저장함·저장 중·placeId 순서가 다름이면 결과를 버리고, 403·404·화면 이탈이면 멈추고, 탭이 숨겨지면 쉰다
+    - 표시: 기다리는 동안 동선 카드 "AI가 바뀐 순서에 맞춰 … 쓰고 있어요", 장소 팝업 "업데이트 중"(빈 이유는 "추천 이유를 쓰는 중이에요"). 끝내 못 받으면 "AI 설명을 아직 받지 못했어요. 일정은 저장됐어요."·"추천 이유 없음"
+    - mock: 저장 8초 뒤 "(mock AI)" 문구를 채운다. 콘솔 `localStorage.setItem("tp.mock.aiRefreshDelayMs", "never")` 면 채우지 않아 시간 초과를 볼 수 있다 (숫자면 지연 ms, 되돌리기: `removeItem`)
   - 알려진 제한: 미리보기 결과 없이(계산 중·실패) 저장하면 시각이 없어 체류 시간도 사라진다
   - 저장 중: 버튼 "저장 중…" 비활성, 드래그·삭제·패널 버튼 막음
   - 실패: 그 일차 draft 를 남기고 문구를 보인다 (BE `ApiResponse.message` 가 있으면 그 문구). 여러 일차 중 일부만 실패하면 성공한 일차는 반영

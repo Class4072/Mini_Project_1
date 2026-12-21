@@ -6,7 +6,8 @@ import {
   resetSaveScheduleMock,
 } from "../../features/itinerary/scheduleApi.mock";
 import { getTrip } from "../../features/itinerary/tripApi";
-import { MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
+import { getMockSavedDay, MOCK_TRIP } from "../../features/itinerary/tripApi.mock";
+import { REFRESH_POLL_DELAYS_MS } from "../../features/itinerary/useDescriptionRefresh";
 import { toDayView, toTripView } from "../../features/itinerary/toTripView";
 import { createMap, loadMapSdk } from "../../features/map/mapProvider";
 import ItineraryPage from "./ItineraryPage";
@@ -309,7 +310,7 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       expect(saveButton()).toBeDisabled();
     });
 
-    it("[저장] 은 바뀐 일차를 순서대로 저장하고, 시각은 빼고 reason·memo 는 원래 값으로 보낸다", async () => {
+    it("[저장] 은 바뀐 일차를 순서대로 저장하고, 시각·reason 은 빼고 memo 는 원래 값으로 보낸다", async () => {
       await renderReady();
       drag("101-1001", "101-1002");
       fireEvent.click(screen.getByRole("tab", { name: "3일차 · 10.12" }));
@@ -323,10 +324,10 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       const [first] = saveSchedule.mock.calls[0];
       const original = MOCK_TRIP.dailySchedules[0].places;
       expect(first.places).toEqual([
-        { placeId: 1002, reason: original[1].reason, memo: original[1].memo },
-        { placeId: 1001, reason: original[0].reason, memo: original[0].memo },
-        { placeId: 1003, reason: original[2].reason, memo: original[2].memo },
-        { placeId: 1004, reason: original[3].reason, memo: original[3].memo },
+        { placeId: 1002, memo: original[1].memo },
+        { placeId: 1001, memo: original[0].memo },
+        { placeId: 1003, memo: original[2].memo },
+        { placeId: 1004, memo: original[3].memo },
       ]);
       expect(first.places[1].memo).toBeNull();
       expect(first.places[0].memo).toBe("메모 · 고기국수 줄 서는 곳");
@@ -340,6 +341,84 @@ describe("ItineraryPage 편집 2단계 (삭제·저장)", () => {
       expect(screen.getByRole("tab", { name: "1일차 · 10.10" })).toBeInTheDocument();
       expect(moveInfos()).toHaveLength(MOCK_TRIP.dailySchedules[2].places.length - 2);
       expect(screen.queryByText("AI 동선 설명")).not.toBeInTheDocument();
+    });
+
+    it("저장 뒤 AI 문구를 기다리는 동안 '쓰고 있어요'·'업데이트 중', 재조회로 채워지면 바로 보인다 (결정 0035)", async () => {
+      jest.useFakeTimers();
+      try {
+        await renderReady();
+        drag("101-1001", "101-1002");
+        // 재조회 응답: 저장된 1일차에 AI 가 늦게 쓴 설명·이유가 들어 있다
+        getTrip.mockImplementation(async () => {
+          const savedDay = getMockSavedDay(101);
+          return toTripView({
+            ...MOCK_TRIP,
+            dailySchedules: MOCK_TRIP.dailySchedules.map((d) =>
+              d.scheduleId === 101
+                ? {
+                    ...savedDay,
+                    routeDescription: "새 동선 설명",
+                    places: savedDay.places.map((p) => ({
+                      ...p,
+                      reason: `새 이유 ${p.placeName}`,
+                    })),
+                  }
+                : d,
+            ),
+          });
+        });
+
+        fireEvent.click(screen.getByRole("button", { name: "이대로 적용" }));
+        await screen.findByText("AI가 바뀐 순서에 맞춰 동선 설명과 추천 이유를 쓰고 있어요");
+        expect(screen.getByText("업데이트 중")).toBeInTheDocument(); // 선택된 장소 팝업
+        expect(screen.queryByText("새 동선 설명")).not.toBeInTheDocument();
+
+        await act(() => jest.advanceTimersByTimeAsync(REFRESH_POLL_DELAYS_MS[0]));
+        expect(screen.getByText("새 동선 설명")).toBeInTheDocument();
+        expect(screen.getByText("새 이유 용두암")).toBeInTheDocument();
+        expect(screen.queryByText("업데이트 중")).not.toBeInTheDocument();
+        expect(
+          screen.queryByText("AI가 바뀐 순서에 맞춰 동선 설명과 추천 이유를 쓰고 있어요"),
+        ).not.toBeInTheDocument();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("AI 문구를 끝내 받지 못하면 저장됐다는 조용한 안내와 '추천 이유 없음'", async () => {
+      jest.useFakeTimers();
+      try {
+        await renderReady();
+        selectCard("1번 용두암");
+        removeSelected(); // 동문재래시장이 선택된다
+        // 재조회해도 설명이 계속 비어 있다 (AI 실패·타임아웃). 이유 칸은 비워 둔다
+        getTrip.mockImplementation(async () => {
+          const savedDay = getMockSavedDay(101);
+          return toTripView({
+            ...MOCK_TRIP,
+            dailySchedules: MOCK_TRIP.dailySchedules.map((d) =>
+              d.scheduleId === 101 ? savedDay : d,
+            ),
+          });
+        });
+        saveSchedule.mockImplementation(async (request) => {
+          const day = savedDayFor(request);
+          return { ...day, places: day.places.map((p) => ({ ...p, reason: null })) };
+        });
+
+        fireEvent.click(screen.getByRole("button", { name: "이대로 적용" }));
+        await screen.findByText("추천 이유를 쓰는 중이에요");
+        for (const ms of REFRESH_POLL_DELAYS_MS) {
+          await act(() => jest.advanceTimersByTimeAsync(ms));
+        }
+        expect(
+          screen.getByText("AI 설명을 아직 받지 못했어요. 일정은 저장됐어요."),
+        ).toBeInTheDocument();
+        expect(screen.getByText("추천 이유 없음")).toBeInTheDocument();
+        expect(screen.queryByText(/새로고침/)).not.toBeInTheDocument();
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it("[이대로 적용] 은 지금 일차만 저장하고, 이후 되돌리기는 저장된 순서로 돌아간다", async () => {

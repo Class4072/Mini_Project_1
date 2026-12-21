@@ -60,6 +60,15 @@
   font-size: 13px;
 }
 
+.refreshNote {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-secondary-soft);
+  color: var(--color-secondary);
+  font-size: 13px;
+}
+
 .description {
   display: flex;
   flex-direction: column;

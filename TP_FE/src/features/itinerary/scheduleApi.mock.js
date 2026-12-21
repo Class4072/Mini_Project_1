@@ -1,4 +1,4 @@
-import { MOCK_DELAY_MS, MOCK_TRIP } from "./tripApi.mock";
+import { MOCK_DELAY_MS, MOCK_TRIP, resetMockSavedDays, setMockSavedDay } from "./tripApi.mock";
 
 /*
  * 백엔드 없이 저장(PLAN-001)을 확인할 때 쓰는 가짜 응답 (env.useMock 이 true 일 때 scheduleApi 가 사용).
@@ -13,6 +13,12 @@ import { MOCK_DELAY_MS, MOCK_TRIP } from "./tripApi.mock";
  *   - totalMoveMinutes·totalDistanceMeters: 장소 2곳 이상이고 모든 구간이 있을 때만 합계, 아니면 null
  *   - routeDescription: 보낸 장소(placeId)·순서가 저장 전과 같으면 기존 값 유지, 다르면 null
  *     (저장 전 상태는 이 모듈 안에 기억한다. 새로고침하면 MOCK_TRIP 으로 돌아간다)
+ *   - reason: 서버가 관리한다 (PR #115, #68). 요청의 reason 은 쓰지 않고 같은 장소(앞에서부터 짝지음)의 지금 이유를
+ *     옮긴다. 새 장소는 null. 다른 순서에서 원본(MOCK_TRIP) 순서로 되돌리면 원본 이유·설명을 되살린다
+ *   - 저장 뒤 AI 갱신(@Async) 흉내: 순서가 바뀌었고 원본 복원이 아니면, 일정 시간 뒤 이 일차의 routeDescription 과
+ *     새 장소·위치가 바뀐 장소의 reason 을 "(mock AI)" 문구로 채운다. 그 사이 다시 저장하면 버린다.
+ *     저장된 일차는 getTripMock(기본 일정)에도 반영된다 (저장 뒤 재조회 확인용, 결정 0035)
+ *     지연은 브라우저 콘솔 localStorage "tp.mock.aiRefreshDelayMs": 밀리초 숫자(기본 8000), "never" 면 채우지 않음(시간 초과 확인)
  *
  * 미리보기(POST /api/v1/schedules/preview, 이슈 #41) — 근거: TP_DOCS/api/schedule-edit-rules.md 2장,
  * PR #51 (feat/41-schedule-preview) ScheduleService.previewSchedule / RoutePreviewService.isBacktrack
@@ -104,13 +110,14 @@ const toTime = (minutes) =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 const clampToDay = (minutes) => Math.min(minutes, LAST_MINUTE_OF_DAY);
 
-// 일차별 마지막 저장 상태 { placeIds, routeDescription, places: [{ placeId, startTime, endTime }] }
+// 일차별 마지막 저장 상태 { placeIds, routeDescription, places: [{ placeId, startTime, endTime, reason }], generation }
 let savedState = new Map();
-const toSavedTimes = (places) =>
-  places.map((p) => ({
+const toSavedTimes = (places, reasons = []) =>
+  places.map((p, index) => ({
     placeId: p.placeId,
     startTime: p.startTime ?? null,
     endTime: p.endTime ?? null,
+    reason: reasons[index] ?? null,
   }));
 export function resetSaveScheduleMock() {
   savedState = new Map(
@@ -119,10 +126,15 @@ export function resetSaveScheduleMock() {
       {
         placeIds: day.places.map((p) => p.placeId),
         routeDescription: day.routeDescription,
-        places: toSavedTimes(day.places),
+        places: toSavedTimes(
+          day.places,
+          day.places.map((p) => p.reason),
+        ),
+        generation: 0,
       },
     ]),
   );
+  resetMockSavedDays();
 }
 resetSaveScheduleMock();
 
@@ -161,22 +173,17 @@ function toDayResponse(schedule, places, routeDescription) {
 const findSchedule = (scheduleId) =>
   MOCK_TRIP.dailySchedules.find((day) => day.scheduleId === scheduleId);
 
-export function buildSaveScheduleMockResponse(request) {
-  const schedule = findSchedule(request.scheduleId);
-  const before = savedState.get(request.scheduleId);
-  if (!schedule || !before) return null;
+// 새 순서의 장소마다 이전 순서에서 몇 번째였는지 (새 장소 null). 같은 장소가 여러 번이면 앞에서부터 짝짓는다 (BE matchPrevious)
+function matchPrevious(before, after) {
+  const remaining = new Map();
+  before.forEach((id, index) => remaining.set(id, [...(remaining.get(id) ?? []), index]));
+  return after.map((id) => remaining.get(id)?.shift() ?? null);
+}
 
-  const placeIds = request.places.map((item) => item.placeId);
-  const routeDescription = sameIds(placeIds, before.placeIds) ? before.routeDescription : null;
-  savedState.set(request.scheduleId, {
-    placeIds,
-    routeDescription,
-    places: toSavedTimes(request.places),
-  });
-
-  const infos = placeIds.map((id) => MOCK_PLACES.get(id));
+function buildDay(schedule, items, reasons, routeDescription) {
+  const infos = items.map((item) => MOCK_PLACES.get(item.placeId));
   const moves = toMoves(infos);
-  const places = request.places.map((item, index) => {
+  const places = items.map((item, index) => {
     const startTime = item.startTime ?? null;
     const endTime = item.endTime ?? null;
     return {
@@ -185,12 +192,94 @@ export function buildSaveScheduleMockResponse(request) {
       startTime,
       endTime,
       stayTimeMinutes: stayMinutes(startTime, endTime),
-      reason: item.reason ?? null,
+      reason: reasons[index] ?? null,
       memo: item.memo ?? null,
       moveToNext: moves[index],
     };
   });
   return toDayResponse(schedule, places, routeDescription);
+}
+
+// 저장 응답. 저장 상태를 바꾸고, 저장된 일차를 getTripMock 에도 반영한다.
+// 돌려주는 값의 refresh 는 AI 갱신을 흉내 낼 때 쓸 정보(없으면 null). 응답 본문에는 넣지 않는다 (saveScheduleMock)
+function saveDay(request) {
+  const schedule = findSchedule(request.scheduleId);
+  const before = savedState.get(request.scheduleId);
+  if (!schedule || !before) return null;
+
+  const placeIds = request.places.map((item) => item.placeId);
+  const sameOrder = sameIds(placeIds, before.placeIds);
+  const restoresOriginal =
+    !sameOrder &&
+    sameIds(
+      placeIds,
+      schedule.places.map((p) => p.placeId),
+    );
+  const previousIndex = matchPrevious(before.placeIds, placeIds);
+  const reasons = restoresOriginal
+    ? schedule.places.map((p) => p.reason ?? null)
+    : previousIndex.map((index) => (index === null ? null : before.places[index].reason));
+  let routeDescription = null;
+  if (sameOrder) routeDescription = before.routeDescription;
+  else if (restoresOriginal) routeDescription = schedule.routeDescription;
+
+  const generation = before.generation + 1;
+  savedState.set(request.scheduleId, {
+    placeIds,
+    routeDescription,
+    places: toSavedTimes(request.places, reasons),
+    generation,
+  });
+  const day = buildDay(schedule, request.places, reasons, routeDescription);
+  setMockSavedDay(request.scheduleId, day);
+
+  const needsRefresh = !sameOrder && !restoresOriginal && placeIds.length > 0;
+  const rewrite = previousIndex.map((index, i) => index === null || index !== i);
+  return {
+    day,
+    refresh: needsRefresh ? { scheduleId: request.scheduleId, generation, request, rewrite } : null,
+  };
+}
+
+export function buildSaveScheduleMockResponse(request) {
+  return saveDay(request)?.day ?? null;
+}
+
+// AI 갱신 결과를 저장 상태에 쓴다. 그 사이 다시 저장했으면(세대가 다르면) 버리고 false
+export function applyMockAiRefresh({ scheduleId, generation, request, rewrite }) {
+  const schedule = findSchedule(scheduleId);
+  const current = savedState.get(scheduleId);
+  if (!schedule || !current || current.generation !== generation) return false;
+  const names = request.places.map((item) => MOCK_PLACES.get(item.placeId)?.placeName ?? "장소");
+  const reasons = current.places.map((place, index) =>
+    rewrite[index] || !place.reason
+      ? `(mock AI) ${index === 0 ? "하루의 시작으로" : `${names[index - 1]} 다음으로`} 들르기 좋아요.`
+      : place.reason,
+  );
+  const routeDescription = `(mock AI) ${names.join(" → ")} 순서로 다시 짠 동선이에요.`;
+  savedState.set(scheduleId, {
+    ...current,
+    routeDescription,
+    places: current.places.map((place, index) => ({ ...place, reason: reasons[index] })),
+  });
+  setMockSavedDay(scheduleId, buildDay(schedule, request.places, reasons, routeDescription));
+  return true;
+}
+
+export const MOCK_AI_REFRESH_DELAY_MS = 8000;
+const AI_REFRESH_DELAY_KEY = "tp.mock.aiRefreshDelayMs";
+
+// null 이면 채우지 않는다 ("never")
+function aiRefreshDelayMs() {
+  let value = null;
+  try {
+    value = globalThis.localStorage?.getItem(AI_REFRESH_DELAY_KEY) ?? null;
+  } catch {
+    value = null;
+  }
+  if (value === "never") return null;
+  const ms = Number(value);
+  return value !== null && Number.isFinite(ms) && ms >= 0 ? ms : MOCK_AI_REFRESH_DELAY_MS;
 }
 
 // 미리보기 응답 (저장 상태는 바꾸지 않는다). 없는 일차면 null
@@ -233,9 +322,16 @@ export function buildPreviewScheduleMockResponse(request) {
 export function saveScheduleMock(request) {
   return new Promise((resolve, reject) => {
     setTimeout(() => {
-      const response = buildSaveScheduleMockResponse(request);
-      if (response) resolve(response);
-      else reject(new Error("일정을 찾을 수 없습니다."));
+      const saved = saveDay(request);
+      if (!saved) {
+        reject(new Error("일정을 찾을 수 없습니다."));
+        return;
+      }
+      if (saved.refresh) {
+        const delay = aiRefreshDelayMs();
+        if (delay !== null) setTimeout(() => applyMockAiRefresh(saved.refresh), delay);
+      }
+      resolve(saved.day);
     }, MOCK_DELAY_MS);
   });
 }

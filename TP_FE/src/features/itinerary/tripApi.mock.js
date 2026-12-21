@@ -177,8 +177,33 @@ function variant(tripId) {
         ),
       };
     default:
-      return MOCK_TRIP;
+      return withSavedDays(MOCK_TRIP);
   }
+}
+
+// 저장 mock(scheduleApi.mock.js)이 고친 일차 { [scheduleId]: BE 일차 응답 }. 기본 일정 조회에 반영해서
+// 저장 뒤 재조회(결정 0035)가 BE 처럼 저장된 순서·AI 가 늦게 쓴 문구를 받게 한다. 새로고침하면 처음으로 돌아간다
+let savedDays = new Map();
+export function setMockSavedDay(scheduleId, day) {
+  savedDays.set(scheduleId, day);
+}
+export function getMockSavedDay(scheduleId) {
+  return savedDays.get(scheduleId) ?? null;
+}
+export function resetMockSavedDays() {
+  savedDays = new Map();
+}
+function withSavedDays(trip) {
+  if (savedDays.size === 0) return trip;
+  return {
+    ...trip,
+    dailySchedules: trip.dailySchedules.map((day) => {
+      const saved = savedDays.get(day.scheduleId);
+      if (!saved) return day;
+      const { tripId: _tripId, ...rest } = saved;
+      return { ...day, ...rest };
+    }),
+  };
 }
 
 export function getTripMock(tripId) {

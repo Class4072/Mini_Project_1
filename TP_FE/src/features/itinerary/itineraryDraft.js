@@ -227,8 +227,9 @@ export function applyDraft(days, draft, initialDays = [], preview = EMPTY_PREVIE
 }
 
 /*
- * PLAN-001 요청 본문. PLAN-001 은 그 일차 방문 장소를 통째로 바꾸므로 reason·memo 를 빼면 지워진다.
- * → 화면용 일차(applyDraftToDay 결과)의 장소에서 placeId·reason·memo 를 그대로 보낸다
+ * PLAN-001 요청 본문. PLAN-001은 방문 장소를 통째로 바꾸므로 memo를 빼면 지워진다.
+ * reason은 서버가 관리해 보내지 않는다(#68). 저장 뒤 AI가 다시 쓴 이유는 재조회로 받는다 (useDescriptionRefresh).
+ * → 화면용 일차(applyDraftToDay 결과)의 장소에서 placeId·memo 를 그대로 보낸다
  *   (toTripView 가 응답 값을 앞뒤 공백만 정리해 담은 원래 값. 표시용 라벨 아님).
  * 시각(startTime·endTime):
  *   - 안 바뀐 일차, 처음 일정 그대로 되돌린 일차(restoresInitial): 그대로 보낸다
@@ -239,7 +240,7 @@ export function toScheduleSaveRequest(viewDay) {
   return {
     scheduleId: viewDay.scheduleId,
     places: viewDay.places.map((place) => {
-      const item = { placeId: place.placeId, reason: place.reason, memo: place.memo };
+      const item = { placeId: place.placeId, memo: place.memo };
       if (!viewDay.dirty || viewDay.restoresInitial || viewDay.previewed) {
         item.startTime = place.startTime;
         item.endTime = place.endTime;
@@ -304,6 +305,29 @@ export function reorderDay(draft, days, dayIndex, order) {
   return withOrder(draft, days, dayIndex, [...order]);
 }
 
+/*
+ * 저장 뒤 재조회한 일차(freshDay, 화면용)에서 AI 가 다시 쓴 reason·routeDescription 만 savedDay 에 합친다 (결정 0035).
+ * 순서·시각·이동 정보·메모는 savedDay 그대로. 장소는 uid 로 짝짓는다.
+ * 두 일차의 placeId 순서가 다르면(그 사이 다른 곳에서 저장됨 등) 합치지 않고 null.
+ */
+export function mergeRefreshedDay(savedDay, freshDay) {
+  if (!savedDay || !freshDay || savedDay.scheduleId !== freshDay.scheduleId) return null;
+  const ids = (day) => day.places.map((place) => place.placeId);
+  const savedIds = ids(savedDay);
+  const freshIds = ids(freshDay);
+  if (savedIds.length !== freshIds.length || savedIds.some((id, i) => id !== freshIds[i])) {
+    return null;
+  }
+  const reasonByUid = new Map(freshDay.places.map((place) => [place.uid, place.reason]));
+  return {
+    ...savedDay,
+    routeDescription: freshDay.routeDescription,
+    places: savedDay.places.map((place) =>
+      reasonByUid.has(place.uid) ? { ...place, reason: reasonByUid.get(place.uid) } : place,
+    ),
+  };
+}
+
 // ---- 상태 전이 (useItineraryDraft 의 reducer) ----
 
 export function createEditState(days) {
@@ -318,6 +342,8 @@ export function createEditState(days) {
 //   { type: "restoreInitial", dayIndex }  — 처음 일정으로 (draft, 저장 안 함)
 //   { type: "saved", dayIndex, day }  — 저장 응답(화면용 일차)으로 그 일차를 바꾸고 draft 를 비운다
 //   { type: "previewed", dayIndex, order, day } — 미리보기 응답(화면용 일차). 지금 draft 순서가 order 일 때만
+//   { type: "refreshed", dayIndex, day }  — 저장 뒤 재조회한 일차. baseDays 의 reason·routeDescription 만 바꾼다
+//                                          (mergeRefreshedDay). draft·preview·initialDays 는 그대로
 // revert·saved·restoreInitial 은 그 일차 preview 도 지운다.
 export function editReducer(state, action) {
   const { initialDays, baseDays, draft } = state;
@@ -350,6 +376,14 @@ export function editReducer(state, action) {
         baseDays: days,
         draft: revertDay(draft, action.dayIndex),
         preview: withoutKey(preview, action.dayIndex),
+      };
+    }
+    case "refreshed": {
+      const merged = mergeRefreshedDay(baseDays[action.dayIndex], action.day);
+      if (!merged) return state;
+      return {
+        ...state,
+        baseDays: baseDays.map((day, index) => (index === action.dayIndex ? merged : day)),
       };
     }
     case "previewed": {

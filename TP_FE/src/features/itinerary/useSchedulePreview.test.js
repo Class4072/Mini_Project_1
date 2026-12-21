@@ -62,8 +62,8 @@ describe("useSchedulePreview", () => {
     expect(calls[0].request).toEqual({
       scheduleId: 101,
       places: [
-        { placeId: 2, reason: null, memo: null },
-        { placeId: 1, reason: null, memo: null },
+        { placeId: 2, memo: null },
+        { placeId: 1, memo: null },
       ],
     });
   });
