@@ -89,6 +89,7 @@ describe("ItineraryPage", () => {
     await waitFor(() => expect(handle().setRoute).toHaveBeenCalled());
 
     const route = lastRoute();
+    expect(route.readOnly).toBe(false); // 편집 화면 마커는 누를 수 있다
     expect(route.stops.map((s) => s.name)).toEqual([
       "용두암",
       "동문재래시장",
@@ -308,7 +309,9 @@ describe("ItineraryPage", () => {
     expect(
       await screen.findByRole("heading", { name: "이 일정을 볼 권한이 없어요" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("다른 브라우저나 기기에서 만든 일정은 열 수 없어요.")).toBeInTheDocument();
+    expect(
+      screen.getByText("다른 브라우저나 기기에서 만든 일정은 열 수 없어요."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "다시 시도" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "TP에서 나도 일정 만들기" }));
     expect(screen.getByRole("heading", { name: "메인" })).toBeInTheDocument();
@@ -333,9 +336,10 @@ describe("ItineraryPage", () => {
     loadMapSdk.mockRejectedValue(new Error("load failed"));
     getTrip.mockResolvedValue(toTripView(MOCK_TRIP));
     renderPage();
-    expect(
-      await screen.findByText("지도를 불러오지 못했어요. 아래 타임라인에서 일정을 확인해 주세요."),
-    ).toBeInTheDocument();
+    const message = await screen.findByText(
+      "지도를 불러오지 못했어요. 아래 타임라인에서 일정을 확인해 주세요.",
+    );
+    expect(message).not.toHaveClass("messageCenter"); // 타임라인 패널을 피한 기존 위치
     fireEvent.click(card("2번 동문재래시장"));
     expect(within(popup()).getByRole("heading", { name: "동문재래시장" })).toBeInTheDocument();
   });

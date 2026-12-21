@@ -278,6 +278,27 @@ describe("createMap 동선 표시", () => {
     expect(page().getAllByText("비자림")).toHaveLength(1);
   });
 
+  it("readOnly 면 마커를 버튼이 아닌 표시용으로 그리고 클릭을 받지 않는다 (공유 화면)", () => {
+    const onMarkerClick = jest.fn();
+    handle.setRoute({ stops: STOPS, selectedStep: null, onMarkerClick, readOnly: true });
+
+    expect(page().queryByRole("button", { name: /번 / })).not.toBeInTheDocument();
+    const marker = page().getByRole("img", { name: "2번 광치기해변" });
+    expect(marker).toHaveTextContent("2");
+    expect(marker.className).toContain("markerReadOnly");
+    const overlay = created.overlays.find((o) => o.content === marker);
+    expect(overlay.clickable).toBe(false);
+    fireEvent.click(marker);
+    expect(onMarkerClick).not.toHaveBeenCalled();
+  });
+
+  it("readOnly 가 아니면 마커 오버레이는 클릭을 받는다 (일정 편집 화면)", () => {
+    handle.setRoute({ stops: STOPS, selectedStep: 1 });
+    const marker = page().getByRole("button", { name: "2번 광치기해변" });
+    expect(marker.className).not.toContain("markerReadOnly");
+    expect(created.overlays.find((o) => o.content === marker).clickable).toBe(true);
+  });
+
   it("다시 그리면 이전 오버레이·선을 지운다", () => {
     handle.setRoute({ stops: STOPS, selectedStep: 1 });
     const first = [...created.overlays, ...created.polylines];

@@ -15,6 +15,10 @@ import { preventMouseFocus } from "../../../utils/preventMouseFocus";
 //
 // 화면은 장소를 uid 로 고르고, mapProvider 는 화면에 보이는 번호(step)로 마커를 다룬다.
 // 여기서 uid ↔ step 을 바꿔 준다. stops: [{ uid, step, name, lat, lng, timeLabel, nextMoveLabel, nextMoveBacktrack }]
+// readOnly: 마커를 누를 수 없는 표시용으로 그린다(공유 화면). errorMessage: 지도를 못 불렀을 때 문구(화면 배치에 맞게).
+// centerMessage: 불러오는 중·실패 문구를 지도 한가운데에 둔다(공유 화면). 기본은 아래 타임라인 패널을 피해 위쪽에 둔다.
+const DEFAULT_ERROR_MESSAGE = "지도를 불러오지 못했어요. 아래 타임라인에서 일정을 확인해 주세요.";
+
 export default function ItineraryMap({
   stops,
   selectedUid,
@@ -27,10 +31,14 @@ export default function ItineraryMap({
   mapType,
   onMarkerClick,
   onExpand,
+  readOnly = false,
+  errorMessage = DEFAULT_ERROR_MESSAGE,
+  centerMessage = false,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const [status, setStatus] = useState("loading"); // 'loading' | 'ready' | 'error'
+  const messageClass = centerMessage ? `${styles.message} ${styles.messageCenter}` : styles.message;
 
   // 마커 클릭 콜백을 순서가 바뀌어도 같은 함수로 두려고 최신 stops 를 ref 로 본다.
   const stopsRef = useRef(stops);
@@ -87,8 +95,9 @@ export default function ItineraryMap({
       expandableStep,
       onMarkerClick: handleMarkerClick,
       onExpand: handleExpand,
+      readOnly,
     });
-  }, [status, stops, selectedStep, expandableStep, handleMarkerClick, handleExpand]);
+  }, [status, stops, selectedStep, expandableStep, handleMarkerClick, handleExpand, readOnly]);
 
   const frameDay = () => {
     if (stops.length === 0) mapRef.current.setView(emptyView);
@@ -128,12 +137,8 @@ export default function ItineraryMap({
   return (
     <div className={styles.map}>
       <div ref={containerRef} className={styles.canvas} />
-      {status === "loading" && <p className={styles.message}>지도를 불러오는 중이에요</p>}
-      {status === "error" && (
-        <p className={styles.message}>
-          지도를 불러오지 못했어요. 아래 타임라인에서 일정을 확인해 주세요.
-        </p>
-      )}
+      {status === "loading" && <p className={messageClass}>지도를 불러오는 중이에요</p>}
+      {status === "error" && <p className={messageClass}>{errorMessage}</p>}
       {status === "ready" && (
         <div className={styles.zoom} data-map-inset="right">
           <button

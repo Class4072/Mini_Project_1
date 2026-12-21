@@ -21,6 +21,11 @@
   text-align: center;
 }
 
+/* 지도를 가리는 패널이 없는 화면(공유 화면): 지도 한가운데 */
+.messageCenter {
+  inset: 0;
+}
+
 .zoom {
   position: absolute;
   right: 16px;

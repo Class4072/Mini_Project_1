@@ -55,6 +55,16 @@ function listen(element, cleanups, handler) {
   cleanups.push(() => element.removeEventListener("click", handleClick));
 }
 
+// 읽기 전용(공유 화면): 누를 일이 없으므로 버튼이 아닌 표시용 요소로 그리고 손가락 커서를 띄우지 않는다.
+function createReadOnlyMarker(stop) {
+  const marker = document.createElement("span");
+  marker.className = `${styles.marker} ${styles.markerReadOnly}`;
+  marker.textContent = String(stop.step);
+  marker.setAttribute("role", "img");
+  marker.setAttribute("aria-label", `${stop.step}번 ${stop.name}`);
+  return marker;
+}
+
 function createMarker(stop, selected, onMarkerClick, cleanups) {
   const marker = document.createElement("button");
   marker.type = "button";
@@ -106,7 +116,7 @@ function setShown(element, shown) {
 export function renderRoute(
   maps,
   map,
-  { stops, selectedStep, expandableStep, onMarkerClick, onExpand },
+  { stops, selectedStep, expandableStep, onMarkerClick, onExpand, readOnly = false },
 ) {
   const overlays = [];
   const cleanups = [];
@@ -165,11 +175,13 @@ export function renderRoute(
     const selected = stop.step === selectedStep;
     addOverlay({
       position: path[index],
-      content: createMarker(stop, selected, onMarkerClick, cleanups),
+      content: readOnly
+        ? createReadOnlyMarker(stop)
+        : createMarker(stop, selected, onMarkerClick, cleanups),
       xAnchor: 0.5,
       yAnchor: 0.5,
       zIndex: selected ? Z_INDEX.selectedMarker : Z_INDEX.marker,
-      clickable: true,
+      clickable: !readOnly,
     });
   });
 
