@@ -58,7 +58,7 @@ class ScheduleService(
 
     /**
      * PLAN-001: 방문 장소를 다시 쓰고 그날 일정을 돌려준다.
-     * 순서가 바뀌었거나 이전 이동 정보가 비어 있을 때만 길찾기로 다시 계산한다 (시간·이유·메모만 고치면 그대로 둔다).
+     * 순서가 바뀌었거나 이전 이동 정보가 비어 있을 때만 길찾기로 다시 계산한다 (시간·메모만 고치면 그대로 둔다).
      */
     suspend fun saveSchedule(request: ScheduleSaveRequest, owner: TripOwner): ScheduleResponse =
         withContext(MDCContext()) {

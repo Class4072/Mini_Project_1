@@ -79,9 +79,12 @@ class ScheduleCommandService(
         val previousStarts = schedule.places.map { it.startTime }
         val orderAfter = items.map { requireNotNull(it.placeId) }
         val sameOrder = orderBefore == orderAfter
+        // 저장 전에 동선 설명이 비어 있으면 앞선 AI 갱신이 끝나지 않았거나(그 사이 다시 저장돼 결과가 버려짐) 실패한 것이다.
+        // 그때 다시 써야 했던 이유를 알 수 없으므로 이번 저장에서 모든 이유를 다시 쓴다 (이슈 #119)
+        val refreshIncomplete = schedule.routeDescription == null
         // 다른 순서에서 원본(AI 생성본) 순서로 되돌린 저장이면 동선 설명을 원본 값으로 되살린다 (이슈 #45).
-        // 순서를 바꾸지 않은 저장(시간·이유·메모만)은 지금 설명을 그대로 둔다. 원본과 순서가 같아도 지금 설명이
-        // 더 새것일 수 있다 (여행 조건 변경으로 다시 쓴 설명 등). 순서만 바뀌었으면 비운다
+        // 순서를 바꾸지 않은 저장은 원본과 순서가 같아도 원본 설명으로 되살리지 않는다. 지금 설명이 더 새것일 수 있다
+        // (여행 조건 변경으로 다시 쓴 설명 등). 순서가 바뀌었으면 비우고, 아래에서 AI 갱신을 예약할 때도 비운다
         val matchesOriginal = schedule.isOriginalOrder(orderAfter)
         val restoresOriginal = !sameOrder && matchesOriginal
         when {
@@ -96,7 +99,11 @@ class ScheduleCommandService(
 
         val previousIndex = matchPrevious(orderBefore, orderAfter)
         val rewriteSteps =
-            reasonRewriteSteps(orderBefore, orderAfter, previousIndex, previousStarts, items.map { it.startTime })
+            if (refreshIncomplete) {
+                (1..items.size).toSet()
+            } else {
+                reasonRewriteSteps(orderBefore, orderAfter, previousIndex, previousStarts, items.map { it.startTime })
+            }
 
         schedule.clearPlaces()
         // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
@@ -125,9 +132,12 @@ class ScheduleCommandService(
         // 새 행의 ID를 받아야 이동 정보를 저장할 때 같은 행인지 확인할 수 있다
         scheduleRepository.flush()
         // 원본으로 되돌렸으면 원본 문구를 되살렸으므로 AI 문구를 다시 만들지 않는다.
-        // 순서가 그대로여도 시간대가 바뀐 장소가 있으면 그 이유를 다시 쓴다
+        // 순서가 그대로여도 다시 쓸 이유가 있으면(시간대가 바뀐 장소, 앞선 갱신이 끝나지 않음) 부른다
         val refreshJob =
             if (!restoresOriginal && items.isNotEmpty() && (!sameOrder || rewriteSteps.isNotEmpty())) {
+                // AI 갱신을 부르는 저장은 동선 설명을 비운다. 시간대만 바뀌어도 설명이 틀릴 수 있고,
+                // FE는 저장 응답의 설명이 null인 일차만 AI 결과를 다시 조회한다 (이슈 #119)
+                schedule.clearRouteDescription()
                 val conditions = TripConditionsSnapshot.of(schedule.trip)
                 DescriptionRefreshJob(
                     scheduleId = scheduleId,
@@ -147,11 +157,13 @@ class ScheduleCommandService(
                 null
             }
         log.info(
-            "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}, restoresOriginal={}, reasonRewriteSteps={}",
+            "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}, restoresOriginal={}, " +
+                "refreshIncomplete={}, reasonRewriteSteps={}",
             scheduleId,
             items.size,
             keptMoves != null,
             restoresOriginal,
+            refreshIncomplete,
             if (refreshJob != null) rewriteSteps.sorted() else emptyList(),
         )
         return ReplacedPlaces(RouteStops.of(schedule), movesKept = keptMoves != null, refreshJob = refreshJob)
