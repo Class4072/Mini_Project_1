@@ -2,8 +2,9 @@
 
 순서와 이유:
   1. refresh  — 최근 수정된 장소만 받아온다. 보통 1~3회 호출이라 가장 먼저.
-  2. gallery  — 관광사진을 끝까지 받을 때까지 이어서 수집 (별도 서비스라 한도도 따로).
-  3. enrich   — KorService2에 남은 한도를 모두 상세정보 보강(B-10)에 쓴다.
+  2. hidden   — TourAPI에서 내려간 장소를 표시한다 (BT-009). tour-publish가 tour_db에 반영한다.
+  3. gallery  — 관광사진을 끝까지 받을 때까지 이어서 수집 (별도 서비스라 한도도 따로).
+  4. enrich   — KorService2에 남은 한도를 모두 상세정보 보강(B-10)에 쓴다.
 
 각 단계는 독립적이라 한 단계가 실패해도 다음 단계는 돈다.
 결과는 batch_job_run에 남으므로 'status' 명령으로 확인할 수 있다.
@@ -15,7 +16,7 @@ from app import repository
 from app.config import Settings
 from app.db import connect, init_ingest_schema, try_job_lock
 from app.jobs.enrich import calls_per_place, enrich_details
-from app.jobs.ingest import gallery_done, ingest_gallery, refresh_places
+from app.jobs.ingest import gallery_done, ingest_gallery, refresh_hidden, refresh_places
 from app.quota import DailyQuota, QuotaExhausted
 from app.tourapi.client import service_name
 
@@ -55,6 +56,7 @@ def run_daily(settings: Settings) -> Dict[str, Any]:
         log.info("[daily] 시작 (서비스별 한도 %s회)", settings.tour_api_daily_limit)
 
         step("refresh", lambda: refresh_places(conn, settings, quota=quota))
+        step("hidden", lambda: refresh_hidden(conn, settings, quota=quota))
 
         # 갤러리 수집은 페이지를 모았다가 끝에 한 번에 저장하므로, 도중에 한도에 걸리면
         # 받은 것을 잃는다. 남은 한도 안에서만 페이지를 요청한다.

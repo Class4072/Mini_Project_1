@@ -71,9 +71,9 @@ flowchart TD
 
 ## 3. 배치 작업(Job) 전체 명세 (BT-001 ~ BT-014)
 
-> **구현 현황 (2026-11-30, develop 기준)**
+> **구현 현황 (2026-12-21, develop 기준)**
 > - **BT-010 단기예보**: 구현됨. `tour_db.weather_forecast`에 `tp_batch` 계정으로 씁니다 ([5장](#5-기상청-날씨-데이터-수집-및-동기화-bt-010)).
-> - **BT-001~009 장소 수집**: 아직 아래 표와 다르게, 매일 04:00 `daily` 한 번에 `aidb`의 `place`·`place_detail`로 모읍니다. `tour_db`에 매일 반영하는 작업은 진행 중입니다 ([decisions/0004](../TP_DOCS/decisions/0004-임베딩-DB-현황.md)).
+> - **BT-001~009 장소 수집**: 구현됨. 아래 표처럼 작업마다 따로 돌지 않고, 매일 04:00 `daily`가 TourAPI에서 `aidb`의 `place`·`place_detail`로 모은 뒤 06:30 `tour-publish`가 `tour_db`에 반영합니다 ([3.1](#31-장소-반영-tour-publish-bt-001009), [decisions/0004](../TP_DOCS/decisions/0004-임베딩-DB-현황.md)). BT-008(이미지)은 아직 없습니다.
 > - **BT-011 실내외**: 지금은 `enrich`가 `aidb`에 판단해 두고, `tour_db`의 `is_indoor`·`suitable_*`는 기본값(실외, 빈 배열)입니다.
 > - **BT-012 임베딩**: 지금은 `sync` 명령이 `aidb`의 `travel_spots`(768차원)에 따로 만듭니다. `tour_embeddings`는 비어 있습니다.
 > - **BT-013**: 아직 없습니다.
@@ -95,6 +95,31 @@ flowchart TD
 | **BT-012** | **RAG 관광지 벡터 임베딩 적재** | **매일 07:00 (`0 7 * * *`)** | **날씨+계절+장소 텍스트 임베딩 생성 후 pgvector 적재** | 신규/수정된 장소 텍스트 | `tour_embeddings` (`pgvector`) |
 | **BT-013** | 인기 장소 집계 및 캐시 | 매일 07:30 (`30 7 * * *`) | 일정 생성 빈도 기반 랭킹 계산 및 Redis 적재 | 사용자 일정 로그 | Redis (`RANKING:*`) |
 | **BT-014** | 배치 실행 이력 저장 | 매 Job 실행 시 (`Logging`) | 수행 시간, 처리 건수, 실패 원인 로깅 | Execution Metadata | `batch_job_log` |
+
+### 3.1 장소 반영 (`tour-publish`, BT-001~009)
+
+TourAPI 호출과 서비스 DB 반영을 나눴습니다. TourAPI는 하루 호출 수가 정해져 있어서 `daily`만 부르고, `tour-publish`는 `aidb`에 모인 것을 옮기기만 합니다.
+
+| 단계 | 시각 | 하는 일 |
+| :--- | :--- | :--- |
+| `daily` | 04:00 (`DAILY_CRON`) | TourAPI → `aidb`: refresh(최근 수정분) → hidden(내려간 장소 표시) → gallery → enrich(상세) |
+| `tour-publish` | 06:30 (`TOUR_CRON`) | `aidb` → `tour_db`: `tour_places`·`tour_place_details` (TourAPI 호출 없음) |
+
+- **장소 (BT-001, 003~007)**: `tour_db`에 없거나 TourAPI 수정일시가 더 새로운 장소만 넣고 고칩니다. 실내외·날씨·계절 태그 컬럼(BT-011)은 건드리지 않습니다.
+- **분류**: `content_type_id`로 정합니다 (12 `TOUR_SPOT`, 14 `CULTURE`, 15 `FESTIVAL`, 28 `LEISURE`, 32 `ACCOMMODATION`, 38 `SHOPPING`, 39 `RESTAURANT`). 음식점(39) 중 `cat3 = A05020900` 또는 `lcls_systm3 = FD050100`(카페/찻집)이면 `CAFE`입니다. 이름이 관광지 같아도 TourAPI가 카페로 등록한 곳은 실제 카페였습니다 (이슈 #102).
+- **지역**: 법정동 코드(`ldong_regn_cd`·`ldong_signgu_cd`)로 `region`을 찾고, 없으면 주소 첫 단어로 찾습니다.
+- **건너뜀**: 분류표에 없는 타입, 좌표가 없거나 한국 범위 밖, 이름 없음, 지역을 찾지 못함. `--dry-run`이 이유별 건수를 보여 줍니다.
+- **내려간 장소 (BT-009)**: `daily`의 hidden 단계가 `areaBasedSyncList2`(`showflag=0`)를 최신순으로 최대 `DAILY_HIDDEN_MAX_PAGES`(기본 3)페이지 읽어 `aidb.place.hidden_modified_time`에 표시합니다. 목록에 다시 나오면 표시를 풉니다. `tour-publish`는 표시된 장소를 `is_deleted = TRUE`로 바꿉니다 (지우지 않음).
+  - 한 번에 `max(100곳, 지금 장소의 5%)`보다 많이 내려가면 잘못된 자료로 보고 내리지 않습니다. `batch_job_log`에 BT-009 `FAILED`로 남습니다.
+- **상세 (BT-002)**: `aidb.place_detail`이 `tour_db`보다 새로운 것만 고칩니다. 운영시간·휴무일·주차·대표메뉴·축제 기간이 들어갑니다.
+- **실행 기록**: `batch_job_log`에 BT-001(장소)·BT-002(상세)·BT-009(내림)로 남습니다.
+- 스케줄러는 `TOUR_DB_PASSWORD`가 있을 때만 `tour` 작업을 등록합니다.
+
+```bash
+python -m app.cli tour-publish --dry-run   # DB에 쓰지 않고 바뀔 건수만 보기
+python -m app.cli tour-publish             # 지금 한 번 반영
+python -m app.cli tour-publish --full      # 분류 규칙을 바꿨을 때: 수정일시와 상관없이 모두 다시 맞춘다
+```
 
 ---
 
@@ -199,12 +224,12 @@ AI 파이프라인에서 직관적으로 사용할 수 있도록 표준 코드�
 ```bash
 python -m app.cli weather                            # 지금 한 번 받기
 python -m app.cli weather --region PUSAN --dry-run   # DB에 쓰지 않고 합친 결과만 보기 (키 확인용)
-python -m app.cli schedule                           # 상주 스케줄러 (daily + weather)
+python -m app.cli schedule                           # 상주 스케줄러 (daily + weather + tour)
 ```
 
 - 스케줄러는 `TOUR_DB_PASSWORD`와 기상청 키가 **둘 다** 있을 때만 날씨 작업을 등록합니다. 하나라도 없으면 로그에 `[schedule] weather 미등록` 경고만 남고, `batch_job_log`에도 기록이 생기지 않습니다.
 - 정각 실행이 한 시간 넘게 밀리면 건너뛰고 다음 정각에 받습니다.
-- `schedule --run-now`를 주면 시작하자마자 daily와 weather를 한 번씩 돌립니다. 맥미니 컨테이너는 이 옵션 없이 실행하므로, 배포 직후 바로 받으려면 `weather`를 따로 실행합니다 ([infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)).
+- `schedule --run-now`를 주면 시작하자마자 daily·weather·tour를 한 번씩 돌립니다. 맥미니 컨테이너는 이 옵션 없이 실행하므로, 배포 직후 바로 받으려면 `weather`를 따로 실행합니다 ([infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)).
 
 ---
 
@@ -466,7 +491,7 @@ class CategoryType(str, Enum):
     ACCOMMODATION = "ACCOMMODATION" # 32
     SHOPPING = "SHOPPING"           # 38
     RESTAURANT = "RESTAURANT"       # 39
-    CAFE = "CAFE"                   # 39 중 카페 분류 (구분류 A05020900)
+    CAFE = "CAFE"                   # 39 중 카페 분류 (구분류 A05020900 또는 신분류 FD050100)
 
 class WeatherCondition(str, Enum):
     SUNNY = "SUNNY"     # 맑음
@@ -477,7 +502,7 @@ class WeatherCondition(str, Enum):
 
 #### `.env.example`
 
-> 아래는 목표 규격입니다. 지금 코드가 읽는 키는 [`TP_BATCH/.env.example`](./.env.example)을 봅니다 (장소 수집은 `DB_*`로 `aidb`, 날씨는 `TOUR_DB_*`·`KMA_*`, [5.5](#55-설정과-실행)).
+> 아래는 목표 규격입니다. 지금 코드가 읽는 키는 [`TP_BATCH/.env.example`](./.env.example)을 봅니다 (장소 수집은 `DB_*`로 `aidb`, 날씨는 `TOUR_DB_*`·`KMA_*`([5.5](#55-설정과-실행)), 장소 반영은 `TOUR_DB_*`·`TOUR_CRON`([3.1](#31-장소-반영-tour-publish-bt-001009))).
 
 ```env
 # Database Settings

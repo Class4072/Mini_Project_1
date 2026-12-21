@@ -49,6 +49,13 @@ class KorServiceApi:
             {"arrange": "C", "numOfRows": str(num_of_rows), "pageNo": str(page_no)},
         )
 
+    def fetch_hidden_page(self, page_no: int, num_of_rows: int = 100) -> FetchResult:
+        """표출이 내려간(showflag=0) 장소를 수정일 최신순으로 정렬한 목록의 한 페이지 (BT-009)."""
+        return self.client.fetch_page(
+            "areaBasedSyncList2",
+            {"showflag": "0", "arrange": "C", "numOfRows": str(num_of_rows), "pageNo": str(page_no)},
+        )
+
     def fetch_detail_common(self, content_id: str) -> Optional[Dict[str, Any]]:
         """공통정보 조회 (detailCommon2).
 
