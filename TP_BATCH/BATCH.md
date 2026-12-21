@@ -74,7 +74,7 @@ flowchart TD
 > **구현 현황 (2026-12-21, develop 기준)**
 > - **BT-010 단기예보**: 구현됨. `tour_db.weather_forecast`에 `tp_batch` 계정으로 씁니다 ([5장](#5-기상청-날씨-데이터-수집-및-동기화-bt-010)).
 > - **BT-001~009 장소 수집**: 구현됨. 아래 표처럼 작업마다 따로 돌지 않고, 매일 04:00 `daily`가 TourAPI에서 `aidb`의 `place`·`place_detail`로 모은 뒤 06:30 `tour-publish`가 `tour_db`에 반영합니다 ([3.1](#31-장소-반영-tour-publish-bt-001009), [decisions/0004](../TP_DOCS/decisions/0004-임베딩-DB-현황.md)). BT-008(이미지)은 아직 없습니다.
-> - **BT-011 실내외**: 지금은 `enrich`가 `aidb`에 판단해 두고, `tour_db`의 `is_indoor`·`suitable_*`는 기본값(실외, 빈 배열)입니다.
+> - **BT-011 실내외·날씨·계절 태그**: 구현됨. 06:30 `tour-publish` 바로 뒤에 `tour-tag`가 `tour_places`의 `is_indoor`·`suitable_weathers`·`suitable_seasons`를 채웁니다 ([3.2](#32-실내외날씨계절-태그-tour-tag-bt-011)).
 > - **BT-012 임베딩**: 지금은 `sync` 명령이 `aidb`의 `travel_spots`(768차원)에 따로 만듭니다. `tour_embeddings`는 비어 있습니다.
 > - **BT-013**: 아직 없습니다.
 > - 테이블 이름과 컬럼은 [DATABASE.md](../TP_DOCS/database/DATABASE.md)가 기준입니다.
@@ -104,6 +104,7 @@ TourAPI 호출과 서비스 DB 반영을 나눴습니다. TourAPI는 하루 호�
 | :--- | :--- | :--- |
 | `daily` | 04:00 (`DAILY_CRON`) | TourAPI → `aidb`: refresh(최근 수정분) → hidden(내려간 장소 표시) → gallery → enrich(상세) |
 | `tour-publish` | 06:30 (`TOUR_CRON`) | `aidb` → `tour_db`: `tour_places`·`tour_place_details` (TourAPI 호출 없음) |
+| `tour-tag` | `tour-publish` 바로 뒤 | `tour_places`의 실내외·날씨·계절 태그 ([3.2](#32-실내외날씨계절-태그-tour-tag-bt-011)) |
 
 - **장소 (BT-001, 003~007)**: `tour_db`에 없거나 TourAPI 수정일시가 더 새로운 장소만 넣고 고칩니다. 실내외·날씨·계절 태그 컬럼(BT-011)은 건드리지 않습니다.
 - **분류**: `content_type_id`로 정합니다 (12 `TOUR_SPOT`, 14 `CULTURE`, 15 `FESTIVAL`, 28 `LEISURE`, 32 `ACCOMMODATION`, 38 `SHOPPING`, 39 `RESTAURANT`). 음식점(39) 중 `cat3 = A05020900` 또는 `lcls_systm3 = FD050100`(카페/찻집)이면 `CAFE`입니다. 이름이 관광지 같아도 TourAPI가 카페로 등록한 곳은 실제 카페였습니다 (이슈 #102).
@@ -119,6 +120,25 @@ TourAPI 호출과 서비스 DB 반영을 나눴습니다. TourAPI는 하루 호�
 python -m app.cli tour-publish --dry-run   # DB에 쓰지 않고 바뀔 건수만 보기
 python -m app.cli tour-publish             # 지금 한 번 반영
 python -m app.cli tour-publish --full      # 분류 규칙을 바꿨을 때: 수정일시와 상관없이 모두 다시 맞춘다
+```
+
+### 3.2 실내외·날씨·계절 태그 (`tour-tag`, BT-011)
+
+장소마다 비 오는 날에도 갈 만한지, 어느 계절에 어울리는지를 정해 `tour_places`에 씁니다. AI는 비 오는 날 후보를 고를 때 `is_indoor`로 실내 장소에 점수를 더 주고(`TP_AI/app/services/ai_schedule_service.py`), BE는 일정·지도·PDF·엑셀에 실내/실외로 보여 줍니다.
+
+| 컬럼 | 정하는 방법 |
+| :--- | :--- |
+| `is_indoor` | `app/indoor.py`가 분류코드(`lcls_systm`·`cat`)와 이름으로 실내·실외·겸용을 판정합니다. 실내만 `TRUE`이고, 겸용(시장·동굴·테마파크 등)은 `MIXED_IS_INDOOR`(기본 `false`)로 정합니다 ([DATABASE.md 팀 합의 7번](../TP_DOCS/database/DATABASE.md#팀-합의가-필요한-것)) |
+| `suitable_weathers` | 실내는 모든 날씨(`SUNNY`·`CLOUDY`·`RAIN`·`SNOW`), 실외·겸용은 `SUNNY`·`CLOUDY`. 판단하지 못하면 비웁니다 |
+| `suitable_seasons` | 축제(15)는 개최 기간에 걸친 계절. 관광지·축제·레포츠는 이름으로 확실한 것만(벚꽃→봄, 해수욕장→여름, 단풍→가을, 스키장→겨울 등). 비어 있으면 사계절입니다 |
+
+- 분류코드는 `tour_places`에 없어서 `aidb.place`에서 `content_id`로 찾습니다 (`aidb`는 읽기만 함).
+- 값이 달라진 장소만 고치므로 여러 번 돌려도 결과가 같습니다. `aidb.place`가 비어 있으면 멀쩡한 태그가 한꺼번에 뒤집히지 않도록 멈춥니다.
+- 실행 기록은 `batch_job_log`에 BT-011로 남습니다. 스케줄러에서는 `tour-publish`가 실패해도 이미 있는 장소의 태그는 맞춥니다.
+
+```bash
+python -m app.cli tour-tag --dry-run   # 분류별 실내·겸용·실외 집계와 바뀔 곳 수만 보기
+python -m app.cli tour-tag
 ```
 
 ---
