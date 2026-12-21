@@ -114,7 +114,7 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
     }
 
     @Test
-    fun `순서를 바꿔 AI가 이유를 다시 쓴 뒤 원본 순서로 되돌려 저장하면 고치지 않은 이유도 원본 이유로 돌아온다`() {
+    fun `순서를 바꿔 AI가 이유를 다시 쓴 뒤 원본 순서로 되돌려 저장하면 요청의 이유와 상관없이 원본 이유로 돌아온다`() {
         // 1) 순서를 바꿔 저장 → 비동기 AI가 중간 순서 기준으로 이유를 다시 쓴다
         AiServerStub.respondJson(
             AiServerStub.REASONS,
@@ -143,17 +143,6 @@ class ScheduleOriginalApiTest : IntegrationTestSupport() {
             mapOf("placeId" to restaurant, "reason" to "중간 순서 대구탕 이유"),
         ).andExpect(jsonPath("$.data.routeDescription").value(startsWith("비가 와서")))
             .andExpect(jsonPath("$.data.places[0].reason").value("비 오는 날 실내 전시"))
-            .andExpect(jsonPath("$.data.places[1].reason").value("아쿠아리움 근처 점심"))
-    }
-
-    @Test
-    fun `원본 순서로 되돌리면서 이번에 직접 고친 이유는 그대로 둔다`() {
-        save(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium))
-
-        save(
-            mapOf("placeId" to aquarium, "reason" to "내가 고친 아쿠아리움 이유"),
-            mapOf("placeId" to restaurant),
-        ).andExpect(jsonPath("$.data.places[0].reason").value("내가 고친 아쿠아리움 이유"))
             .andExpect(jsonPath("$.data.places[1].reason").value("아쿠아리움 근처 점심"))
     }
 

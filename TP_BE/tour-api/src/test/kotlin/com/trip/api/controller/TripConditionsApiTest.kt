@@ -12,6 +12,7 @@ import com.trip.api.dto.TripCreateRequest
 import com.trip.api.security.JwtTokenProvider
 import com.trip.api.security.TripOwner
 import com.trip.api.service.ConditionChangePlan
+import com.trip.api.service.DescriptionRefreshJob
 import com.trip.api.service.RouteLeg
 import com.trip.api.service.RouteStops
 import com.trip.api.service.ScheduleCommandService
@@ -373,17 +374,25 @@ class TripConditionsApiTest : IntegrationTestSupport() {
                 ),
             )
         AiServerStub.respondJson(AiServerStub.REASONS, rewriteResponse("LATE"))
+        fun editJob(conditions: TripConditionsSnapshot) = DescriptionRefreshJob(
+            scheduleId = day1ScheduleId,
+            schedulePlaceIds = placeIds,
+            conditions = conditions,
+            preserveReasonSteps = emptySet(),
+            rewritesOriginal = false,
+            aiRequest = request,
+        )
 
         // 조건을 바꾸기 전(친구 3명)에 요청한 갱신이 늦게 도착한 경우 → 버린다
         val before = TripConditionsSnapshot(CompanionType.FRIENDS, 3, Transport.PUBLIC_TRANSIT)
-        refreshService.refreshAfterEdit(day1ScheduleId, placeIds, before, emptySet(), request)
+        refreshService.refreshAfterEdit(editJob(before))
         AiServerStub.takeRequest(AiServerStub.REASONS)
         awaitAsyncTasks()
         assertThat(detail()["dailySchedules"][0]["places"][0]["reason"].asText()).isEqualTo("비 오는 날 실내 전시")
 
         // 지금 조건과 같은 갱신은 반영한다 (대조군)
         val now = TripConditionsSnapshot(CompanionType.FAMILY_WITH_KIDS, 4, Transport.PUBLIC_TRANSIT)
-        refreshService.refreshAfterEdit(day1ScheduleId, placeIds, now, emptySet(), request)
+        refreshService.refreshAfterEdit(editJob(now))
         awaitAsyncTasks()
         assertThat(detail()["dailySchedules"][0]["places"][0]["reason"].asText()).isEqualTo("LATE 기준 1번 이유")
     }

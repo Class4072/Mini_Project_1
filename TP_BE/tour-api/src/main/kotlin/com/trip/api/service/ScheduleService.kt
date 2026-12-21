@@ -65,15 +65,7 @@ class ScheduleService(
             val replaced = withContext(Dispatchers.IO) { scheduleCommandService.replacePlaces(request, owner) }
             val stops = replaced.stops
             if (!replaced.movesKept) refreshMoves("scheduleId=${stops.scheduleId}") { listOf(stops) }
-            replaced.refreshJob?.let { job ->
-                refreshService.refreshAfterEdit(
-                    job.scheduleId,
-                    job.schedulePlaceIds,
-                    job.conditions,
-                    job.preserveReasonSteps,
-                    job.aiRequest,
-                )
-            }
+            replaced.refreshJob?.let(refreshService::refreshAfterEdit)
             withContext(Dispatchers.IO) { scheduleCommandService.getSchedule(stops.scheduleId) }
         }
 

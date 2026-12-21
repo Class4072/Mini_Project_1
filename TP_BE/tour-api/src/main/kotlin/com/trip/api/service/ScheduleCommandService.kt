@@ -11,7 +11,6 @@ import com.trip.api.dto.ScheduleResponse
 import com.trip.api.dto.ScheduleSaveRequest
 import com.trip.api.security.TripOwner
 import com.trip.api.security.TripOwnership
-import com.trip.core.domain.place.TourPlace
 import com.trip.core.domain.place.TourPlaceRepository
 import com.trip.core.domain.schedule.Schedule
 import com.trip.core.domain.schedule.ScheduleRepository
@@ -36,7 +35,9 @@ class ScheduleCommandService(
 ) {
     /**
      * PLAN-001 수동 편집 저장: 하루의 방문 장소를 지우고 요청 순서대로 다시 쓴다 (DATABASE.md 6.2).
-     * 방문 장소나 순서가 바뀌면 AI 동선 설명은 맞지 않으므로 비운다 (시간·이유·메모만 바뀌면 둔다).
+     * 방문 장소나 순서가 바뀌면 AI 동선 설명은 맞지 않으므로 비운다 (시간·메모만 바뀌면 둔다).
+     * 추천 이유는 서버가 관리한다 (이슈 #68). 요청의 reason은 쓰지 않고 그 장소의 지금 이유를 옮기며,
+     * 맞지 않게 된 장소(reasonRewriteSteps)만 커밋 뒤 AI가 다시 쓴다.
      * 이동 정보: 순서가 그대로이고 이전 값이 다 있으면 새 행에 그대로 옮긴다 (movesKept).
      * 아니면 비워 두고, 돌려준 RouteStops로 ScheduleService가 다시 계산한다.
      */
@@ -73,7 +74,9 @@ class ScheduleCommandService(
         }
 
         val orderBefore = schedule.places.map { it.place.id }
-        val previousReasonByPlaceId = schedule.places.associate { it.place.id to it.reason }
+        // 이전 행을 지우기 전에 이유와 시작 시각을 받아 둔다
+        val previousReasons = schedule.places.map { it.reason }
+        val previousStarts = schedule.places.map { it.startTime }
         val orderAfter = items.map { requireNotNull(it.placeId) }
         val sameOrder = orderBefore == orderAfter
         // 다른 순서에서 원본(AI 생성본) 순서로 되돌린 저장이면 동선 설명을 원본 값으로 되살린다 (이슈 #45).
@@ -91,26 +94,25 @@ class ScheduleCommandService(
             (if (sameOrder) completeMoves(schedule.places) else null)
                 ?: (if (matchesOriginal) completeMoves(schedule.originalPlaces) else null)
 
+        val previousIndex = matchPrevious(orderBefore, orderAfter)
+        val rewriteSteps =
+            reasonRewriteSteps(orderBefore, orderAfter, previousIndex, previousStarts, items.map { it.startTime })
+
         schedule.clearPlaces()
         // 기존 행을 먼저 지워야 새 행의 방문 순서가 UNIQUE (schedule_id, visit_order)와 부딪히지 않는다
         scheduleRepository.flush()
-        val preserveReasonSteps = mutableSetOf<Int>()
         items.forEachIndexed { index, item ->
-            val pid = requireNotNull(item.placeId)
-            val trimmedReason = item.reason?.trim()?.ifBlank { null }
-            val prevReason = previousReasonByPlaceId[pid]
-            val userEditedReason = trimmedReason != null && trimmedReason != prevReason
-            val keptSameSpot = trimmedReason != null && orderBefore.getOrNull(index) == pid
-            if (userEditedReason || keptSameSpot) {
-                preserveReasonSteps.add(index + 1)
-            }
-            // 원본 순서로 되돌린 저장이면 이번에 고치지 않은 이유(지금 값 그대로이거나 비어 있음)도 원본 이유로 되살린다.
-            // FE는 지금 이유를 그대로 보내므로, 안 그러면 동선 설명만 원본이고 이유는 중간 순서로 AI가 다시 쓴 문구로 남는다.
-            // (앞선 저장에서 사용자가 고친 이유와 AI가 다시 쓴 이유는 구분할 수 없어 둘 다 원본 이유로 돌아간다)
+            // 요청의 reason은 쓰지 않는다 (이슈 #68). FE에는 이유를 고치는 화면이 없고, 저장 뒤 AI가 새로 쓴 이유를
+            // 다시 읽지 않아 옛 이유를 보낼 수 있다. 원본 순서로 되돌린 저장이면 원본 이유를 되살리고(이슈 #45),
+            // 아니면 그 장소의 지금 이유를 옮긴다. 다시 쓸 장소는 AI 결과가 올 때까지 지금 이유이고, 새 장소는 비어 있다
             val reason =
-                if (restoresOriginal && !userEditedReason) schedule.originalPlaces[index].reason else trimmedReason
+                if (restoresOriginal) {
+                    schedule.originalPlaces[index].reason
+                } else {
+                    previousIndex[index]?.let { previousReasons[it] }
+                }
             schedule.addPlace(
-                places.getValue(pid),
+                places.getValue(orderAfter[index]),
                 item.startTime,
                 item.endTime,
                 reason,
@@ -122,62 +124,65 @@ class ScheduleCommandService(
         }
         // 새 행의 ID를 받아야 이동 정보를 저장할 때 같은 행인지 확인할 수 있다
         scheduleRepository.flush()
-        // 원본으로 되돌렸으면 원본 동선 설명을 되살렸으므로 AI 문구를 다시 만들지 않는다
+        // 원본으로 되돌렸으면 원본 문구를 되살렸으므로 AI 문구를 다시 만들지 않는다.
+        // 순서가 그대로여도 시간대가 바뀐 장소가 있으면 그 이유를 다시 쓴다
         val refreshJob =
-            if (!sameOrder && !restoresOriginal && items.isNotEmpty()) {
+            if (!restoresOriginal && items.isNotEmpty() && (!sameOrder || rewriteSteps.isNotEmpty())) {
+                val conditions = TripConditionsSnapshot.of(schedule.trip)
                 DescriptionRefreshJob(
                     scheduleId = scheduleId,
                     schedulePlaceIds = schedule.places.map { it.id },
-                    conditions = TripConditionsSnapshot.of(schedule.trip),
-                    preserveReasonSteps = preserveReasonSteps,
-                    aiRequest = buildRewriteRequest(schedule, items, places),
+                    conditions = conditions,
+                    // 다시 쓸 장소와 이유가 비어 있는 장소만 AI 문구로 채운다
+                    preserveReasonSteps =
+                    schedule.places
+                        .filter { it.visitOrder !in rewriteSteps && it.reason != null }
+                        .map { it.visitOrder }
+                        .toSet(),
+                    // 원본 시각은 그대로라 원본 이유도 그대로 맞다
+                    rewritesOriginal = false,
+                    aiRequest = rewriteReasonsRequest(schedule.trip, conditions, listOf(schedule)),
                 )
             } else {
                 null
             }
         log.info(
-            "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}, restoresOriginal={}",
+            "일정 수정 저장 | scheduleId={}, placesCount={}, movesKept={}, restoresOriginal={}, reasonRewriteSteps={}",
             scheduleId,
             items.size,
             keptMoves != null,
             restoresOriginal,
+            if (refreshJob != null) rewriteSteps.sorted() else emptyList(),
         )
         return ReplacedPlaces(RouteStops.of(schedule), movesKept = keptMoves != null, refreshJob = refreshJob)
     }
 
-    private fun buildRewriteRequest(
-        schedule: Schedule,
-        items: List<com.trip.api.dto.SchedulePlaceRequest>,
-        places: Map<Long, TourPlace>,
-    ): AiRewriteReasonsRequest {
-        val trip = schedule.trip
-        val rewritePlaces =
-            items.mapIndexed { index, item ->
-                val place = places.getValue(requireNotNull(item.placeId))
-                AiRewritePlaceInput(
-                    step = index + 1,
-                    placeId = place.id,
-                    placeName = place.name,
-                    category = place.category.name,
-                    startTime = item.startTime?.toString(),
-                    endTime = item.endTime?.toString(),
-                    existingReason = item.reason?.trim()?.ifBlank { null },
-                )
-            }
-        val dayInput = AiRewriteDayInput(
-            day = schedule.dayNumber,
-            date = schedule.scheduleDate.toString(),
-            weatherCondition = schedule.weatherCondition?.name ?: "SUNNY",
-            places = rewritePlaces,
-        )
-        return AiRewriteReasonsRequest(
-            companionType = trip.companionType.name,
-            travelerCount = trip.travelerCount,
-            transport = trip.transport.name,
-            themes = trip.themes.map { it.name },
-            dailySchedules = listOf(dayInput),
-        )
+    /** 새 순서의 장소마다 이전 순서에서 몇 번째(0부터)였는지. 새 장소는 null. 같은 장소가 여러 번이면 앞에서부터 짝짓는다 */
+    private fun matchPrevious(orderBefore: List<Long>, orderAfter: List<Long>): List<Int?> {
+        val remaining = orderBefore.indices.groupBy { orderBefore[it] }.mapValues { ArrayDeque(it.value) }
+        return orderAfter.map { remaining[it]?.removeFirstOrNull() }
     }
+
+    /**
+     * 추천 이유를 AI가 다시 쓸 방문 순서(1부터) (이슈 #68). 아래 중 하나라도 해당하면 지금 이유가 맞지 않을 수 있다.
+     * 새 장소, 위치가 바뀐 장소, 앞 장소가 바뀐 장소(이유가 앞 장소를 말하기도 한다),
+     * 방문 시작 시각의 시간대가 바뀐 장소(앞뒤 시각이 다 있을 때만 비교).
+     */
+    private fun reasonRewriteSteps(
+        orderBefore: List<Long>,
+        orderAfter: List<Long>,
+        previousIndex: List<Int?>,
+        previousStarts: List<LocalTime?>,
+        newStarts: List<LocalTime?>,
+    ): Set<Int> = orderAfter.indices
+        .filter { index ->
+            val prev = previousIndex[index]
+            prev == null ||
+                prev != index ||
+                orderBefore.getOrNull(index - 1) != orderAfter.getOrNull(index - 1) ||
+                TimeBand.changed(previousStarts[prev], newStarts[index])
+        }.map { it + 1 }
+        .toSet()
 
     /** 마지막 장소를 뺀 모든 장소의 이동 정보. 하나라도 비어 있으면(V5 전 일정, 계산 실패) null */
     private fun completeMoves(places: List<ScheduleStop>): List<RouteLeg>? = places.dropLast(1).map { place ->
@@ -334,15 +339,82 @@ data class ReplacedPlaces(val stops: RouteStops, val movesKept: Boolean, val ref
 /**
  * 커밋 후 비동기 AI 문구 재생성에 필요한 입력 스냅샷 (이슈 #46).
  * schedulePlaceIds: 이번 저장으로 새로 쓴 장소 행 ID. PLAN-001은 저장할 때마다 행을 새로 만들므로,
- * AI 결과가 올 때 행 ID가 다르면 그 사이 다시 저장된 것이다 (순서가 같아도 이유·메모를 고쳤을 수 있다, 이슈 #61).
+ * AI 결과가 올 때 행 ID가 다르면 그 사이 다시 저장된 것이다 (순서가 같아도 시간·메모를 고쳤을 수 있다, 이슈 #61).
+ * rewritesOriginal: 그 일차가 원본과 같은 순서면 원본 문구도 바꾼다. 여행 조건 변경이 부른 갱신만 true다 (이슈 #67).
+ * 편집 저장이 부른 갱신은 원본 순서에서 시간대만 바뀐 경우에도 오므로(이슈 #68) 원본을 건드리지 않는다.
  */
 data class DescriptionRefreshJob(
     val scheduleId: Long,
     val schedulePlaceIds: List<Long>,
     val conditions: TripConditionsSnapshot,
     val preserveReasonSteps: Set<Int>,
+    val rewritesOriginal: Boolean,
     val aiRequest: AiRewriteReasonsRequest,
 )
+
+/**
+ * AI에 추천 이유·동선 설명을 다시 써 달라는 요청. 편집 저장 뒤 갱신과 여행 조건 변경이 같이 쓴다 (이슈 #68).
+ * 저장된 장소 행 기준이고 지금 이유는 참고(existingReason)로 넘긴다. 장소가 있는 일차만 넘긴다 (고르는 건 호출하는 쪽).
+ */
+internal fun rewriteReasonsRequest(
+    trip: Trip,
+    conditions: TripConditionsSnapshot,
+    schedules: List<Schedule>,
+): AiRewriteReasonsRequest = AiRewriteReasonsRequest(
+    companionType = conditions.companionType.name,
+    travelerCount = conditions.travelerCount,
+    transport = conditions.transport.name,
+    themes = trip.themes.map { it.name },
+    dailySchedules =
+    schedules.map { schedule ->
+        AiRewriteDayInput(
+            day = schedule.dayNumber,
+            date = schedule.scheduleDate.toString(),
+            weatherCondition = schedule.weatherCondition?.name ?: "SUNNY",
+            places =
+            schedule.places.map { place ->
+                AiRewritePlaceInput(
+                    step = place.visitOrder,
+                    placeId = place.place.id,
+                    placeName = place.place.name,
+                    category = place.place.category.name,
+                    startTime = place.startTime?.toString(),
+                    endTime = place.endTime?.toString(),
+                    existingReason = place.reason,
+                )
+            },
+        )
+    },
+)
+
+/**
+ * 방문 시작 시각의 시간대. 바뀌면 그 장소의 추천 이유를 다시 쓴다 (이슈 #68).
+ * 경계는 AI가 규칙 기반 이유를 만들 때 쓰는 값과 같다 (TP_AI llm_client `_build_fallback_place_reason`).
+ */
+internal enum class TimeBand {
+    MORNING,
+    LUNCH,
+    AFTERNOON,
+    EVENING,
+    ;
+
+    companion object {
+        private val LUNCH_FROM = LocalTime.of(11, 30)
+        private val AFTERNOON_FROM = LocalTime.of(14, 0)
+        private val EVENING_FROM = LocalTime.of(17, 30)
+
+        fun of(start: LocalTime): TimeBand = when {
+            start < LUNCH_FROM -> MORNING
+            start < AFTERNOON_FROM -> LUNCH
+            start < EVENING_FROM -> AFTERNOON
+            else -> EVENING
+        }
+
+        /** 앞뒤 시각이 다 있고 시간대가 다르면 true. 시각이 없으면 비교할 수 없어 false */
+        fun changed(before: LocalTime?, after: LocalTime?): Boolean =
+            before != null && after != null && of(before) != of(after)
+    }
+}
 
 /**
  * AI 문구에 들어가는 여행 조건 (동행·인원·이동수단). 비동기 문구 갱신은 요청할 때의 조건으로 문구를 받으므로,
