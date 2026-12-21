@@ -121,7 +121,7 @@ flowchart TD
 | `TRIP_NOT_FOUND` | 404 | 없는 여행, 삭제된 여행 |
 | `SCHEDULE_NOT_FOUND` | 404 | 없는 일정, 삭제된 여행의 일정 |
 | `SHARE_NOT_FOUND` | 404 | 없는 공유 링크, 삭제된 여행의 링크 |
-| `SHARE_EXPIRED` | 410 | 만료된 공유 링크 |
+| `SHARE_EXPIRED` | 410 | 만료된 공유 링크. 지금은 링크에 만료 시각을 넣지 않아 나지 않음 (#94) |
 | `TRIP_CONDITIONS_CONFLICT` | 409 | 여행 조건 변경(TR-003 조건)이 AI를 기다리는 사이 다른 조건 변경이 먼저 끝났거나, 일정을 다시 만드는 중 그 여행의 일정이 편집됨 |
 | `AI_SERVICE_ERROR` | 502 | AI 서비스 오류, 연결 실패 |
 | `AI_INVALID_RESPONSE` | 502 | AI가 장소 목록에 없는 장소만 돌려줌 |
@@ -296,11 +296,15 @@ TR-001로 AI가 처음 만든 그날 일정을 돌려줍니다 (이슈 #45, V6).
 
 요청은 `{ "scheduleId": 101 }`입니다. 여행의 아무 일차 ID나 보내면 **여행 전체**를 공유합니다 ([DATABASE.md 팀 합의 4번](../TP_DOCS/database/DATABASE.md#팀-합의가-필요한-것) 제안).
 
-응답 `data`: `{ "shareUrl": "https://trp.com/s/Pxt1ytUX…", "token": "Pxt1ytUX…" }`. 같은 여행은 몇 번 불러도 같은 링크입니다. `shareUrl`의 앞부분은 서버 설정 `SHARE_BASE_URL`이고, 로컬 개발에서는 `http://localhost:5173/s`입니다.
+응답 `data`: `{ "shareUrl": "http://localhost:5173/s/Pxt1ytUX…", "token": "Pxt1ytUX…" }`. `shareUrl`의 앞부분은 서버 설정 `SHARE_BASE_URL`입니다. 기본값은 로컬 FE 주소 `http://localhost:5173/s`이고, 배포(맥미니)는 `https://tp.ricebug.dev/s`입니다.
+
+링크에는 만료가 없고, 링크를 취소하는 API도 없습니다. 그래서 같은 여행은 몇 번 불러도 같은 링크이고, 여행을 지우기 전까지 열립니다 (#94).
+
+오류: 400 `INVALID_REQUEST`(`scheduleId` 없음), 401 `UNAUTHORIZED`·403 `FORBIDDEN`([3.2 소유권 검사](#32-공통-규칙)), 404 `SCHEDULE_NOT_FOUND`(없는 일정, 삭제된 여행의 일정).
 
 #### 공유 조회 `GET /api/v1/shares/{token}`
 
-공유 링크를 연 사람의 화면(`/s/{token}`)이 쓰는 데이터입니다. 응답 `data`: [`TripDetailResponse`](#36-응답-객체) (읽기 전용, 여행 `memo`와 장소별 `memo`는 항상 `null`). 오류: 404 `SHARE_NOT_FOUND`, 410 `SHARE_EXPIRED`.
+공유 링크를 연 사람의 화면(`/s/{token}`)이 쓰는 데이터입니다. 응답 `data`: [`TripDetailResponse`](#36-응답-객체) (읽기 전용, 여행 `memo`와 장소별 `memo`는 항상 `null`). 오류: 404 `SHARE_NOT_FOUND`(없는 토큰, 64자를 넘는 토큰, 삭제된 여행), 410 `SHARE_EXPIRED`(지금은 나지 않음).
 
 #### PLAN-003·004 `GET /api/v1/schedules/{scheduleId}/export/excel`, `/export/pdf` — 파일 다운로드
 
@@ -567,7 +571,7 @@ BE가 쓰는 테이블과 JPA 엔티티(`tour-core`)는 아래와 같습니다. 
 | `trip_regions` | `Trip`의 `@ElementCollection` | 여행을 만들 때 같이 넣고 바꾸지 않음 (V2) |
 | `schedules` | `Schedule` | 만들기, 일정 편집 때 지우고 다시 씀 |
 | `schedule_places` | `SchedulePlace` | 만들기, 일정 편집 때 지우고 다시 씀 |
-| `trip_shares` | `TripShare` | 공유 링크 만들기·지우기 |
+| `trip_shares` | `TripShare` | 공유 링크 만들기. 지우는 기능은 없음 (여행을 지우면 그 링크는 404) |
 | `users` | `User` | 소셜 로그인 가입·조회·탈퇴(`deleted_at` 채움, V8) |
 
 - JPA는 `ddl-auto: validate`라 테이블을 만들거나 바꾸지 않습니다. 엔티티와 테이블이 다르면 BE가 시작하지 않습니다.
@@ -695,7 +699,7 @@ tour-api/
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | `localhost`, `6379`, (application.yml 참고) | 지도 마커 캐시 |
 | `AI_SERVICE_BASE_URL` | `http://localhost:8000` | AI 서비스 주소 |
 | `AI_SERVICE_TIMEOUT_SECONDS` | `100` | AI 응답을 기다리는 시간. FE 타임아웃(120초)보다 짧게 둠 |
-| `SHARE_BASE_URL` | `https://trp.com/s` | 공유 링크 앞부분 (`{SHARE_BASE_URL}/{token}`) |
+| `SHARE_BASE_URL` | `http://localhost:5173/s` | 공유 링크 앞부분 (`{SHARE_BASE_URL}/{token}`). 배포(맥미니)는 `https://tp.ricebug.dev/s` |
 | `KAKAO_MOBILITY_REST_API_KEY` | (없음) | 카카오 디벨로퍼스 앱 REST API 키. MAP-003 길찾기와 구간 이동 정보(자동차). 비우면 직선거리로 추정 |
 | `KAKAO_MAP_REST_API_KEY` | `KAKAO_MOBILITY_REST_API_KEY`와 같음 | 구간 이동 정보(대중교통·도보, 카카오맵 경로 조회). 앱 설정에서 카카오맵 API를 켜야 함. 무료 각 하루 1,000건, 넘으면 그날은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). 비즈월렛은 연결하지 않음 |
 | `KAKAO_ROUTE_BUDGET_SECONDS` | `10` | 구간 이동 정보를 계산할 때 카카오 호출에 쓰는 시간 상한. 넘으면 남은 구간은 추정 ([decisions/0018](../TP_DOCS/decisions/0018-구간-이동-정보-계산과-저장.md)). AI 타임아웃 + 이 값이 130초보다 작아야 함 |

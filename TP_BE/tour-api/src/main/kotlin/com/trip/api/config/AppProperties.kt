@@ -10,7 +10,7 @@ data class AiServiceProperties(val baseUrl: String, val timeoutSeconds: Long) {
         get() = Duration.ofSeconds(timeoutSeconds)
 }
 
-/** PLAN-002 공유 링크 주소의 앞부분. 예: https://trp.com/s → https://trp.com/s/{token} */
+/** PLAN-002 공유 링크 주소의 앞부분(SHARE_BASE_URL). 예: http://localhost:5173/s → http://localhost:5173/s/{token} */
 @ConfigurationProperties("app.share")
 data class ShareProperties(val baseUrl: String)
 

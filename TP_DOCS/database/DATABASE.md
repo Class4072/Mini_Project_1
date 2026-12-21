@@ -423,7 +423,7 @@ CREATE TABLE schedule_places (
 CREATE TABLE trip_shares (
     id          BIGSERIAL   PRIMARY KEY,
     trip_id     BIGINT      NOT NULL REFERENCES trips (id) ON DELETE CASCADE,
-    token       VARCHAR(64) NOT NULL UNIQUE,                -- 공유 URL: https://trp.com/s/{token}
+    token       VARCHAR(64) NOT NULL UNIQUE,                -- 공유 URL: {SHARE_BASE_URL}/{token}
     expires_at  TIMESTAMPTZ,                                -- NULL이면 만료 없음
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -602,7 +602,7 @@ ORDER BY forecast_date;
 - **`tp_ai`는 읽기 전용**이고, 접속 자체도 읽기 전용 트랜잭션으로 고정합니다. 날씨는 백엔드가 요청에 담아 보내므로 `weather_forecast` 권한도 없습니다.
 - **`tp_batch`는 회원·여행 테이블을 볼 수 없습니다.** 예외로 BT-013(인기 장소 집계)용으로 `schedule_places`만 읽을 수 있습니다. 이 테이블에는 장소 ID와 방문 시각만 있고 개인정보는 없습니다.
 - `tour_place_images`(깨진 이미지 정리)와 `weather_forecast`(지난 예보 정리)만 배치가 DELETE할 수 있습니다.
-- `tp_backend`는 일정 수동 편집(PLAN-001)을 위해 `schedules`, `schedule_places`를 지우고 다시 쓸 수 있고, 공유 링크를 취소하기 위해 `trip_shares`를 지울 수 있습니다.
+- `tp_backend`는 일정 수동 편집(PLAN-001)을 위해 `schedules`, `schedule_places`를 지우고 다시 쓸 수 있습니다. `trip_shares` DELETE 권한은 공유 링크 취소 기능을 위해 두었지만, 지금은 그 기능이 없어 쓰지 않습니다 (#94).
 
 ### 6.3 계정 만들기 (DB 관리자가 한 번 실행)
 
