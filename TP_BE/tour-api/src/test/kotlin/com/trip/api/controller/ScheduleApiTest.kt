@@ -437,13 +437,14 @@ class ScheduleApiTest : IntegrationTestSupport() {
         awaitAsyncTasks()
         assertThat(day1Reasons()).containsExactly("추천 이유", "추천 이유", "1차 3번 이유")
 
-        // 2) 순서는 그대로 두고 카페만 저녁으로 미룬다 (오후 → 저녁) → 순서가 같아도 AI를 불러 3번만 다시 쓴다
+        // 2) 순서는 그대로 두고 카페만 저녁으로 미룬다 (오후 → 저녁) → 순서가 같아도 AI를 불러 3번만 다시 쓴다.
+        //    AI를 부르므로 설명을 비워 FE가 결과를 기다리게 한다 (이슈 #119)
         respondRewrittenReasons("2차", aquarium, restaurant, cafe)
         saveDay1(
             mapOf("placeId" to aquarium, "startTime" to "10:30", "endTime" to "12:30"),
             mapOf("placeId" to restaurant, "startTime" to "12:45", "endTime" to "13:45"),
             mapOf("placeId" to cafe, "startTime" to "18:00", "endTime" to "19:00"),
-        )
+        ).andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
         awaitAsyncTasks()
         assertThat(day1Reasons()).containsExactly("추천 이유", "추천 이유", "2차 3번 이유")
 
@@ -467,76 +468,49 @@ class ScheduleApiTest : IntegrationTestSupport() {
         .data()["dailySchedules"][0]["places"]
         .map { it["reason"].asText(null) }
 
-    /** 비동기 문구 갱신(/reasons) 응답을 정한다. 장소마다 "{tag} {step}번 이유" */
-    private fun respondRewrittenReasons(tag: String, vararg placeIds: Long) {
+    /** 비동기 문구 갱신(/reasons) 응답을 정한다 */
+    private fun respondRewrittenReasons(tag: String, vararg placeIds: Long) =
+        AiServerStub.respond(AiServerStub.REASONS, rewrittenReasons(tag, *placeIds))
+
+    /** 비동기 문구 갱신(/reasons) 응답. 동선 설명은 "{tag} 동선 설명", 장소마다 "{tag} {step}번 이유" */
+    private fun rewrittenReasons(tag: String, vararg placeIds: Long): MockResponse {
         val places =
             placeIds.mapIndexed { index, id ->
                 """{"step": ${index + 1}, "placeId": $id, "reason": "$tag ${index + 1}번 이유"}"""
             }
-        AiServerStub.respondJson(
-            AiServerStub.REASONS,
-            """{"dailySchedules": [{"day": 1, "routeDescription": "$tag 동선 설명", "places": [${places.joinToString()}]}]}""",
-        )
+        val day = """{"day": 1, "routeDescription": "$tag 동선 설명", "places": [${places.joinToString()}]}"""
+        return MockResponse()
+            .setHeader("Content-Type", "application/json")
+            .setBody("""{"dailySchedules": [$day]}""")
     }
 
     @Test
-    fun `AI 문구가 오기 전에 같은 순서로 메모를 고쳐 다시 저장하면 늦게 온 AI 결과는 버린다`() {
-        val aiRewriteResponse =
-            """
-            {
-              "dailySchedules": [
-                {
-                  "day": 1,
-                  "routeDescription": "늦게 도착한 AI 동선 설명",
-                  "places": [
-                    {"step": 1, "placeId": $restaurant, "reason": "늦게 도착한 AI 1번 이유"},
-                    {"step": 2, "placeId": $aquarium, "reason": "늦게 도착한 AI 2번 이유"}
-                  ]
-                }
-              ]
-            }
-            """.trimIndent()
-        // AI 재생성 응답은 1초 늦게 준다
-        AiServerStub.respond(
+    fun `AI 문구가 오기 전에 같은 순서로 메모를 고쳐 다시 저장하면 늦게 온 결과는 버리고 AI를 다시 불러 채운다`() {
+        // 첫 요청에는 1초 늦게, 다음 요청에는 바로 답한다
+        AiServerStub.respondInOrder(
             AiServerStub.REASONS,
-            MockResponse()
-                .setHeader("Content-Type", "application/json")
-                .setBody(aiRewriteResponse)
-                .setBodyDelay(1, TimeUnit.SECONDS),
+            rewrittenReasons("늦게 도착한", restaurant, aquarium).setBodyDelay(1, TimeUnit.SECONDS),
+            rewrittenReasons("다시 요청한", restaurant, aquarium),
         )
 
         // 1) 순서를 바꿔 저장 → 비동기 AI 재생성 시작
-        perform(
-            post("/api/v1/schedules").jsonBody(
-                mapOf(
-                    "scheduleId" to day1ScheduleId,
-                    "places" to listOf(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium)),
-                ),
-            ),
-        ).andExpect(status().isOk)
+        saveDay1(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium))
+            .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
         AiServerStub.takeRequest(AiServerStub.REASONS)
 
-        // 2) AI가 답하기 전에 같은 순서로 2번 장소 메모만 고쳐 다시 저장 (장소 행이 새로 만들어진다)
-        perform(
-            post("/api/v1/schedules").jsonBody(
-                mapOf(
-                    "scheduleId" to day1ScheduleId,
-                    "places" to
-                        listOf(
-                            mapOf("placeId" to restaurant),
-                            mapOf("placeId" to aquarium, "memo" to "내가 쓴 메모"),
-                        ),
-                ),
-            ),
-        ).andExpect(status().isOk)
+        // 2) AI가 답하기 전에 같은 순서로 2번 장소 메모만 고쳐 다시 저장 (장소 행이 새로 만들어진다).
+        //    앞선 갱신이 끝나지 않아 설명이 비어 있으므로 AI를 다시 부른다. 설명은 계속 비어 있다 (이슈 #119)
+        saveDay1(mapOf("placeId" to restaurant), mapOf("placeId" to aquarium, "memo" to "내가 쓴 메모"))
+            .andExpect(jsonPath("$.data.routeDescription").value(nullValue()))
+        AiServerStub.takeRequest(AiServerStub.REASONS)
 
-        // 3) AI 응답(1초 뒤)과 비동기 반영이 끝나기를 기다린 뒤, 늦게 온 결과가 버려졌는지 본다
+        // 3) 두 응답과 비동기 반영이 끝나기를 기다린다. 늦게 온 첫 결과는 버려지고 다시 부른 결과가 들어간다
         awaitAsyncTasks()
         perform(get("/api/v1/trips/$tripId"))
             .andExpect(jsonPath("$.data.dailySchedules[0].places[1].memo").value("내가 쓴 메모"))
-            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].reason").value("추천 이유"))
-            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].reason").value("추천 이유"))
-            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value(nullValue()))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[0].reason").value("다시 요청한 1번 이유"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].places[1].reason").value("다시 요청한 2번 이유"))
+            .andExpect(jsonPath("$.data.dailySchedules[0].routeDescription").value("다시 요청한 동선 설명"))
     }
 
     @Test

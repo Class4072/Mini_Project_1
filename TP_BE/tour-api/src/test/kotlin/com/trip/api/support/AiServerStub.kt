@@ -9,6 +9,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 가짜 AI 서비스. 경로마다 돌려줄 응답을 정하고, 경로별로 백엔드가 보낸 요청을 꺼내 본다.
@@ -53,6 +54,12 @@ object AiServerStub {
     }
 
     fun respondJson(path: String, body: String) = respond(path, jsonResponse(body))
+
+    /** 그 경로로 오는 요청에 정한 응답을 온 순서대로 준다. 다 쓰면 마지막 응답을 계속 준다 */
+    fun respondInOrder(path: String, vararg sequence: MockResponse) {
+        val next = AtomicInteger()
+        responses[path] = { sequence[minOf(next.getAndIncrement(), sequence.lastIndex)] }
+    }
 
     /** 요청을 받으면 action을 끝낸 뒤 답한다. 백엔드가 AI를 기다리는 사이 다른 요청이 끝난 경우를 재현한다 (이슈 #67) */
     fun respondJsonAfter(path: String, body: String, action: () -> Unit) {
