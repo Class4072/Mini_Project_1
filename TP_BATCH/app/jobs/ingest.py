@@ -126,7 +126,7 @@ def refresh_places(
     수정일시(watermark)보다 오래된 항목이 나오면 멈춘다. 보통 하루 1~3페이지면 끝난다.
     수정일시가 바뀐 장소는 place_detail과 어긋나므로 다음 enrich에서 다시 조회된다.
 
-    한계: 목록 API는 '표출 중'인 장소만 주므로, TourAPI에서 내려간 장소는 지워지지 않는다.
+    목록 API는 '표출 중'인 장소만 준다. TourAPI에서 내려간 장소는 refresh_hidden이 따로 표시한다.
     """
     watermark = repository.max_place_modified_time(conn)
     pages = max_pages if max_pages is not None else settings.daily_refresh_max_pages
@@ -145,6 +145,7 @@ def refresh_places(
                 caught_up = True
                 break
             saved += repository.save_place_items(conn, page.items, settings.chunk_size)
+            repository.clear_hidden(conn, [str(i["contentid"]) for i in page.items if i.get("contentid")])
             oldest = min(str(i.get("modifiedtime") or "") for i in page.items)
             if watermark and oldest <= watermark:
                 caught_up = True
@@ -159,6 +160,38 @@ def refresh_places(
         "최신 상태" if caught_up else "변경분이 더 남음 — 다음 실행에서 이어서",
     )
     return {"pages": pages_read, "upserted": saved, "caught_up": caught_up}
+
+
+def refresh_hidden(
+    conn: PgConnection,
+    settings: Settings,
+    max_pages: Optional[int] = None,
+    quota=None,
+) -> Dict[str, Any]:
+    """TourAPI에서 내려간 장소를 place에 표시한다 (BT-009). 지우지 않고 표시만 하며 tour-publish가 반영한다."""
+    watermark = repository.max_hidden_modified_time(conn)
+    pages = max_pages if max_pages is not None else settings.daily_hidden_max_pages
+    client = make_client(settings, settings.kor_service_base_url, quota)
+    api = KorServiceApi(client)
+    marked = 0
+    pages_read = 0
+    try:
+        for page_no in range(1, pages + 1):
+            page = api.fetch_hidden_page(page_no, settings.num_of_rows)
+            pages_read = page_no
+            # 조건을 무시한 응답이 와도 멀쩡한 장소를 내리지 않도록 showflag를 다시 본다
+            hidden = [
+                (str(i["contentid"]), str(i["modifiedtime"]))
+                for i in page.items
+                if str(i.get("showflag")) == "0" and i.get("contentid") and i.get("modifiedtime")
+            ]
+            marked += repository.mark_hidden(conn, hidden)
+            if not hidden or (watermark and min(m for _, m in hidden) <= watermark):
+                break
+    finally:
+        client.close()
+    log.info("[hidden] %s페이지, 비표출 표시 %s건", pages_read, marked)
+    return {"pages": pages_read, "marked": marked}
 
 
 def gallery_done(conn: PgConnection, settings: Settings) -> bool:

@@ -7,6 +7,8 @@
   - daily   (DAILY_CRON, 기본 매일 04:00)       TourAPI 갱신 -> aidb
   - weather (WEATHER_CRON, 기본 3시간마다 정각) 기상청 단기예보 -> tour_db (BT-010)
             TOUR_DB_PASSWORD와 기상청 키가 있을 때만 올린다.
+  - tour    (TOUR_CRON, 기본 매일 06:30)        aidb에 모은 장소 -> tour_db 반영 (BT-001~009)
+            TOUR_DB_PASSWORD가 있을 때만 올린다.
 
 호출 한도는 한국 시간 자정에 초기화되므로, 새벽에 돌리면 하루치 한도를 온전히 쓴다.
 상주 프로세스를 두기 어렵다면 cron/launchd에서 'python -m app.cli daily'를 불러도
@@ -17,6 +19,7 @@ from datetime import datetime
 
 from app.config import Settings
 from app.jobs.daily import run_daily
+from app.jobs.publish import run_publish
 from app.jobs.weather import run_weather
 from app.quota import KST
 
@@ -38,6 +41,13 @@ def _run_weather_safely(settings: Settings) -> None:
         run_weather(settings)
     except Exception:
         log.exception("[schedule] weather 실행 실패 — 다음 예정 시각에 다시 시도합니다.")
+
+
+def _run_tour_safely(settings: Settings) -> None:
+    try:
+        run_publish(settings)
+    except Exception:
+        log.exception("[schedule] tour-publish 실행 실패 — 다음 예정 시각에 다시 시도합니다.")
 
 
 def run_scheduler(settings: Settings, run_now: bool = False) -> None:
@@ -88,6 +98,27 @@ def run_scheduler(settings: Settings, run_now: bool = False) -> None:
         log.warning(
             "[schedule] weather 미등록: TOUR_DB_PASSWORD와 기상청 키(KMA_API_KEY 또는 KMA_API_AUTH_KEY)가 필요합니다."
         )
+
+    if settings.tour_db_ready:
+        tour_trigger = CronTrigger.from_crontab(settings.tour_cron, timezone=TIMEZONE)
+        scheduler.add_job(
+            _run_tour_safely,
+            tour_trigger,
+            args=[settings],
+            id="tour",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3 * 3600,
+        )
+        if run_now:
+            scheduler.add_job(_run_tour_safely, args=[settings], id="tour-now", max_instances=1)
+        log.info(
+            "[schedule] tour 등록: '%s' (다음 실행 %s)",
+            settings.tour_cron,
+            tour_trigger.get_next_fire_time(None, datetime.now(KST)),
+        )
+    else:
+        log.warning("[schedule] tour 미등록: TOUR_DB_PASSWORD가 필요합니다.")
     log.info("[schedule] 시작. 종료는 Ctrl+C")
     try:
         scheduler.start()
