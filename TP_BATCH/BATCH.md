@@ -72,7 +72,7 @@ flowchart TD
 ## 3. 배치 작업(Job) 전체 명세 (BT-001 ~ BT-014)
 
 > **구현 현황 (2026-12-21, develop 기준)**
-> - **BT-010 단기예보**: 구현됨. `tour_db.weather_forecast`에 `tp_batch` 계정으로 씁니다 ([5장](#5-기상청-날씨-데이터-수집-및-동기화-bt-010)).
+> - **BT-010 단기·중기예보**: 구현됨. `tour_db.weather_forecast`에 `tp_batch` 계정으로 씁니다. 단기예보는 3시간마다(`source = SHORT`), 그 뒤 4~10일은 중기예보로 하루 두 번(`source = MID`) 받습니다 ([5장](#5-기상청-날씨-데이터-수집-및-동기화-bt-010), [5.6](#56-중기예보-weather-mid)).
 > - **BT-001~009 장소 수집**: 구현됨. 아래 표처럼 작업마다 따로 돌지 않고, 매일 04:00 `daily`가 TourAPI에서 `aidb`의 `place`·`place_detail`로 모은 뒤 06:30 `tour-publish`가 `tour_db`에 반영합니다 ([3.1](#31-장소-반영-tour-publish-bt-001009), [decisions/0004](../TP_DOCS/decisions/0004-임베딩-DB-현황.md)). BT-008(이미지)은 아직 없습니다.
 > - **BT-011 실내외·날씨·계절 태그**: 구현됨. 06:30 `tour-publish` 바로 뒤에 `tour-tag`가 `tour_places`의 `is_indoor`·`suitable_weathers`·`suitable_seasons`를 채웁니다 ([3.2](#32-실내외날씨계절-태그-tour-tag-bt-011)).
 > - **BT-012 임베딩**: 지금은 `sync` 명령이 `aidb`의 `travel_spots`(768차원)에 따로 만듭니다. `tour_embeddings`는 비어 있습니다.
@@ -90,7 +90,7 @@ flowchart TD
 | **BT-007** | 쇼핑/전통시장 적재 | 매일 05:00 (`0 5 * * *`) | 쇼핑몰, 전통시장, 복합문화몰 적재 | TourAPI (쇼핑 코드) | `tour_places` (쇼핑) |
 | **BT-008** | 대표 이미지 동기화 | 매일 05:30 (`30 5 * * *`) | 원본/썸네일 이미지 URL 수집 및 유효성 검증 | TourAPI (detailImage2) | `tour_place_images` |
 | **BT-009** | 폐업/삭제 데이터 동기화 | 매일 06:00 (`0 6 * * *`) | API에서 삭제된 장소 `is_deleted=true` 처리 | TourAPI 동기화 목록 | `tour_places` (상태값) |
-| **BT-010** | **실시간 날씨 예보 갱신** | **매 3시간 주기 (`0 */3 * * *`)** | 시도 16곳 단기예보를 지역·날짜별 하루 한 줄로 합쳐 갱신 (중기예보는 아직 없음) | 기상청 단기예보 API | `weather_forecast` (`source = SHORT`) |
+| **BT-010** | **실시간 날씨 예보 갱신** | **매 3시간 주기 (`0 */3 * * *`)** | 시도 16곳 단기예보를 지역·날짜별 하루 한 줄로 합쳐 갱신. 그 뒤 4~10일은 중기예보로 06:30·18:30에 갱신 | 기상청 단기·중기예보 API | `weather_forecast` (`source = SHORT`·`MID`) |
 | **BT-011** | 계절/날씨 적합도 태깅 | 매일 06:30 (`30 6 * * *`) | 장소별 실내외 판별 및 어울리는 날씨 태그 생성 | 카테고리/개요 분석 | `tour_places`의 `is_indoor`·`suitable_weathers`·`suitable_seasons` |
 | **BT-012** | **RAG 관광지 벡터 임베딩 적재** | **매일 07:00 (`0 7 * * *`)** | **날씨+계절+장소 텍스트 임베딩 생성 후 pgvector 적재** | 신규/수정된 장소 텍스트 | `tour_embeddings` (`pgvector`) |
 | **BT-013** | 인기 장소 집계 및 캐시 | 매일 07:30 (`30 7 * * *`) | 일정 생성 빈도 기반 랭킹 계산 및 Redis 적재 | 사용자 일정 로그 | Redis (`RANKING:*`) |
@@ -181,7 +181,7 @@ def build_embedding_chunk(place: dict) -> str:
 BE는 일정을 만들 때 이 표에서 대표 지역의 날씨를 읽어 AI에 넘깁니다.
 
 - 코드: `app/jobs/weather.py`(흐름), `app/weather.py`(하루로 합치기), `app/kma.py`(기상청 호출). PR #15
-- 단기예보가 다루는 며칠 동안만 저장합니다. 그 뒤 날짜(중기예보, `source = MID`)는 아직 받지 않습니다.
+- 단기예보가 다루는 며칠 뒤 날짜(약 4~10일 뒤)는 중기예보로 채웁니다 (`source = MID`, [5.6](#56-중기예보-weather-mid)).
 
 ### 5.1 수집 대상 정보
 - **강수 형태 (PTY)**: 없음(0), 비(1), 비/눈(2), 눈(3), 소나기(4)
@@ -240,16 +240,33 @@ AI 파이프라인에서 직관적으로 사용할 수 있도록 표준 코드�
 | `WEATHER_CRON` | `0 */3 * * *` | 한국 시간 crontab |
 | `WEATHER_REGION_LEVEL` | `SIDO` | `ALL`이면 시군구까지 |
 | `WEATHER_KEEP_DAYS` | `7` | 이보다 오래된 지난 예보는 지웁니다 |
+| `WEATHER_MID_CRON` | `30 6,18 * * *` | 중기예보 한국 시간 crontab (발표 06·18시) |
+| `KMA_MID_BASE_URL` | 단기예보와 같은 곳(포털/허브) | 중기예보 주소 |
 
 ```bash
 python -m app.cli weather                            # 지금 한 번 받기
 python -m app.cli weather --region PUSAN --dry-run   # DB에 쓰지 않고 합친 결과만 보기 (키 확인용)
-python -m app.cli schedule                           # 상주 스케줄러 (daily + weather + tour)
+python -m app.cli weather-mid --dry-run              # 중기예보 결과만 보기 (활용신청 확인용)
+python -m app.cli schedule                           # 상주 스케줄러 (daily + weather + weather-mid + tour)
 ```
 
 - 스케줄러는 `TOUR_DB_PASSWORD`와 기상청 키가 **둘 다** 있을 때만 날씨 작업을 등록합니다. 하나라도 없으면 로그에 `[schedule] weather 미등록` 경고만 남고, `batch_job_log`에도 기록이 생기지 않습니다.
 - 정각 실행이 한 시간 넘게 밀리면 건너뛰고 다음 정각에 받습니다.
-- `schedule --run-now`를 주면 시작하자마자 daily·weather·tour를 한 번씩 돌립니다. 맥미니 컨테이너는 이 옵션 없이 실행하므로, 배포 직후 바로 받으려면 `weather`를 따로 실행합니다 ([infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)).
+- `schedule --run-now`를 주면 시작하자마자 daily·weather·weather-mid·tour를 한 번씩 돌립니다. 맥미니 컨테이너는 이 옵션 없이 실행하므로, 배포 직후 바로 받으려면 `weather`를 따로 실행합니다 ([infra/macmini-deploy.md](../TP_DOCS/infra/macmini-deploy.md)).
+
+### 5.6 중기예보 (`weather-mid`)
+
+단기예보는 3~4일 뒤까지만 주므로, 그 뒤 날짜는 기상청 중기예보로 채웁니다. 일정이 더 먼 날짜라도 날씨가 붙습니다.
+
+- 코드: `app/jobs/weather_mid.py`(흐름), `app/mid_weather.py`(하루로 합치기, 구역 코드), `app/kma.py`(호출)
+- 받는 것: 중기육상예보(`getMidLandFcst`, 날씨·강수확률)와 중기기온(`getMidTa`, 최고기온). 발표는 06·18시이고 06:30·18:30에 받습니다. 아직 자료가 없다는 응답(`03`)이면 한 번 앞(12시간 전) 발표분을 씁니다.
+- 하루 한 줄: 오전·오후로 나뉜 날은 나쁜 쪽 날씨와 큰 강수확률을 씁니다. 기온은 최고기온입니다. 응답에 값이 있는 날만 저장합니다(며칠 뒤부터 주는지는 발표마다 다름).
+- 구역: `region.kma_mid_reg_id`(중기기온 구역)를 씁니다. 비어 있는 시도는 기본값으로 채웁니다(도는 대표 도시, 예: 경기→수원). 시군구는 상위 시도의 구역을 쓰고, 육상예보 구역은 기온 구역 코드 앞자리로 정합니다. 같은 구역은 한 번만 부릅니다.
+- 단기예보와 겹치는 날짜: 단기예보(`SHORT`)가 있으면 그대로 둡니다. 날짜가 가까워지면 단기예보가 `MID` 줄을 덮어씁니다.
+- 호출 수: 시도만 받으면 한 번에 25회(육상 9구역 + 기온 16구역), 하루 50회입니다. `api_call_quota`에 서비스(`MidFcstInfoService`)별로 따로 셉니다.
+- `batch_job_log`에 `BT-010-MID`로 남습니다 (`SUCCESS`·`PARTIAL`·`FAILED`).
+- **공공데이터포털에서 '기상청_중기예보 조회서비스'를 따로 활용신청해야 합니다** (키는 단기예보와 같음). 신청 전이면 이 작업만 `FAILED`로 남고 단기예보에는 영향이 없습니다. `weather-mid --dry-run`으로 먼저 확인합니다.
+- 스케줄러는 단기예보와 같은 조건(`TOUR_DB_PASSWORD`와 기상청 키)에서 등록합니다.
 
 ---
 

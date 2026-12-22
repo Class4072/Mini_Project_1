@@ -7,7 +7,7 @@ import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
-from typing import Iterator, List, Optional, Sequence
+from typing import Dict, Iterator, List, Optional, Sequence
 
 import psycopg2
 from psycopg2.extensions import connection as PgConnection
@@ -85,6 +85,65 @@ def upsert_forecasts(conn: PgConnection, region_code: str, days: Sequence[DailyW
     with conn.cursor() as cur:
         execute_values(cur, UPSERT_FORECAST_SQL, rows)
     return len(rows)
+
+
+@dataclass(frozen=True)
+class MidRegion:
+    region_code: str
+    name: str
+    mid_reg_id: str
+
+
+def fill_mid_reg_ids(conn: PgConnection, codes: Dict[str, str]) -> int:
+    """region.kma_mid_reg_id가 비어 있는 지역만 채운다 (이미 정한 값은 바꾸지 않는다)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE region r SET kma_mid_reg_id = v.reg_id "
+            "FROM unnest(%s::text[], %s::text[]) AS v (region_code, reg_id) "
+            "WHERE r.region_code = v.region_code AND r.kma_mid_reg_id IS NULL",
+            (list(codes), list(codes.values())),
+        )
+        filled = cur.rowcount
+    conn.commit()
+    return filled
+
+
+def load_mid_regions(
+    conn: PgConnection, level: str, defaults: Dict[str, str], region_codes: Optional[Sequence[str]] = None
+) -> List[MidRegion]:
+    """중기예보를 받을 지역. 시군구는 상위 시도의 구역을 쓰고, 구역을 모르는 지역은 뺀다."""
+    sql = (
+        "SELECT r.region_code, r.name, r.kma_mid_reg_id, p.kma_mid_reg_id, r.parent_code "
+        "FROM region r LEFT JOIN region p ON p.region_code = r.parent_code WHERE TRUE"
+    )
+    params: list = []
+    if level != "ALL":
+        sql += " AND r.level = %s"
+        params.append(level)
+    if region_codes:
+        sql += " AND r.region_code = ANY(%s)"
+        params.append(list(region_codes))
+    sql += " ORDER BY r.region_code"
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+    conn.commit()
+    regions = []
+    for code, name, own, parent_reg, parent_code in rows:
+        reg_id = own or defaults.get(code) or parent_reg or defaults.get(parent_code or "")
+        if reg_id:
+            regions.append(MidRegion(code, name, reg_id))
+    return regions
+
+
+def upsert_mid_forecasts(conn: PgConnection, region_code: str, days: Sequence[DailyWeather]) -> int:
+    """중기예보를 저장한다. 같은 날짜에 단기예보(SHORT)가 있으면 더 정확하므로 그대로 둔다."""
+    if not days:
+        return 0
+    rows = [(region_code, d.date, d.condition, d.temperature, d.precipitation_prob, "MID") for d in days]
+    sql = UPSERT_FORECAST_SQL + "WHERE weather_forecast.source = 'MID'\nRETURNING 1"
+    with conn.cursor() as cur:
+        return len(execute_values(cur, sql, rows, fetch=True))
 
 
 def delete_forecasts_before(conn: PgConnection, before: date) -> int:

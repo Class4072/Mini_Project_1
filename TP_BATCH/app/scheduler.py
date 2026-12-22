@@ -7,6 +7,7 @@
   - daily   (DAILY_CRON, 기본 매일 04:00)       TourAPI 갱신 -> aidb
   - weather (WEATHER_CRON, 기본 3시간마다 정각) 기상청 단기예보 -> tour_db (BT-010)
             TOUR_DB_PASSWORD와 기상청 키가 있을 때만 올린다.
+  - weather-mid (WEATHER_MID_CRON, 기본 06:30·18:30) 기상청 중기예보 -> tour_db (BT-010)
   - tour    (TOUR_CRON, 기본 매일 06:30)        장소 반영 후 실내외·날씨·계절 태그 -> tour_db (BT-001~009, 011)
             TOUR_DB_PASSWORD가 있을 때만 올린다.
 
@@ -22,6 +23,7 @@ from app.jobs.daily import run_daily
 from app.jobs.publish import run_publish
 from app.jobs.tag import run_tagging
 from app.jobs.weather import run_weather
+from app.jobs.weather_mid import run_weather_mid
 from app.quota import KST
 
 log = logging.getLogger(__name__)
@@ -42,6 +44,13 @@ def _run_weather_safely(settings: Settings) -> None:
         run_weather(settings)
     except Exception:
         log.exception("[schedule] weather 실행 실패 — 다음 예정 시각에 다시 시도합니다.")
+
+
+def _run_weather_mid_safely(settings: Settings) -> None:
+    try:
+        run_weather_mid(settings)
+    except Exception:
+        log.exception("[schedule] weather-mid 실행 실패 — 다음 예정 시각에 다시 시도합니다.")
 
 
 def _run_tour_safely(settings: Settings) -> None:
@@ -96,6 +105,23 @@ def run_scheduler(settings: Settings, run_now: bool = False) -> None:
             "[schedule] weather 등록: '%s' (다음 실행 %s)",
             settings.weather_cron,
             weather_trigger.get_next_fire_time(None, datetime.now(KST)),
+        )
+        mid_trigger = CronTrigger.from_crontab(settings.weather_mid_cron, timezone=TIMEZONE)
+        scheduler.add_job(
+            _run_weather_mid_safely,
+            mid_trigger,
+            args=[settings],
+            id="weather-mid",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3 * 3600,
+        )
+        if run_now:
+            scheduler.add_job(_run_weather_mid_safely, args=[settings], id="weather-mid-now", max_instances=1)
+        log.info(
+            "[schedule] weather-mid 등록: '%s' (다음 실행 %s)",
+            settings.weather_mid_cron,
+            mid_trigger.get_next_fire_time(None, datetime.now(KST)),
         )
     else:
         log.warning(

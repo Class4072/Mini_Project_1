@@ -1,11 +1,11 @@
-"""기상청 단기예보 조회 클라이언트 (BT-010, BATCH.md 10.2).
+"""기상청 단기·중기예보 조회 클라이언트 (BT-010, BATCH.md 10.2).
 
 공공데이터포털(apis.data.go.kr)과 기상청 API 허브(apihub.kma.go.kr)는 같은 응답을 준다.
 키를 넘기는 파라미터 이름만 다르다: 포털은 serviceKey, 허브는 authKey.
 """
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 from urllib.parse import quote, unquote
 
 import requests
@@ -32,6 +32,9 @@ NO_DATA_CODE = "03"
 BASE_HOURS = (2, 5, 8, 11, 14, 17, 20, 23)
 PUBLISH_DELAY = timedelta(minutes=10)
 
+# 중기예보 발표 시각
+MID_BASE_HOURS = (6, 18)
+
 # 발표 한 번의 예보는 지점당 1,000건 안팎이다. 모자라면 다음 페이지를 읽는다.
 NUM_OF_ROWS = 1000
 MAX_PAGES = 5
@@ -45,14 +48,27 @@ class KmaApiError(RuntimeError):
         self.result_code = result_code
 
 
-def latest_base_time(now: datetime) -> datetime:
-    """now(한국 시간) 기준으로 조회할 수 있는 가장 최근 발표 시각."""
+def _latest(now: datetime, hours: Sequence[int]) -> datetime:
     t = now - PUBLISH_DELAY
-    for hour in reversed(BASE_HOURS):
+    for hour in reversed(hours):
         if t.hour >= hour:
             return t.replace(hour=hour, minute=0, second=0, microsecond=0)
     yesterday = t - timedelta(days=1)
-    return yesterday.replace(hour=BASE_HOURS[-1], minute=0, second=0, microsecond=0)
+    return yesterday.replace(hour=hours[-1], minute=0, second=0, microsecond=0)
+
+
+def latest_base_time(now: datetime) -> datetime:
+    """now(한국 시간) 기준으로 조회할 수 있는 가장 최근 단기예보 발표 시각."""
+    return _latest(now, BASE_HOURS)
+
+
+def latest_mid_time(now: datetime) -> datetime:
+    """now(한국 시간) 기준으로 조회할 수 있는 가장 최근 중기예보 발표 시각."""
+    return _latest(now, MID_BASE_HOURS)
+
+
+def previous_mid_time(base: datetime) -> datetime:
+    return base - timedelta(hours=12)
 
 
 def previous_base_time(base: datetime) -> datetime:
@@ -98,6 +114,7 @@ class KmaClient:
         collected: List[Item] = []
         for page_no in range(1, MAX_PAGES + 1):
             body = self._request(
+                "getVilageFcst",
                 {
                     "base_date": base.strftime("%Y%m%d"),
                     "base_time": base.strftime("%H00"),
@@ -106,7 +123,7 @@ class KmaClient:
                     "pageNo": str(page_no),
                     "numOfRows": str(NUM_OF_ROWS),
                     "dataType": "JSON",
-                }
+                },
             )
             items = _extract_items(body)
             collected.extend(items)
@@ -114,14 +131,38 @@ class KmaClient:
                 break
         return collected
 
-    def _request(self, params: Dict[str, str]) -> Dict[str, Any]:
+    def fetch_mid_land(self, base: datetime, reg_id: str) -> Item:
+        """중기육상예보 (날씨·강수확률)."""
+        return self._fetch_mid("getMidLandFcst", base, reg_id)
+
+    def fetch_mid_temperature(self, base: datetime, reg_id: str) -> Item:
+        """중기기온 (최저·최고)."""
+        return self._fetch_mid("getMidTa", base, reg_id)
+
+    def _fetch_mid(self, operation: str, base: datetime, reg_id: str) -> Item:
+        body = self._request(
+            operation,
+            {
+                "regId": reg_id,
+                "tmFc": base.strftime("%Y%m%d%H00"),
+                "pageNo": "1",
+                "numOfRows": "10",
+                "dataType": "JSON",
+            },
+        )
+        items = _extract_items(body)
+        if not items:
+            raise KmaApiError(NO_DATA_CODE, "{0} {1} 자료 없음".format(operation, reg_id))
+        return items[0]
+
+    def _request(self, operation: str, params: Dict[str, str]) -> Dict[str, Any]:
         query = {self.key_param: self.key}
         query.update(params)
 
         if self.quota is not None:
             self.quota.acquire(self.service)
 
-        url = "{0}/getVilageFcst".format(self.base_url)
+        url = "{0}/{1}".format(self.base_url, operation)
         try:
             response = self.session.get(url, params=query, timeout=self.timeout_sec)
         except requests.RequestException as exc:
