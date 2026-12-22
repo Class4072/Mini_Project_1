@@ -293,23 +293,32 @@ internal object VisitTimeCalculator {
     }
 
     /**
-     * 이동 시간에 맞춰 방문 시각을 순차 보정한다.
+     * 이동 시간에 맞춰 방문 시각을 순차 보정한다 (이슈 #97, #112).
+     * 도착 시각이 기존(AI) 시작 시각보다 늦을 때만 미루고, 여유가 충분해 비워 둔 시간은 그대로 둔다.
      * 자정(23:59)을 넘기는 일정이 생기면 null을 돌려줘 호출 측이 AI 원본 시각을 유지하게 한다.
      */
     fun computeSyncedTimesOrNull(places: List<ScheduleStop>, legs: List<RouteLeg>): List<Pair<LocalTime, LocalTime>>? {
         if (places.isEmpty()) return emptyList()
-        var cursorMin = places.first().startTime?.let { it.hour * 60 + it.minute }
+        var arrivalMin = places.first().startTime?.let { it.hour * 60 + it.minute }
             ?: (DEFAULT_START_TIME.hour * 60 + DEFAULT_START_TIME.minute)
         val result = ArrayList<Pair<LocalTime, LocalTime>>(places.size)
         for ((index, place) in places.withIndex()) {
+            val existingStartMin = place.startTime?.let { it.hour * 60 + it.minute }
+            val startMin =
+                if (index > 0 && existingStartMin != null) {
+                    maxOf(existingStartMin, arrivalMin)
+                } else {
+                    arrivalMin
+                }
+            if (startMin > MAX_DAY_MINUTES) return null
             val stayMinutes = stayMinutesOf(place.startTime, place.endTime) ?: DEFAULT_STAY_MINUTES
-            val endMin = cursorMin + stayMinutes.coerceAtLeast(0)
+            val endMin = startMin + stayMinutes.coerceAtLeast(0)
             if (endMin > MAX_DAY_MINUTES) return null
-            result.add(LocalTime.of(cursorMin / 60, cursorMin % 60) to LocalTime.of(endMin / 60, endMin % 60))
+            result.add(LocalTime.of(startMin / 60, startMin % 60) to LocalTime.of(endMin / 60, endMin % 60))
             val leg = legs.getOrNull(index)
             if (leg != null) {
-                cursorMin = endMin + leg.durationMinutes.coerceAtLeast(0)
-                if (cursorMin > MAX_DAY_MINUTES && index < places.lastIndex) return null
+                arrivalMin = endMin + leg.durationMinutes.coerceAtLeast(0)
+                if (arrivalMin > MAX_DAY_MINUTES && index < places.lastIndex) return null
             }
         }
         return result

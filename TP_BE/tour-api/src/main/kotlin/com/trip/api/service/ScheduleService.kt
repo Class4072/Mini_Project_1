@@ -133,9 +133,10 @@ class ScheduleService(
         val legs = routeLegCalculator.calculate(coordinates, context.transport)
 
         val orderAfter = items.map { requireNotNull(it.placeId) }
-        val routeDesc = if (context.orderBefore == orderAfter) context.baseResponse.routeDescription else null
+        val sameOrder = context.orderBefore == orderAfter
+        val routeDesc = if (sameOrder) context.baseResponse.routeDescription else null
 
-        var cursorTime =
+        var arrivalTime =
             items.first().startTime
                 ?: context.firstExistingStartTime
                 ?: VisitTimeCalculator.DEFAULT_START_TIME
@@ -144,7 +145,18 @@ class ScheduleService(
             items.mapIndexed { index, item ->
                 val place = resolvedPlaces[index]
                 val stayMin = resolveStayMinutes(item, context.existingStayByPlaceId[place.id])
-                val startTime = cursorTime
+                val candidateStart =
+                    if (index == 0) {
+                        arrivalTime
+                    } else {
+                        item.startTime ?: if (sameOrder) context.existingStartTimes.getOrNull(index) else null
+                    }
+                val startTime =
+                    if (candidateStart != null && candidateStart.isAfter(arrivalTime)) {
+                        candidateStart
+                    } else {
+                        arrivalTime
+                    }
                 val endTime = VisitTimeCalculator.clampEndTime(startTime, stayMin)
                 val actualStay = Duration.between(startTime, endTime).toMinutes().toInt()
 
@@ -167,7 +179,7 @@ class ScheduleService(
                     }
 
                 if (leg != null) {
-                    cursorTime = VisitTimeCalculator.clampEndTime(endTime, leg.durationMinutes)
+                    arrivalTime = VisitTimeCalculator.clampEndTime(endTime, leg.durationMinutes)
                 }
 
                 SchedulePlaceResponse(
@@ -225,6 +237,7 @@ class ScheduleService(
                     baseResponse = DailyScheduleResponse.of(schedule),
                     orderBefore = schedule.places.map { it.place.id },
                     firstExistingStartTime = schedule.places.firstOrNull()?.startTime,
+                    existingStartTimes = schedule.places.map { it.startTime },
                     existingStayByPlaceId = existingStay,
                     items = items,
                     places = places,
@@ -579,6 +592,7 @@ class ScheduleService(
         val baseResponse: DailyScheduleResponse,
         val orderBefore: List<Long>,
         val firstExistingStartTime: LocalTime?,
+        val existingStartTimes: List<LocalTime?>,
         val existingStayByPlaceId: Map<Long, Int?>,
         val items: List<SchedulePlaceRequest>,
         val places: Map<Long, TourPlace>,
