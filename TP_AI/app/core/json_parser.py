@@ -248,6 +248,9 @@ class ScheduleJSONParser:
             if max_places_per_day and len(daily.places) > max_places_per_day:
                 daily.places = daily.places[:max_places_per_day]
 
+            sunset_min = cls._sunset_minutes_for_date(daily.date)
+            max_end_min = 21 * 60
+
             if min_places_per_day and len(daily.places) < min_places_per_day:
                 if not has_enough_total:
                     app_logger.warning(
@@ -261,42 +264,170 @@ class ScheduleJSONParser:
                     ]
                     if not unused:
                         break
+
+                    inserted = cls._try_insert_into_gap(daily, unused, sunset_min)
+                    if inserted is not None:
+                        used_ids.add(str(inserted["id"]).strip())
+                        continue
+
+                    if daily.places:
+                        last = daily.places[-1]
+                        start_min = cls._parse_hhmm(last.endTime) + 15
+                    else:
+                        start_min = 10 * 60
+
+                    end_min = start_min + 60
+                    if end_min > max_end_min:
+                        app_logger.info(
+                            f"🌙 [야간 추가 중단] Day {daily.day}: 21:00 이후({start_min // 60:02d}:{start_min % 60:02d})에는 장소를 더 붙이지 않습니다."
+                        )
+                        break
+
+                    eligible = cls._filter_candidates_for_slot(unused, start_min, sunset_min)
+                    if not eligible:
+                        break
+
                     if daily.places:
                         last = daily.places[-1]
                         picked = min(
-                            unused,
+                            eligible,
                             key=lambda c: route_planner.calculate_distance_km(
                                 float(last.latitude), float(last.longitude),
                                 float(c["latitude"]), float(c["longitude"]),
                             ),
                         )
-                        start_min = cls._parse_hhmm(last.endTime) + 15
                     else:
-                        picked = unused[0]
-                        start_min = 10 * 60
-
-                    start_min = min(start_min, 22 * 60 + 59)
-                    end_min = min(23 * 60 + 59, start_min + 60)
-                    stay_min = max(0, end_min - start_min)
+                        picked = eligible[0]
 
                     daily.places.append(
-                        AISchedulePlace(
+                        cls._build_added_place(
                             step=len(daily.places) + 1,
-                            placeId=picked["id"],
-                            placeName=picked["name"],
-                            category=code_mapper.get_category_korean(picked.get("category")),
-                            startTime=f"{start_min // 60:02d}:{start_min % 60:02d}",
-                            endTime=f"{end_min // 60:02d}:{end_min % 60:02d}",
-                            stayTimeMinutes=stay_min,
-                            latitude=float(picked["latitude"]),
-                            longitude=float(picked["longitude"]),
-                            reason="인접 동선을 고려해 추가로 추천된 장소입니다.",
+                            picked=picked,
+                            start_min=start_min,
+                            end_min=end_min,
+                            reason="일정 흐름에 맞춰 추가로 추천된 장소입니다.",
                         )
                     )
                     used_ids.add(str(picked["id"]).strip())
 
             for idx, place in enumerate(daily.places, start=1):
                 place.step = idx
+
+    @classmethod
+    def _try_insert_into_gap(
+        cls,
+        daily: Any,
+        unused: List[Dict[str, Any]],
+        sunset_min: int,
+    ) -> Optional[Dict[str, Any]]:
+        """앞 장소 끝+15분 ~ 다음 장소 시작-15분 사이가 60분 이상인 낮 빈 시간대에 끼워 넣는다 (#113)."""
+        for idx in range(len(daily.places) - 1):
+            prev_place = daily.places[idx]
+            next_place = daily.places[idx + 1]
+            start_min = cls._parse_hhmm(prev_place.endTime) + 15
+            latest_end = cls._parse_hhmm(next_place.startTime) - 15
+            if latest_end - start_min < 60:
+                continue
+
+            end_min = start_min + 60
+            eligible = cls._filter_candidates_for_slot(unused, start_min, sunset_min)
+            if not eligible:
+                continue
+
+            picked = min(
+                eligible,
+                key=lambda c: (
+                    route_planner.calculate_distance_km(
+                        float(prev_place.latitude), float(prev_place.longitude),
+                        float(c["latitude"]), float(c["longitude"]),
+                    )
+                    + route_planner.calculate_distance_km(
+                        float(c["latitude"]), float(c["longitude"]),
+                        float(next_place.latitude), float(next_place.longitude),
+                    )
+                ),
+            )
+            daily.places.insert(
+                idx + 1,
+                cls._build_added_place(
+                    step=idx + 2,
+                    picked=picked,
+                    start_min=start_min,
+                    end_min=end_min,
+                    reason="비어 있는 시간대 동선에 맞춰 추가로 추천된 장소입니다.",
+                ),
+            )
+            return picked
+        return None
+
+    @classmethod
+    def _filter_candidates_for_slot(
+        cls,
+        candidates: List[Dict[str, Any]],
+        start_min: int,
+        sunset_min: int,
+    ) -> List[Dict[str, Any]]:
+        is_meal_window = (11 * 60 + 30 <= start_min <= 13 * 60 + 30) or (17 * 60 + 30 <= start_min <= 19 * 60 + 30)
+        pool = candidates
+        if not is_meal_window:
+            non_restaurants = [c for c in pool if not cls._is_restaurant(c)]
+            if non_restaurants:
+                pool = non_restaurants
+        if start_min >= sunset_min:
+            pool = [c for c in pool if cls._is_indoor(c)]
+        return pool
+
+    @staticmethod
+    def _is_restaurant(cand: Dict[str, Any]) -> bool:
+        cat = str(cand.get("category", "")).upper()
+        return cat == "RESTAURANT" or any(k in cat for k in ["식당", "맛집", "음식", "미식"])
+
+    @staticmethod
+    def _is_indoor(cand: Dict[str, Any]) -> bool:
+        meta = cand.get("metadata") or {}
+        if meta.get("is_indoor") is True or cand.get("is_indoor") is True:
+            return True
+        if "실내" in (meta.get("weather_suitability") or []):
+            return True
+        cat = str(cand.get("category", "")).upper()
+        return cat in {"RESTAURANT", "CAFE", "SHOPPING", "INDOOR_EXHIBITION", "MUSEUM"} or any(
+            k in cat for k in ["식당", "맛집", "카페", "디저트", "쇼핑", "박물관", "미술관", "전시", "실내"]
+        )
+
+    @staticmethod
+    def _sunset_minutes_for_date(date_str: str) -> int:
+        try:
+            month = int(str(date_str).split("-")[1])
+        except Exception:
+            return 17 * 60 + 45
+        if month in (3, 4, 5):
+            return 18 * 60 + 45
+        if month in (6, 7, 8):
+            return 19 * 60 + 35
+        if month in (9, 10, 11):
+            return 17 * 60 + 45
+        return 17 * 60 + 15
+
+    @staticmethod
+    def _build_added_place(
+        step: int,
+        picked: Dict[str, Any],
+        start_min: int,
+        end_min: int,
+        reason: str,
+    ) -> AISchedulePlace:
+        return AISchedulePlace(
+            step=step,
+            placeId=picked["id"],
+            placeName=picked["name"],
+            category=code_mapper.get_category_korean(picked.get("category")),
+            startTime=f"{start_min // 60:02d}:{start_min % 60:02d}",
+            endTime=f"{end_min // 60:02d}:{end_min % 60:02d}",
+            stayTimeMinutes=max(0, end_min - start_min),
+            latitude=float(picked["latitude"]),
+            longitude=float(picked["longitude"]),
+            reason=reason,
+        )
 
     @staticmethod
     def _parse_hhmm(hhmm: str) -> int:
