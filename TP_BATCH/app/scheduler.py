@@ -7,7 +7,7 @@
   - daily   (DAILY_CRON, 기본 매일 04:00)       TourAPI 갱신 -> aidb
   - weather (WEATHER_CRON, 기본 3시간마다 정각) 기상청 단기예보 -> tour_db (BT-010)
             TOUR_DB_PASSWORD와 기상청 키가 있을 때만 올린다.
-  - tour    (TOUR_CRON, 기본 매일 06:30)        aidb에 모은 장소 -> tour_db 반영 (BT-001~009)
+  - tour    (TOUR_CRON, 기본 매일 06:30)        장소 반영 후 실내외·날씨·계절 태그 -> tour_db (BT-001~009, 011)
             TOUR_DB_PASSWORD가 있을 때만 올린다.
 
 호출 한도는 한국 시간 자정에 초기화되므로, 새벽에 돌리면 하루치 한도를 온전히 쓴다.
@@ -20,6 +20,7 @@ from datetime import datetime
 from app.config import Settings
 from app.jobs.daily import run_daily
 from app.jobs.publish import run_publish
+from app.jobs.tag import run_tagging
 from app.jobs.weather import run_weather
 from app.quota import KST
 
@@ -44,10 +45,12 @@ def _run_weather_safely(settings: Settings) -> None:
 
 
 def _run_tour_safely(settings: Settings) -> None:
-    try:
-        run_publish(settings)
-    except Exception:
-        log.exception("[schedule] tour-publish 실행 실패 — 다음 예정 시각에 다시 시도합니다.")
+    # 장소 반영이 실패해도 이미 있는 장소의 태그는 맞춘다
+    for name, job in (("tour-publish", run_publish), ("tour-tag", run_tagging)):
+        try:
+            job(settings)
+        except Exception:
+            log.exception("[schedule] %s 실행 실패 — 다음 예정 시각에 다시 시도합니다.", name)
 
 
 def run_scheduler(settings: Settings, run_now: bool = False) -> None:
