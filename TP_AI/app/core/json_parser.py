@@ -1,11 +1,13 @@
 import json
 import re
+from datetime import date
 from typing import Dict, Any, List, Optional, Set
 from pydantic import ValidationError
 
 from app.schemas.ai import AISchedulePlace, AIScheduleResponse
 from app.core.code_mapper import code_mapper
 from app.core.logger import app_logger
+from app.core.prompt_builder import prompt_builder
 from app.core.route_planner import route_planner
 
 
@@ -283,7 +285,13 @@ class ScheduleJSONParser:
                         )
                         break
 
-                    eligible = cls._filter_candidates_for_slot(unused, start_min, sunset_min)
+                    prev_place = daily.places[-1] if daily.places else None
+                    eligible = cls._filter_candidates_for_slot(
+                        unused,
+                        start_min,
+                        sunset_min,
+                        prev_place=prev_place,
+                    )
                     if not eligible:
                         break
 
@@ -330,7 +338,13 @@ class ScheduleJSONParser:
                 continue
 
             end_min = start_min + 60
-            eligible = cls._filter_candidates_for_slot(unused, start_min, sunset_min)
+            eligible = cls._filter_candidates_for_slot(
+                unused,
+                start_min,
+                sunset_min,
+                prev_place=prev_place,
+                next_place=next_place,
+            )
             if not eligible:
                 continue
 
@@ -366,20 +380,28 @@ class ScheduleJSONParser:
         candidates: List[Dict[str, Any]],
         start_min: int,
         sunset_min: int,
+        prev_place: Optional[Any] = None,
+        next_place: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
-        is_meal_window = (11 * 60 + 30 <= start_min <= 13 * 60 + 30) or (17 * 60 + 30 <= start_min <= 19 * 60 + 30)
         pool = candidates
-        if not is_meal_window:
+        if start_min >= sunset_min:
+            pool = [c for c in pool if cls._is_indoor(c)]
+
+        adjacent_is_meal = (
+            (prev_place is not None and cls._is_restaurant(prev_place))
+            or (next_place is not None and cls._is_restaurant(next_place))
+        )
+        is_meal_window = (11 * 60 + 30 <= start_min <= 13 * 60 + 30) or (17 * 60 + 30 <= start_min <= 19 * 60 + 30)
+        if adjacent_is_meal or not is_meal_window:
             non_restaurants = [c for c in pool if not cls._is_restaurant(c)]
             if non_restaurants:
                 pool = non_restaurants
-        if start_min >= sunset_min:
-            pool = [c for c in pool if cls._is_indoor(c)]
         return pool
 
     @staticmethod
-    def _is_restaurant(cand: Dict[str, Any]) -> bool:
-        cat = str(cand.get("category", "")).upper()
+    def _is_restaurant(cand: Any) -> bool:
+        raw_cat = cand.get("category", "") if isinstance(cand, dict) else getattr(cand, "category", "")
+        cat = str(raw_cat or "").upper()
         return cat == "RESTAURANT" or any(k in cat for k in ["식당", "맛집", "음식", "미식"])
 
     @staticmethod
@@ -394,19 +416,14 @@ class ScheduleJSONParser:
             k in cat for k in ["식당", "맛집", "카페", "디저트", "쇼핑", "박물관", "미술관", "전시", "실내"]
         )
 
-    @staticmethod
-    def _sunset_minutes_for_date(date_str: str) -> int:
+    @classmethod
+    def _sunset_minutes_for_date(cls, date_str: str) -> int:
         try:
-            month = int(str(date_str).split("-")[1])
+            target_date = date.fromisoformat(str(date_str))
         except Exception:
-            return 17 * 60 + 45
-        if month in (3, 4, 5):
-            return 18 * 60 + 45
-        if month in (6, 7, 8):
-            return 19 * 60 + 35
-        if month in (9, 10, 11):
-            return 17 * 60 + 45
-        return 17 * 60 + 15
+            target_date = date(2026, 10, 15)
+        _, sunset_hhmm = prompt_builder._season_and_sunset(target_date)
+        return cls._parse_hhmm(sunset_hhmm)
 
     @staticmethod
     def _build_added_place(

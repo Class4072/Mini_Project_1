@@ -157,3 +157,107 @@ def test_enforce_places_skips_outdoor_spots_after_sunset():
     )
     places = resp.dailySchedules[0].places
     assert [str(p.placeId) for p in places] == ["1", "3"]
+
+
+def test_enforce_places_excludes_restaurant_right_after_lunch():
+    """점심(12:00~13:00) 바로 뒤 빈 시간(13:15)에는 가장 가까운 후보가 식당이어도 제외한다 (#113)."""
+    candidates = [
+        _cand("1", "오전 관광", "TOUR_SPOT", 35.150, 129.100, is_indoor=False),
+        _cand("2", "점심 식당", "RESTAURANT", 35.152, 129.100, is_indoor=True),
+        _cand("3", "저녁 식당", "RESTAURANT", 35.158, 129.100, is_indoor=True),
+        _cand("4", "바로 옆 식당", "RESTAURANT", 35.1521, 129.100, is_indoor=True),
+        _cand("5", "조금 먼 카페", "CAFE", 35.154, 129.100, is_indoor=True),
+    ]
+    raw = json.dumps(
+        {
+            "tripName": "부산 1일 코스",
+            "weatherSummary": "계절 기준 일정",
+            "dailySchedules": [
+                {
+                    "day": 1,
+                    "date": "2026-12-20",
+                    "weatherCondition": "SUNNY",
+                    "places": [
+                        {
+                            "step": 1, "placeId": "1", "placeName": "오전 관광", "category": "TOUR_SPOT",
+                            "startTime": "10:00", "endTime": "11:30", "stayTimeMinutes": 90,
+                            "latitude": 35.150, "longitude": 129.100, "reason": "오전",
+                        },
+                        {
+                            "step": 2, "placeId": "2", "placeName": "점심 식당", "category": "음식점",
+                            "startTime": "12:00", "endTime": "13:00", "stayTimeMinutes": 60,
+                            "latitude": 35.152, "longitude": 129.100, "reason": "점심",
+                        },
+                        {
+                            "step": 3, "placeId": "3", "placeName": "저녁 식당", "category": "음식점",
+                            "startTime": "18:00", "endTime": "19:30", "stayTimeMinutes": 90,
+                            "latitude": 35.158, "longitude": 129.100, "reason": "저녁",
+                        },
+                    ],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    resp = schedule_parser.parse_and_validate(
+        raw_response=raw,
+        candidate_places=candidates,
+        expected_days=1,
+        min_places_per_day=4,
+        max_places_per_day=5,
+    )
+    places = resp.dailySchedules[0].places
+    assert [str(p.placeId) for p in places] == ["1", "2", "5", "3"]
+
+
+def test_enforce_places_excludes_restaurant_right_after_dinner():
+    """저녁(17:15~19:15) 바로 뒤 슬롯(19:30)에는 가장 가까운 후보가 식당이어도 제외한다 (#113)."""
+    candidates = [
+        _cand("1", "오후 관광", "TOUR_SPOT", 35.150, 129.100, is_indoor=False),
+        _cand("2", "전시관", "INDOOR_EXHIBITION", 35.152, 129.100, is_indoor=True),
+        _cand("3", "저녁 식당", "RESTAURANT", 35.154, 129.100, is_indoor=True),
+        _cand("4", "바로 옆 식당", "RESTAURANT", 35.1541, 129.100, is_indoor=True),
+        _cand("5", "조금 먼 카페", "CAFE", 35.156, 129.100, is_indoor=True),
+    ]
+    raw = json.dumps(
+        {
+            "tripName": "부산 1일 코스",
+            "weatherSummary": "계절 기준 일정",
+            "dailySchedules": [
+                {
+                    "day": 1,
+                    "date": "2026-12-20",
+                    "weatherCondition": "SUNNY",
+                    "places": [
+                        {
+                            "step": 1, "placeId": "1", "placeName": "오후 관광", "category": "TOUR_SPOT",
+                            "startTime": "14:00", "endTime": "15:30", "stayTimeMinutes": 90,
+                            "latitude": 35.150, "longitude": 129.100, "reason": "오후",
+                        },
+                        {
+                            "step": 2, "placeId": "2", "placeName": "전시관", "category": "INDOOR_EXHIBITION",
+                            "startTime": "15:45", "endTime": "17:00", "stayTimeMinutes": 75,
+                            "latitude": 35.152, "longitude": 129.100, "reason": "전시",
+                        },
+                        {
+                            "step": 3, "placeId": "3", "placeName": "저녁 식당", "category": "음식점",
+                            "startTime": "17:15", "endTime": "19:15", "stayTimeMinutes": 120,
+                            "latitude": 35.154, "longitude": 129.100, "reason": "저녁",
+                        },
+                    ],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    resp = schedule_parser.parse_and_validate(
+        raw_response=raw,
+        candidate_places=candidates,
+        expected_days=1,
+        min_places_per_day=4,
+        max_places_per_day=5,
+    )
+    places = resp.dailySchedules[0].places
+    assert [str(p.placeId) for p in places] == ["1", "2", "3", "5"]
