@@ -11,6 +11,7 @@
     sync           place (+ place_detail) -> travel_spots (임베딩 포함)
     daily          refresh -> hidden -> gallery -> enrich 를 하루치 한도 안에서 실행 (B-08)
     weather        기상청 단기예보 -> tour_db.weather_forecast (BT-010, tp_batch 계정)
+    weather-mid    기상청 중기예보(4~10일 뒤) -> tour_db.weather_forecast (BT-010)
     tour-publish   aidb의 place·place_detail -> tour_db의 tour_places·상세 (BT-001~009, TourAPI 호출 없음)
     tour-tag       장소 실내외·날씨·계절 태그 -> tour_db.tour_places (BT-011)
     schedule       daily·weather·tour를 정해진 시각에 돌리는 상주 스케줄러 (B-08)
@@ -109,6 +110,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_weather.add_argument(
         "--dry-run", action="store_true", help="DB에 쓰지 않고 합친 결과만 출력 (키 확인용)"
     )
+
+    p_mid = sub.add_parser("weather-mid", help="중기예보(4~10일 뒤) 갱신 (기상청 -> tour_db)")
+    p_mid.add_argument("--region", help="이 지역만, 쉼표로 여러 개 (예: PUSAN,SEOUL)")
+    p_mid.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력 (활용신청 확인용)")
 
     p_publish = sub.add_parser("tour-publish", help="aidb의 장소·상세를 tour_db에 반영 (BT-001~009)")
     p_publish.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 바뀔 건수만 출력")
@@ -214,6 +219,14 @@ def main(argv=None) -> int:
 
         regions = [r.strip() for r in (args.region or "").split(",") if r.strip()]
         result = run_weather(settings, region_codes=regions or None, level=args.level, dry_run=args.dry_run)
+        if result.get("skipped") == "locked" or result.get("status") == "FAILED":
+            return 1
+        return 1 if result.get("dry_run") and result.get("failed") else 0
+    if args.command == "weather-mid":
+        from app.jobs.weather_mid import run_weather_mid
+
+        regions = [r.strip() for r in (args.region or "").split(",") if r.strip()]
+        result = run_weather_mid(settings, region_codes=regions or None, dry_run=args.dry_run)
         if result.get("skipped") == "locked" or result.get("status") == "FAILED":
             return 1
         return 1 if result.get("dry_run") and result.get("failed") else 0

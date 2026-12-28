@@ -123,6 +123,9 @@ def _required(key: str) -> str:
 # 기상청 단기예보 (BATCH.md 10.2). 허브도 응답은 같고 키 파라미터 이름만 다르다 (app/kma.py)
 KMA_PORTAL_URL = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
 KMA_HUB_URL = "https://apihub.kma.go.kr/api/typ02/openApi/VilageFcstInfoService_2.0"
+# 중기예보는 서비스가 달라서 활용신청을 따로 해야 한다 (키는 같다)
+KMA_MID_PORTAL_URL = "https://apis.data.go.kr/1360000/MidFcstInfoService"
+KMA_MID_HUB_URL = "https://apihub.kma.go.kr/api/typ02/openApi/MidFcstInfoService"
 
 
 @dataclass(frozen=True)
@@ -170,9 +173,11 @@ class Settings:
     tour_db_user: str = "tp_batch"
     tour_db_password: str = ""
     kma_base_url: str = KMA_PORTAL_URL
+    kma_mid_base_url: str = KMA_MID_PORTAL_URL
     kma_service_key: str = ""
     kma_daily_limit: int = 1000
     weather_cron: str = "0 */3 * * *"  # BATCH.md 3장 BT-010
+    weather_mid_cron: str = "30 6,18 * * *"  # 중기예보는 06시·18시에 발표된다
     weather_region_level: str = "SIDO"  # SIDO: 시도만, ALL: 시군구까지
     weather_keep_days: int = 7  # 이보다 오래된 지난 예보는 지운다
     daily_hidden_max_pages: int = 3  # 내려간 장소(BT-009)를 확인할 페이지 수
@@ -235,9 +240,12 @@ def load_settings() -> Settings:
         tour_db_user=_value("TOUR_DB_USER", "tp_batch"),
         tour_db_password=_value("TOUR_DB_PASSWORD", ""),
         kma_base_url=kma_base_url,
+        kma_mid_base_url=_value("KMA_MID_BASE_URL")
+        or (KMA_MID_HUB_URL if "apihub.kma.go.kr" in kma_base_url else KMA_MID_PORTAL_URL),
         kma_service_key=kma_key,
         kma_daily_limit=int(_value("KMA_DAILY_LIMIT", "1000")),
         weather_cron=_value("WEATHER_CRON", "0 */3 * * *"),
+        weather_mid_cron=_value("WEATHER_MID_CRON", "30 6,18 * * *"),
         weather_region_level=_value("WEATHER_REGION_LEVEL", "SIDO").upper(),
         weather_keep_days=int(_value("WEATHER_KEEP_DAYS", "7")),
         daily_hidden_max_pages=int(_value("DAILY_HIDDEN_MAX_PAGES", "3")),
