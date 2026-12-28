@@ -12,6 +12,7 @@
     daily          refresh -> hidden -> gallery -> enrich 를 하루치 한도 안에서 실행 (B-08)
     weather        기상청 단기예보 -> tour_db.weather_forecast (BT-010, tp_batch 계정)
     tour-publish   aidb의 place·place_detail -> tour_db의 tour_places·상세 (BT-001~009, TourAPI 호출 없음)
+    tour-tag       장소 실내외·날씨·계절 태그 -> tour_db.tour_places (BT-011)
     schedule       daily·weather·tour를 정해진 시각에 돌리는 상주 스케줄러 (B-08)
     status         적재 현황, 상세정보 보강 현황, 오늘 호출 수, 최근 실행 이력
 """
@@ -112,6 +113,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_publish = sub.add_parser("tour-publish", help="aidb의 장소·상세를 tour_db에 반영 (BT-001~009)")
     p_publish.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 바뀔 건수만 출력")
     p_publish.add_argument("--full", action="store_true", help="수정일시와 상관없이 모두 다시 맞춘다")
+
+    p_tag = sub.add_parser("tour-tag", help="장소 실내외·날씨·계절 태그 (BT-011, tour_db)")
+    p_tag.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 집계만 출력")
 
     p_schedule = sub.add_parser("schedule", help="daily·weather·tour를 정해진 시각에 실행하는 상주 스케줄러")
     p_schedule.add_argument(
@@ -222,6 +226,15 @@ def main(argv=None) -> int:
         if args.dry_run:
             print_stats(result)
         return 1 if result["hide_blocked"] else 0
+    if args.command == "tour-tag":
+        from app.jobs.tag import print_counts, run_tagging
+
+        result = run_tagging(settings, dry_run=args.dry_run)
+        if result.get("skipped") == "locked":
+            return 1
+        if args.dry_run:
+            print_counts(result)
+        return 0
     if args.command == "schedule":
         from app.scheduler import run_scheduler
 
