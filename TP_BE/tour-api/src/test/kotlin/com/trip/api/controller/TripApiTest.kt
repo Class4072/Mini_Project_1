@@ -212,6 +212,58 @@ class TripApiTest : IntegrationTestSupport() {
     }
 
     @Test
+    fun `생성 직후 시각 보정은 도착이 AI 시작보다 빠르면 비워 둔 여유 시간을 그대로 유지하고 미리보기와 일치한다`() {
+        val spot = fixtures.place("관광지", "HAEUNDAE", latitude = 35.1000, longitude = 129.1000)
+        val lunch = fixtures.place("점심 식당", "HAEUNDAE", latitude = 35.1090, longitude = 129.1000)
+        val dinner = fixtures.place("저녁 식당", "HAEUNDAE", latitude = 35.1180, longitude = 129.1000)
+        AiServerStub.respondJson(
+            AiServerStub.SCHEDULE,
+            AiResponses.schedule(
+                AiDay(
+                    "SUNNY",
+                    listOf(
+                        AiStop(spot, "10:00", "11:30"),
+                        AiStop(lunch, "12:00", "13:30"),
+                        AiStop(dinner, "18:00", "19:30"),
+                    ),
+                ),
+            ),
+        )
+
+        val created =
+            perform(post("/api/v1/trips").jsonBody(tripRequest(end = tripStart, transport = "PUBLIC_TRANSIT")))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[1].startTime").value("12:00"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[1].endTime").value("13:30"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[2].startTime").value("18:00"))
+                .andExpect(jsonPath("$.data.dailySchedules[0].places[2].endTime").value("19:30"))
+                .data()
+
+        val scheduleId = created["dailySchedules"][0]["scheduleId"].asLong()
+
+        // 원본도 여유 시간을 유지한다
+        perform(get("/api/v1/schedules/$scheduleId/original"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[1].startTime").value("12:00"))
+            .andExpect(jsonPath("$.data.places[2].startTime").value("18:00"))
+
+        // 같은 순서로 미리보기해도 저녁 식사 시작 시각이 18:00 그대로 유지된다
+        perform(
+            post("/api/v1/schedules/preview").jsonBody(
+                mapOf(
+                    "scheduleId" to scheduleId,
+                    "places" to listOf(mapOf("placeId" to spot), mapOf("placeId" to lunch), mapOf("placeId" to dinner)),
+                ),
+            ),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.places[1].startTime").value("12:00"))
+            .andExpect(jsonPath("$.data.places[1].endTime").value("13:30"))
+            .andExpect(jsonPath("$.data.places[2].startTime").value("18:00"))
+            .andExpect(jsonPath("$.data.places[2].endTime").value("19:30"))
+    }
+
+    @Test
     fun `이동수단만 변경하면 사용자가 수정한 시각과 원본 시각이 그대로 유지된다`() {
         val first = fixtures.place("첫 장소", "HAEUNDAE", latitude = 35.1000, longitude = 129.1000)
         val second = fixtures.place("둘째 장소", "HAEUNDAE", latitude = 35.1180, longitude = 129.1000)
