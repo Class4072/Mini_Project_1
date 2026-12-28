@@ -221,6 +221,43 @@ def save_place_details(
     return len(values)
 
 
+def mark_hidden(conn: PgConnection, items: Sequence[Tuple[str, str]]) -> int:
+    """(content_id, 수정일시)를 비표출로 표시한다. 그 뒤에 다시 수정(표출)된 장소는 건드리지 않는다."""
+    if not items:
+        return 0
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE place p SET hidden_modified_time = v.modified "
+            "FROM unnest(%s::text[], %s::text[]) AS v (content_id, modified) "
+            "WHERE p.content_id = v.content_id "
+            "AND p.hidden_modified_time IS DISTINCT FROM v.modified "
+            "AND COALESCE(p.source_modified_time, '') <= v.modified",
+            ([c for c, _ in items], [m for _, m in items]),
+        )
+        changed = cur.rowcount
+    conn.commit()
+    return changed
+
+
+def clear_hidden(conn: PgConnection, content_ids: Sequence[str]) -> int:
+    """목록(표출 중)에 다시 나온 장소의 비표출 표시를 푼다."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE place SET hidden_modified_time = NULL "
+            "WHERE content_id = ANY(%s) AND hidden_modified_time IS NOT NULL",
+            (list(content_ids),),
+        )
+        cleared = cur.rowcount
+    conn.commit()
+    return cleared
+
+
+def max_hidden_modified_time(conn: PgConnection) -> Optional[str]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT max(hidden_modified_time) FROM place")
+        return cur.fetchone()[0]
+
+
 def max_place_modified_time(conn: PgConnection) -> Optional[str]:
     with conn.cursor() as cur:
         cur.execute("SELECT max(source_modified_time) FROM place")

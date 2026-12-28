@@ -163,7 +163,7 @@ class Settings:
     detail_priority_types: Tuple[str, ...]  # 먼저 채울 관광타입 (예: 12,14,39)
     detail_priority_areas: Tuple[str, ...]  # 먼저 채울 지역코드 (예: 32,39)
 
-    # 날씨 예보 (weather, BT-010) — 이 잡만 tour_db에 tp_batch로 쓴다 (DATABASE.md 6장)
+    # tour_db에 tp_batch로 쓰는 잡 (DATABASE.md 6장): 날씨(BT-010), 장소 반영(BT-001~009)
     tour_db_host: str = ""
     tour_db_port: int = 5432
     tour_db_name: str = "tour_db"
@@ -175,6 +175,12 @@ class Settings:
     weather_cron: str = "0 */3 * * *"  # BATCH.md 3장 BT-010
     weather_region_level: str = "SIDO"  # SIDO: 시도만, ALL: 시군구까지
     weather_keep_days: int = 7  # 이보다 오래된 지난 예보는 지운다
+    daily_hidden_max_pages: int = 3  # 내려간 장소(BT-009)를 확인할 페이지 수
+    tour_cron: str = "30 6 * * *"  # 장소 반영 (BT-001~009). daily(04:00)가 aidb를 채운 뒤
+
+    @property
+    def tour_db_ready(self) -> bool:
+        return bool(self.tour_db_password)
 
     @property
     def weather_ready(self) -> bool:
@@ -233,6 +239,8 @@ def load_settings() -> Settings:
         weather_cron=_value("WEATHER_CRON", "0 */3 * * *"),
         weather_region_level=_value("WEATHER_REGION_LEVEL", "SIDO").upper(),
         weather_keep_days=int(_value("WEATHER_KEEP_DAYS", "7")),
+        daily_hidden_max_pages=int(_value("DAILY_HIDDEN_MAX_PAGES", "3")),
+        tour_cron=_value("TOUR_CRON", "30 6 * * *"),
     )
 
 

@@ -59,6 +59,8 @@ ALTER TABLE place ADD COLUMN IF NOT EXISTS ldong_signgu_cd VARCHAR(10);
 ALTER TABLE place ADD COLUMN IF NOT EXISTS lcls_systm1     VARCHAR(10);
 ALTER TABLE place ADD COLUMN IF NOT EXISTS lcls_systm2     VARCHAR(10);
 ALTER TABLE place ADD COLUMN IF NOT EXISTS lcls_systm3     VARCHAR(10);
+-- TourAPI에서 내려간(비표출) 장소의 수정일시. 다시 표출되면 NULL로 돌린다 (BT-009)
+ALTER TABLE place ADD COLUMN IF NOT EXISTS hidden_modified_time VARCHAR(20);
 """
 
 # Kotlin: db/PlaceTable.kt (PlaceGalleryImageTable)
